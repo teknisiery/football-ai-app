@@ -201,6 +201,15 @@ def test_mapping_files_load():
     assert f24["709"]["futbol24_id"] == 87704
     assert g["709"]["goaloo_id"] == 613
     assert g["709"]["season"] == "2026-2027"
+    # Saudi Pro League (955) dan Qatar Stars League (825) harus ada di kedua pemetaan
+    assert f24["955"]["futbol24_slug"] == "national/Saudi-Arabia/Saudi-Professional-League/2026-2027"
+    assert f24["955"]["futbol24_id"] == 86562
+    assert g["955"]["goaloo_id"] == 292
+    assert g["955"]["season"] == "2026-2027"
+    assert f24["825"]["futbol24_slug"] == "national/Qatar/Qatar-Stars-League/2026-2027"
+    assert f24["825"]["futbol24_id"] == 86942
+    assert g["825"]["goaloo_id"] == 313
+    assert g["825"]["season"] == "2026-2027"
     # Ettan South punya sub_league_name
     assert g["68"].get("sub_league_name") == "South"
     # tidak ada duplikat id di masing-masing pemetaan

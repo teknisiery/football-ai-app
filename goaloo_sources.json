@@ -239,5 +239,17 @@
     "season": "2026-2027",
     "goaloo_name": "AZE D1",
     "league_name": "Azerbaijan Premier League"
+  },
+  "955": {
+    "goaloo_id": 292,
+    "season": "2026-2027",
+    "goaloo_name": "SPL",
+    "league_name": "Saudi Pro League"
+  },
+  "825": {
+    "goaloo_id": 313,
+    "season": "2026-2027",
+    "goaloo_name": "QAT D1",
+    "league_name": "Qatar Stars League"
   }
 }

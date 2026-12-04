@@ -188,5 +188,15 @@
     "futbol24_slug": "national/Azerbaijan/Premier-League/2026-2027",
     "futbol24_id": 87704,
     "profile_name": "Azerbaijan  Premier League"
+  },
+  "955": {
+    "futbol24_slug": "national/Saudi-Arabia/Saudi-Professional-League/2026-2027",
+    "futbol24_id": 86562,
+    "profile_name": "Saudi Pro League"
+  },
+  "825": {
+    "futbol24_slug": "national/Qatar/Qatar-Stars-League/2026-2027",
+    "futbol24_id": 86942,
+    "profile_name": "Qatar Stars League"
   }
 }

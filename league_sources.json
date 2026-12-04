@@ -299,5 +299,19 @@
     "country": "Azerbaijan",
     "league_name": "Premier League",
     "profile_name": "Azerbaijan  Premier League"
+  },
+  "955": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/saudi-arabia/pro-league/944",
+    "makeyourstats_id": 944,
+    "country": "Saudi Arabia",
+    "league_name": "Pro League",
+    "profile_name": "Saudi Pro League"
+  },
+  "825": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/qatar/stars-league/938",
+    "makeyourstats_id": 938,
+    "country": "Qatar",
+    "league_name": "Stars League",
+    "profile_name": "Qatar Stars League"
   }
 }
