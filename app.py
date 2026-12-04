@@ -594,6 +594,13 @@ def render_upload_section(session: SessionManager):
 
 
 def run_analysis(session: SessionManager, storage: StorageProvider, predictor: Predictor):
+    # Reset input manual odds BTTS: tiap match baru mulai dari kosong, supaya
+    # odds manual match sebelumnya tidak terbawa ke match ini.
+    try:
+        st.session_state.pop("_manual_btts_yes", None)
+        st.session_state.pop("_manual_btts_no", None)
+    except Exception:
+        pass
     df = session.uploaded_df.copy()
     # P0-6: nama tim dari kolom CSV bila ada, fallback ke nama file yang
     # dinormalisasi. Jangan parse nama file mentah di sini — file contoh Ery
@@ -2235,6 +2242,42 @@ def main():
                 session.uploaded_open_1x2 = None
                 session.ah_odds = None
                 session.btts_odds = None
+
+            # Input manual odds BTTS (bila file CS tidak punya BTTS): user
+            # memasukkan odds Yes/No dari bursanya, agar EV BTTS bisa dihitung.
+            # Fair odds aplikasi (dari probabilitas model) ditampilkan sebagai
+            # pembanding — bila odds bursa > fair odds, EV positif.
+            # Blok ini jalan tiap rerun SETELAH odds dari file diterapkan,
+            # supaya input manual tidak tertimpa oleh penetapan file.
+            if not session.btts_odds:
+                _pr = session.get_prediction_state().prediction_result or {}
+                _pb = _pr.get('prob_btts')
+                if _pb and 0 < _pb < 1:
+                    _fair_yes = 1.0 / _pb
+                    _fair_no = 1.0 / (1.0 - _pb)
+                    st.caption(
+                        f"📊 BTTS tidak ada di file. Fair odds aplikasi (model, prob BTTS {_pb:.0%}): "
+                        f"Yes {_fair_yes:.2f} / No {_fair_no:.2f}. "
+                        f"Masukkan odds BTTS dari bursa Anda agar EV bisa dihitung."
+                    )
+                else:
+                    st.caption("📊 BTTS tidak ada di file. Masukkan odds BTTS dari bursa Anda agar EV bisa dihitung.")
+                _c_yes, _c_no = st.columns(2)
+                with _c_yes:
+                    _man_yes = st.number_input(
+                        "Odds BTTS Yes (bursa)", min_value=0.0, value=0.0,
+                        step=0.01, key="_manual_btts_yes",
+                    )
+                with _c_no:
+                    _man_no = st.number_input(
+                        "Odds BTTS No (bursa)", min_value=0.0, value=0.0,
+                        step=0.01, key="_manual_btts_no",
+                    )
+                if _man_yes and _man_yes > 1 and _man_no and _man_no > 1:
+                    session.btts_odds = {
+                        'current_yes': float(_man_yes), 'current_no': float(_man_no),
+                        'open_yes': float(_man_yes), 'open_no': float(_man_no),
+                    }
 
             summary = get_match_prediction_summary(session, db_storage)
             if summary:
