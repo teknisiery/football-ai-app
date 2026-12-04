@@ -156,6 +156,18 @@ def render_league_editor(db_storage, session):
             step=1,
             key="edit_total_matches"
         )
+        # P1-1: peringatan data tipis — baseline liga ini di-shrink ke
+        # rata-rata global saat dipakai model (bobot n/(n+30)).
+        _n = int(liga_row.get('total_matches', 0) or 0)
+        if _n < 30:
+            _w = _n / (_n + 30)
+            st.warning(
+                f"⚠️ Data tipis: liga ini baru {_n} match. Baseline-nya di-shrink "
+                f"ke rata-rata global saat dipakai model (bobot data liga sendiri "
+                f"hanya {_w:.0%}). Tambah data atau edit manual dengan hati-hati."
+            )
+        else:
+            st.caption(f"Total matches: {_n} (bobot data liga sendiri {_n / (_n + 30):.0%}).")
 
         # --- Distribusi Skor Kombinasi ---
         with st.expander("⚽ Distribusi Skor Kombinasi"):

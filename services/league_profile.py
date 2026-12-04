@@ -14,6 +14,63 @@ from services.storage import StorageProvider
 from services.threshold_service import DEFAULT_EV_OVER, DEFAULT_EV_UNDER
 
 
+# P1-1: Shrinkage baseline liga.
+# Liga dengan sampel kecil (n kecil) punya baseline yang noise — contoh Ettan
+# South n=1 (avg gol 1,00 dari satu match) atau Estonia D2 n=2 (Over 2.5%
+# 1,00 dari dua match). Dipakai mentah sebagai fitur, noise itu menyesatkan
+# model. Shrinkage menarik nilai liga ke rata-rata global (tertimbang jumlah
+# match) dengan bobot n/(n+k): n=0 -> 100% global; n=30 -> 50/50; n besar ->
+# hampir murni nilai liga. k=30 mengikuti ambang "n < 30" di laporan review.
+SHRINKAGE_K = 30
+SHRUNK_COLUMNS = [
+    'league_avg_goals', 'league_over25_pct', 'league_btts_pct',
+    'league_under35_pct', 'home_win_pct', 'draw_pct', 'away_win_pct',
+    'home_avg_goals', 'away_avg_goals',
+]
+SHRINKAGE_MIN_SAMPLES = 30
+
+
+def compute_global_baseline(profile_df: pd.DataFrame) -> Dict[str, float]:
+    """Rata-rata global tiap kolom baseline, tertimbang total_matches.
+    Dipakai sebagai prior (tujuan shrinkage) untuk liga sampel kecil."""
+    global_baseline: Dict[str, float] = {}
+    if profile_df is None or profile_df.empty:
+        return global_baseline
+    weights = pd.to_numeric(profile_df.get('total_matches', 0), errors='coerce').fillna(0).clip(lower=0)
+    # Liga tanpa match tetap dihitung (bobot minimum 1) supaya tidak hilang.
+    weights = weights.clip(lower=1)
+    for col in SHRUNK_COLUMNS:
+        if col not in profile_df.columns:
+            continue
+        vals = pd.to_numeric(profile_df[col], errors='coerce')
+        mask = vals.notna() & (weights > 0)
+        if mask.any():
+            global_baseline[col] = float((vals[mask] * weights[mask]).sum() / weights[mask].sum())
+    return global_baseline
+
+
+def shrink_league_profile(profile_df: pd.DataFrame, k: int = SHRINKAGE_K) -> pd.DataFrame:
+    """Kembalikan salinan profil dengan kolom baseline di-shrink ke global.
+    Profil tersimpan TIDAK diubah (nilai mentah tetap tersimpan); shrinkage
+    hanya diterapkan saat attach ke fitur model. Menambah kolom
+    'league_shrinkage_weight' = n/(n+k) (seberapa besar nilai liga sendiri
+    dipercaya) dan 'total_matches' tetap apa adanya."""
+    if profile_df is None or profile_df.empty:
+        return profile_df
+    out = profile_df.copy()
+    global_baseline = compute_global_baseline(profile_df)
+    n = pd.to_numeric(out.get('total_matches', 0), errors='coerce').fillna(0).clip(lower=0)
+    weight = n / (n + float(k))
+    out['league_shrinkage_weight'] = weight
+    for col in SHRUNK_COLUMNS:
+        if col not in out.columns or col not in global_baseline:
+            continue
+        vals = pd.to_numeric(out[col], errors='coerce')
+        shrunk = weight * vals + (1.0 - weight) * global_baseline[col]
+        out[col] = shrunk.where(vals.notna(), vals)
+    return out
+
+
 def get_league_profile(
     storage: StorageProvider,
     session: 'SessionManager',  # type: ignore[name-defined] # forward ref
@@ -47,9 +104,15 @@ def attach_league_profile(
     df: pd.DataFrame,
     session: 'SessionManager',
 ) -> pd.DataFrame:
-    """Gabungkan DataFrame pertandingan dengan profil liga."""
+    """Gabungkan DataFrame pertandingan dengan profil liga.
+    P1-1: profil yang digabung adalah versi SHRUNK (baseline liga kecil
+    ditarik ke rata-rata global). Nilai mentah di storage tidak berubah;
+    kolom 'league_shrinkage_weight' menunjukkan seberapa besar nilai liga
+    sendiri dipercaya (n/(n+30))."""
     profile = get_league_profile(storage, session)
     if not profile.empty and 'league_code' in profile.columns and 'league_code' in df.columns:
+        # P1-1: shrink sebelum merge supaya fitur model memakai baseline stabil.
+        profile = shrink_league_profile(profile)
         df = df.merge(profile, on='league_code', how='left', suffixes=('', '_profile'))
     defaults = {
         'league_avg_goals': 2.5, 'league_over25_pct': 0.5, 'league_btts_pct': 0.5,
