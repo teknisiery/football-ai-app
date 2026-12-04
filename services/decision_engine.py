@@ -102,29 +102,17 @@ def compute_1x2_hybrid_and_ev(
             "stake_1x2": 0.0,
         }
 
-    # Hitung probabilitas pasar dari odds (implied)
-    implied = {}
-    for k in ['home', 'draw', 'away']:
-        odds = odds_1x2_dict.get(k)
-        if odds and odds > 1.0:
-            implied[k] = 1.0 / odds
-        else:
-            implied[k] = 0.0
-    total_implied = sum(implied.values())
-    if total_implied > 0:
-        fair_1x2 = {k: v / total_implied for k, v in implied.items()}
-    else:
-        fair_1x2 = {'home': 0.33, 'draw': 0.34, 'away': 0.33}
-
     # Ambil prob model dan liga, beri default jika tidak ada
     model = prob_1x2_model if prob_1x2_model else {'home': 0.4, 'draw': 0.3, 'away': 0.3}
     liga = prob_1x2_league if prob_1x2_league else {'home': 0.4, 'draw': 0.3, 'away': 0.3}
-    pasar = fair_1x2
 
-    # Hybrid = model * league * market
-    h = model.get('home', 0.4) * liga.get('home', 0.4) * pasar.get('home', 0.33)
-    d = model.get('draw', 0.3) * liga.get('draw', 0.3) * pasar.get('draw', 0.33)
-    a = model.get('away', 0.3) * liga.get('away', 0.3) * pasar.get('away', 0.33)
+    # Hybrid TUNGGAL = model * league (sama dengan prob_1x2_hybrid di Predictor).
+    # Odds pasar HANYA dipakai sebagai harga untuk EV (di bawah), tidak dicampur
+    # ke probabilitas. Kalau pasar ikut dikalikan ke probabilitas, pasar dihitung
+    # dua kali (sekali di probabilitas, sekali di odds) dan EV favorit menggelembung.
+    h = model.get('home', 0.4) * liga.get('home', 0.4)
+    d = model.get('draw', 0.3) * liga.get('draw', 0.3)
+    a = model.get('away', 0.3) * liga.get('away', 0.3)
     total = h + d + a
     if total > 0:
         prob_1x2_hybrid_final = {
