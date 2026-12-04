@@ -647,10 +647,16 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
     if not ps.processed: return None
     r = ps.prediction_result
     df = ps.prediction_dataframe.iloc[0]
-    # P0-6: parse nama file di sini sudah dihapus — variabel home/away tidak
-    # dipakai di fungsi ini dan split(' vs ') mentah bisa crash untuk nama
-    # file seperti 'Atl_tico_Nacional_vs_Millonarios.csv'. Nama tim sudah
-    # tersedia di df (home_team / away_team) bila diperlukan.
+    # P0-6 (perbaikan regresi): home/away dari kolom df — diisi run_analysis
+    # via resolve_match_teams (tahan terhadap nama file ber-underscore seperti
+    # 'Atl_tico_Nacional_vs_Millonarios.csv'). JANGAN pakai split(' vs ')
+    # mentah pada nama file di sini; dan JANGAN hapus baris ini — home/away
+    # dipakai di dict summary di bawah (sebelumnya terhapus sebagai "dead
+    # code" sehingga get_match_prediction_summary melempar NameError).
+    _home = df.get('home_team', None)
+    _away = df.get('away_team', None)
+    home = str(_home).strip() if _home is not None and str(_home).strip().lower() != 'nan' and str(_home).strip() != '' else 'Unknown'
+    away = str(_away).strip() if _away is not None and str(_away).strip().lower() != 'nan' and str(_away).strip() != '' else 'Unknown'
     ou_line = df['current_ou']
     over_odds = df['current_over_odds']
     under_odds = df['current_under_odds']
