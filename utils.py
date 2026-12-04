@@ -272,6 +272,57 @@ def _convert_hk_odds(odds: List[float]) -> List[float]:
     return odds
 
 
+def parse_teams_from_filename(filename: str):
+    """Pecah nama file menjadi (home_team, away_team).
+
+    Menangani berbagai penamaan file yang umum dipakai Ery, termasuk yang
+    sebelumnya membuat aplikasi crash:
+      'Atl_tico_Nacional_vs_Millonarios.csv' -> ('Atl tico Nacional', 'Millonarios')
+      'Real Madrid vs Barcelona.csv'         -> ('Real Madrid', 'Barcelona')
+      'Real Madrid - Barcelona.csv'          -> ('Real Madrid', 'Barcelona')
+      'Liverpool v Chelsea.csv'              -> ('Liverpool', 'Chelsea')
+    Mengembalikan (None, None) bila tidak ada pemisah yang dikenali, supaya
+    pemanggil bisa menampilkan pesan yang jelas alih-alih crash ValueError.
+    """
+    import os
+    import re
+
+    stem = os.path.splitext(os.path.basename(str(filename or "")))[0].strip()
+    # Awalan 'CS_' adalah konvensi file odds gabungan, bukan nama tim.
+    if stem.upper().startswith("CS_") or stem.upper().startswith("CS-"):
+        stem = stem[3:]
+    # Normalisasi: underscore -> spasi, rapatkan spasi ganda.
+    normalized = re.sub(r"\s+", " ", stem.replace("_", " ")).strip()
+    # Pemisah, dicoba dari yang paling spesifik. 'vs' case-insensitive.
+    for sep in (r"\s+vs\s+", r"\s+v\s+", r"\s+-\s+"):
+        parts = re.split(sep, normalized, maxsplit=1, flags=re.IGNORECASE)
+        if len(parts) == 2 and parts[0].strip() and parts[1].strip():
+            return parts[0].strip(), parts[1].strip()
+    return None, None
+
+
+def resolve_match_teams(df, filename: str):
+    """Sumber nama tim untuk satu match, urutan prioritas:
+    1) kolom home_team / away_team di CSV (bila ada),
+    2) nama file via parse_teams_from_filename.
+    Mengembalikan (home, away); melempar ValueError dengan pesan yang jelas
+    bila keduanya tidak tersedia.
+    """
+    if "home_team" in df.columns and "away_team" in df.columns:
+        home = str(df["home_team"].iloc[0]).strip()
+        away = str(df["away_team"].iloc[0]).strip()
+        if home and away and home.lower() != "nan" and away.lower() != "nan":
+            return home, away
+    home, away = parse_teams_from_filename(filename)
+    if home is None or away is None:
+        raise ValueError(
+            "Nama tim tidak dapat ditentukan. Beri nama file 'Home vs Away.csv' "
+            "(contoh: 'Real Madrid vs Barcelona.csv') atau tambahkan kolom "
+            "home_team dan away_team di dalam CSV."
+        )
+    return home, away
+
+
 def parse_combined_odds_csv(file_content: bytes) -> Dict[str, Any]:
     """Robust parser untuk format gabungan 1X2 + Correct Score + Asian Handicap + BTTS."""
     import csv

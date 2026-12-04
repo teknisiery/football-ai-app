@@ -24,7 +24,7 @@ from config import APP_TITLE, APP_VERSION, EXPECTED_FEATURES, load_league_round_
 from utils import (
     safe_html, calc_kelly, kelly_from_ev, reorder_columns, get_valid_time, normalize_kickoff,
     parse_odds_csv, get_cs_recommendations, calculate_fair_probs, get_hybrid_top3,
-    ev_ou_from_total_probs,
+    ev_ou_from_total_probs, resolve_match_teams,
 )
 from services.settlement import SettlementEngine
 from services.feature_eng import add_features
@@ -543,7 +543,10 @@ def render_upload_section(session: SessionManager):
 
 def run_analysis(session: SessionManager, storage: StorageProvider, predictor: Predictor):
     df = session.uploaded_df.copy()
-    home, away = session.uploaded_file.name.replace('.csv','').split(' vs ')
+    # P0-6: nama tim dari kolom CSV bila ada, fallback ke nama file yang
+    # dinormalisasi. Jangan parse nama file mentah di sini — file contoh Ery
+    # 'Atl_tico_Nacional_vs_Millonarios.csv' membuat split(' vs ') crash.
+    home, away = resolve_match_teams(df, session.uploaded_file.name)
     df = attach_league_profile(storage, df, session)
     df = add_features(df)
     result = predictor.predict(df)
@@ -583,7 +586,10 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
     if not ps.processed: return None
     r = ps.prediction_result
     df = ps.prediction_dataframe.iloc[0]
-    home, away = session.uploaded_file.name.replace('.csv','').split(' vs ')
+    # P0-6: parse nama file di sini sudah dihapus — variabel home/away tidak
+    # dipakai di fungsi ini dan split(' vs ') mentah bisa crash untuk nama
+    # file seperti 'Atl_tico_Nacional_vs_Millonarios.csv'. Nama tim sudah
+    # tersedia di df (home_team / away_team) bila diperlukan.
     ou_line = df['current_ou']
     over_odds = df['current_over_odds']
     under_odds = df['current_under_odds']
