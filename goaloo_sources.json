@@ -257,5 +257,11 @@
     "season": "2026-2027",
     "goaloo_name": "UAE LP",
     "league_name": "UAE Pro League"
+  },
+  "44": {
+    "goaloo_id": 9,
+    "season": "2026-2027",
+    "goaloo_name": "GER D2",
+    "league_name": "2. Bundesliga"
   }
 }

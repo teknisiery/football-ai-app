@@ -173,7 +173,7 @@ class TestRefresh:
 
     def test_mapping_file_loads(self):
         sources = load_league_sources()
-        assert len(sources) == 46  # 40 liga lama + Paraguay (11541) + Liga 1 (1015) + Azerbaijan (709) + Saudi (955) + Qatar (825) + UAE (971)
+        assert len(sources) == 47  # 40 liga lama + Paraguay (11541) + Liga 1 (1015) + Azerbaijan (709) + Saudi (955) + Qatar (825) + UAE (971) + 2. Bundesliga (44)
         assert sources["11539"]["makeyourstats_id"] == 672
         assert sources["278"]["makeyourstats_id"] == 770
         assert sources["11541"]["makeyourstats_id"] == 755
@@ -182,3 +182,4 @@ class TestRefresh:
         assert sources["955"]["makeyourstats_id"] == 944
         assert sources["825"]["makeyourstats_id"] == 938
         assert sources["971"]["makeyourstats_id"] == 959
+        assert sources["44"]["makeyourstats_id"] == 85

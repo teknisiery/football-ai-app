@@ -320,5 +320,12 @@
     "country": "United Arab Emirates",
     "league_name": "UAE League",
     "profile_name": "UAE Pro League"
+  },
+  "44": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/germany/2-bundesliga/85",
+    "makeyourstats_id": 85,
+    "country": "Germany",
+    "league_name": "2. Bundesliga",
+    "profile_name": "2. Bundesliga"
   }
 }
