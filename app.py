@@ -1212,6 +1212,17 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                         st.markdown(f"**Kelly Over:** {res['kelly_over']:.1%} | **Kelly Under:** {res['kelly_under']:.1%}")
                         st.markdown(f"**BTTS:** {res['btts_pred']} ({res['prob_btts_yes']:.1%} confidence {res['confidence_btts']:.1%})")
 
+                # Hapus entri pending (mis. entri NO BET lama yang mau di-upload
+                # ulang dengan prediksi baru). Muat ulang data penuh agar filter
+                # tampilan (status/liga/confidence) tidak ikut menghapus baris lain.
+                if st.button("🗑️ Hapus entri ini dari Pending", key=f"del_{match_uid}"):
+                    full_pend = db.load_pending()
+                    if not full_pend.empty and 'match_uid' in full_pend.columns:
+                        full_pend = full_pend[full_pend['match_uid'] != match_uid]
+                        db.save_pending(full_pend)
+                        st.success(f"Entri {home_safe} vs {away_safe} dihapus dari Pending.")
+                    st.rerun()
+
 
 def render_settlement(session: SessionManager, storage: StorageProvider):
     st.subheader("📝 Settlement Audit")
