@@ -157,3 +157,69 @@ def test_home_low_over_prob_is_warning_not_veto():
     vetoed, reason, warnings = _call(prob_over_model=0.20)
     assert vetoed == set()
     assert any("1X2 HOME" in w for w in warnings)
+
+
+# --- Veto 3 (v2.1): 1X2 vs top-3 Correct Score ---
+
+def test_zira_regression_1x2_home_vs_cs_top3_vetoes_1x2_only():
+    """
+    Regresi Zira vs Sabah: 1X2 HOME padahal top-3 model adalah
+    1:1, 0:1, 1:2 (seri/tandang semua) — tidak ada kemenangan kandang.
+    Veto 1X2 saja; OU dan BTTS tidak ikut dibatalkan.
+    """
+    vetoed, reason, warnings = _call(
+        prediction_1x2="HOME",
+        top3_scores=[(1, 1, 0.073), (0, 1, 0.037), (1, 2, 0.057)],
+    )
+    assert vetoed == {"1x2"}, f"1X2 seharusnya di-veto, dapat: {reason}"
+    assert "1X2 HOME" in reason and "top-3" in reason
+
+
+def test_1x2_supported_by_cs_top3_no_veto():
+    """1X2 HOME dan top-3 berisi kemenangan kandang -> tidak ada veto."""
+    vetoed, reason, warnings = _call(
+        prediction_1x2="HOME",
+        top3_scores=[(1, 1, 0.062), (2, 1, 0.053), (2, 0, 0.048)],
+    )
+    assert "1x2" not in vetoed
+
+
+def test_1x2_draw_supported_by_cs_top3_no_veto():
+    """1X2 DRAW dan top-3 berisi hasil seri -> tidak ada veto."""
+    vetoed, reason, warnings = _call(
+        prediction_1x2="DRAW",
+        top3_scores=[(1, 1, 0.073), (0, 1, 0.037), (1, 2, 0.057)],
+    )
+    assert "1x2" not in vetoed
+
+
+def test_1x2_away_supported_by_cs_top3_no_veto():
+    """1X2 AWAY dan top-3 berisi kemenangan tandang -> tidak ada veto."""
+    vetoed, reason, warnings = _call(
+        prediction_1x2="AWAY",
+        top3_scores=[(1, 1, 0.073), (0, 1, 0.037), (1, 2, 0.057)],
+    )
+    assert "1x2" not in vetoed
+
+
+def test_1x2_no_bet_not_vetoed_by_cs_rule():
+    """prediction_1x2 NO BET -> aturan ini tidak mem-veto apa pun."""
+    vetoed, reason, warnings = _call(
+        prediction_1x2="NO BET",
+        top3_scores=[(1, 1, 0.073), (0, 1, 0.037), (1, 2, 0.057)],
+    )
+    assert "1x2" not in vetoed
+
+
+def test_1x2_vs_cs_fallback_computes_top3_from_score_probs():
+    """
+    Bila top3_scores tidak diberikan, top-3 dihitung dari score_probs.
+    Di sini score_probs didominasi tandang (lam_a > lam_h) sehingga
+    1X2 HOME tidak punya pendukung -> veto 1X2.
+    """
+    vetoed, reason, warnings = _call(
+        prediction_1x2="HOME",
+        score_probs=_poisson_score_probs(1.1, 1.7),
+        fair_probs_cs=_poisson_cs_probs(1.1, 1.7),
+    )
+    assert "1x2" in vetoed, f"fallback harus mem-veto 1X2, dapat: {reason}"

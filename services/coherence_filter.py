@@ -1,7 +1,7 @@
 # services/coherence_filter.py
 """
 Market Coherence Filter – deteksi kontradiksi antar pasar.
-Versi 2.0 (2026-12-04): veto PER-PASAR, bukan all-or-nothing.
+Versi 2.1 (2026-12-04): veto PER-PASAR + veto 1X2 vs top-3 Correct Score.
 
 Masalah v1: SATU flag apa pun (mis. "Strong Market Bias" karena pasar
 menilai favorit berbeda dari rata-rata liga — hal yang NORMAL) langsung
@@ -17,6 +17,12 @@ Prinsip v2:
 - Ambang distribusi gol dinaikkan 5% -> 10%: tiga metode estimasi
   (model Poisson, odds CS, odds 1X2) wajar berselisih beberapa persen;
   hanya selisih besar yang menandakan data tidak konsisten.
+
+Tambahan v2.1: veto bila keputusan 1X2 tidak punya satu pun skor
+pendukung di top-3 Correct Score model (Zira vs Sabah: 1X2 HOME padahal
+top-3 adalah 1:1, 0:1, 1:2). Keputusan 1X2 didongkrak rata-rata liga
+via hybrid model x liga; bila distribusi skor model sendiri tidak
+menempatkan outcome itu di 3 skor paling mungkin, keduanya bertentangan.
 """
 from typing import Dict, Any, Tuple, Optional, List, Set
 from services.distribution_analysis import (
@@ -35,6 +41,15 @@ DIST_SPREAD_VETO = 0.10
 DIST_SPREAD_WARN = 0.05
 
 
+def _score_outcome(h: int, a: int) -> str:
+    """Outcome 1X2 dari sebuah skor: 'HOME' / 'DRAW' / 'AWAY'."""
+    if h > a:
+        return "HOME"
+    if h < a:
+        return "AWAY"
+    return "DRAW"
+
+
 def evaluate_coherence(
     ou_pred: str,
     ou_line: float,
@@ -47,6 +62,7 @@ def evaluate_coherence(
     league_profile: Dict[str, Any],
     over_odds: Optional[float] = None,
     under_odds: Optional[float] = None,
+    top3_scores: Optional[List[Tuple[int, int, float]]] = None,
 ) -> Tuple[Set[str], str, List[str]]:
     """
     Evaluasi koherensi antar sinyal pasar.
@@ -64,6 +80,11 @@ def evaluate_coherence(
       Veto {'ou', 'btts'}.
     - Selisih distribusi gol 0/1 antar tiga sumber > 10% ->
       data tidak konsisten. Veto {'ou'} (pasar total gol).
+    - Keputusan 1X2 (HOME/DRAW/AWAY) tidak punya SATU PUN skor pendukung
+      di top-3 Correct Score model -> keputusan 1X2 (yang didongkrak
+      rata-rata liga via hybrid) bertentangan dengan distribusi skor
+      model sendiri. Veto {'1x2'}. Contoh Zira vs Sabah: 1X2 HOME padahal
+      top-3 adalah 1:1, 0:1, 1:2 (seri/tandang semua).
 
     Aturan peringatan (bukan veto):
     - Strong Market Bias (pasar 1X2 vs rata-rata liga > 10%).
@@ -86,6 +107,27 @@ def evaluate_coherence(
             "Sinyal pasar bertentangan: OU/UNDER <= 2.0 vs BTTS/YES (mustahil secara matematis)"
         )
     # Untuk line > 2.0, tidak diblokir (mis. 1-1 untuk Under 2.5 masih mungkin)
+
+    # --- Veto 3: keputusan 1X2 bertentangan dengan top-3 Correct Score ---
+    # Rekomendasi CS memakai top-3 skor model. Bila keputusan 1X2 tidak
+    # punya SATU PUN skor pendukung di top-3, maka model sendiri menilai
+    # outcome itu bukan termasuk 3 skor paling mungkin — keputusan 1X2
+    # (yang didongkrak rata-rata liga via hybrid model x liga) bertentangan
+    # dengan distribusi skor model. Contoh Zira vs Sabah: 1X2 HOME padahal
+    # top-3 adalah 1:1, 0:1, 1:2 — tidak ada kemenangan kandang sama sekali.
+    # Bila top3_scores tidak diberikan, hitung top-3 dari score_probs mentah.
+    if prediction_1x2 in ("HOME", "DRAW", "AWAY"):
+        top3 = top3_scores
+        if top3 is None:
+            top3 = sorted(score_probs, key=lambda x: x[2], reverse=True)[:3]
+        outcomes = {_score_outcome(h, a) for h, a, _p in top3}
+        if prediction_1x2 not in outcomes:
+            vetoed.add("1x2")
+            top3_str = ", ".join(f"{h}:{a}" for h, a, _p in top3)
+            reasons.append(
+                f"1X2 {prediction_1x2} tidak didukung top-3 Correct Score model "
+                f"({top3_str}) — tidak ada skor {prediction_1x2} di 3 skor paling mungkin"
+            )
 
     # --- Peringatan: 1X2 HOME + prob_over_model < 0.35 ---
     if prediction_1x2 == "HOME" and prob_over_model < 0.35:

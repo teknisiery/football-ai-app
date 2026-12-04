@@ -854,6 +854,7 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
             league_profile=league_profile_for_coherence,
             over_odds=over_odds,
             under_odds=under_odds,
+            top3_scores=r.get('top3_scores'),
         )
 
         # Veto per-pasar (v2): hanya pasar yang bertentangan yang dibatalkan.
