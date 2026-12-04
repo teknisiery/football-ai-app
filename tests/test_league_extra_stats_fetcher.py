@@ -1,0 +1,261 @@
+"""Test fetcher statistik tambahan liga: futbol24 (Correct Score) +
+goaloo (last/prev round avg goal).
+
+Catatan: test live (network) TIDAK ada di sini — verifikasi live dilakukan
+manual saat pengembangan (Paraguay + Colombia, cocok dengan screenshot Ery).
+Semua test di bawah memakai fixture lokal / mock.
+"""
+
+import json
+from unittest.mock import MagicMock, patch
+
+import pandas as pd
+import pytest
+
+from services.league_extra_stats_fetcher import (
+    fetch_correct_score_distribution,
+    fetch_round_avg_goals,
+    load_futbol24_sources,
+    load_goaloo_sources,
+    refresh_league_extra_stats,
+)
+from services.storage import ResourceRegistry
+
+
+# --- futbol24: konversi skor ke distribusi aplikasi -----------------------
+
+class _FakeResp:
+    def __init__(self, payload, status=200):
+        self._payload = payload
+        self.status_code = status
+
+    def json(self):
+        return self._payload
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise Exception(f"HTTP {self.status_code}")
+
+
+def _fake_session(meta, cs):
+    sess = MagicMock()
+    calls = {"n": 0}
+
+    def get(url, params=None, timeout=None):
+        calls["n"] += 1
+        if "meta" in url:
+            return _FakeResp(meta)
+        return _FakeResp(cs)
+
+    sess.get.side_effect = get
+    return sess
+
+
+def test_f24_distribution_matches_app_format():
+    """Skor ternormalisasi besar:kecil; 5+ -> Other; probabilitas jumlah 1."""
+    meta = {"id": 84493, "expire": 1796374800, "sign": "abc"}
+    cs = [
+        {"score": "1-0", "value": 54},
+        {"score": "2-1", "value": 46},
+        {"score": "1-1", "value": 38},
+        {"score": "3-2", "value": 16},
+        {"score": "5-0", "value": 4},
+        {"score": "5-1", "value": 1},
+        {"score": "7-0", "value": 1},
+    ]
+    dist, total, fid = fetch_correct_score_distribution(
+        "national/Paraguay/Division-Profesional/2026",
+        session=_fake_session(meta, cs),
+    )
+    assert total == 160
+    assert fid == 84493
+    # 1-0 = 54/160, 3-2 = 16/160 (BUKAN 32 — duplikat tampilan futbol24)
+    assert abs(dist["1:0"] - 54 / 160) < 1e-9
+    assert abs(dist["3:2"] - 16 / 160) < 1e-9
+    # 5-0, 5-1, 7-0 -> Other = 6/160
+    assert abs(dist["Other"] - 6 / 160) < 1e-9
+    assert abs(sum(dist.values()) - 1.0) < 1e-9
+    # tidak ada kunci "0:1" / skor tandang-menang (sudah ternormalisasi)
+    assert "0:1" not in dist and "1:2" not in dist
+
+
+def test_f24_meta_gagal_raise():
+    sess = _fake_session({"error": "not found"}, [])
+    with pytest.raises(ValueError):
+        fetch_correct_score_distribution("national/X/Y/2026", session=sess)
+
+
+# --- goaloo: hitung round avg dari JSON statis ------------------------------
+
+def _goaloo_json():
+    # Clausura: R20 lengkap (6 match), R21 lengkap (6 match),
+    # R22 baru 2/6 selesai -> harus dilewati.
+    def m(mid, dt, ft):
+        return [mid, "PAR D1", -1, dt, 1, 2, ft, "1-0", "", "", ""]
+    return {
+        "LeagueInfo": [354, "Paraguay Division 1", "2026"],
+        "SubLeagueInfo": [[57, "Clausura", 1, 22, 22, 0, 1, 22, 0, 0, 0]],
+        "ScheduleList": {
+            "sub_57": {
+                "R_20": [
+                    m(1, "2026-11-21 20:00", "1-0"), m(2, "2026-11-21 22:00", "2-2"),
+                    m(3, "2026-11-22 20:00", "2-1"), m(4, "2026-11-23 20:00", "1-2"),
+                    m(5, "2026-11-24 20:00", "1-1"), m(6, "2026-11-24 22:00", "2-0"),
+                ],
+                "R_21": [
+                    m(7, "2026-11-28 20:00", "3-1"), m(8, "2026-11-29 20:00", "1-2"),
+                    m(9, "2026-11-29 22:00", "1-2"), m(10, "2026-11-30 20:00", "0-2"),
+                    m(11, "2026-11-30 22:00", "3-1"), m(12, "2026-11-30 23:00", "4-1"),
+                ],
+                "R_22": [
+                    m(13, "2026-12-03 20:00", "1-3"), m(14, "2026-12-03 22:00", "2-3"),
+                    m(15, "2026-12-04 20:00", ""), m(16, "2026-12-04 22:00", ""),
+                ],
+            }
+        },
+    }
+
+
+def _goaloo_session(payload):
+    sess = MagicMock()
+    resp = MagicMock()
+    resp.content = json.dumps(payload).encode("utf-8-sig")
+    resp.raise_for_status.return_value = None
+    sess.get.return_value = resp
+    return sess
+
+
+def test_goaloo_last_prev_round():
+    res = fetch_round_avg_goals(354, "2026", session=_goaloo_session(_goaloo_json()))
+    assert res["sub_league"] == "Clausura"
+    # R21: 21 gol / 6 match = 3.5 ; R20: 15 gol / 6 match = 2.5
+    assert res["last_round"]["round"] == 21
+    assert res["last_round"]["avg_goals"] == 3.5
+    assert res["last_round"]["matches"] == 6
+    assert res["prev_round"]["round"] == 20
+    assert res["prev_round"]["avg_goals"] == 2.5
+
+
+def test_goaloo_sub_league_name_override():
+    """Ettan South: pilih sub-liga 'South', bukan yang match-nya terbaru."""
+    data = _goaloo_json()
+    data["SubLeagueInfo"] = [[1449, "North", 1, 1, 1, 0, 1, 1, 0, 0, 0],
+                             [1448, "South", 1, 1, 1, 0, 1, 1, 0, 0, 0]]
+    data["ScheduleList"] = {
+        "sub_1449": {"R_1": [[1, "SWE D1", -1, "2026-11-08 20:00", 1, 2, "2-0", "", "", "", ""]]},
+        "sub_1448": {"R_1": [[2, "SWE D1", -1, "2026-11-07 20:00", 1, 2, "1-1", "", "", "", ""]]},
+    }
+    res = fetch_round_avg_goals(218, "2026", sub_league_name="South",
+                                session=_goaloo_session(data))
+    assert res["sub_league"] == "South"
+    assert res["last_round"]["avg_goals"] == 2.0
+
+
+def test_goaloo_playoff_fallback_to_full_rounds():
+    """Grup playoff (2 match/round) dilewati -> pakai stage reguler."""
+    def m(mid, dt, ft):
+        return [mid, "COL D1", -1, dt, 1, 2, ft, "1-0", "", "", ""]
+    data = {
+        "LeagueInfo": [250, "Colombia Liga BetPlay", "2026"],
+        "SubLeagueInfo": [[10, "Finalizacion", 1, 20, 20, 0, 1, 20, 0, 0, 0],
+                          [11, "Playoffs Group A", 1, 4, 4, 0, 1, 4, 0, 0, 0]],
+        "ScheduleList": {
+            # Stage reguler: 10 match/round, terakhir Nov.
+            "sub_10": {
+                "R_19": [m(i, "2026-11-15 20:00", "1-0") for i in range(10)],
+                "R_20": [m(10 + i, "2026-11-22 20:00", "2-1") for i in range(10)],
+            },
+            # Playoff: 2 match/round, lebih baru (Des) tapi terlalu kecil.
+            "sub_11": {
+                "R_3": [m(30, "2026-12-01 20:00", "1-0"), m(31, "2026-12-01 22:00", "0-1")],
+                "R_4": [m(32, "2026-12-03 20:00", "2-1"), m(33, "2026-12-03 22:00", "1-1")],
+            },
+        },
+    }
+    res = fetch_round_avg_goals(250, "2026", session=_goaloo_session(data))
+    # Bukan playoff (2 match/round) — pakai Finalizacion (10 match/round).
+    assert res["sub_league"] == "Finalizacion"
+    assert res["last_round"]["round"] == 20
+    assert res["last_round"]["avg_goals"] == 3.0
+    assert res["prev_round"]["round"] == 19
+    assert res["prev_round"]["avg_goals"] == 1.0
+
+
+# --- pemetaan ---------------------------------------------------------------
+
+def test_mapping_files_load():
+    f24 = load_futbol24_sources()
+    g = load_goaloo_sources()
+    # Paraguay + Colombia harus ada di kedua pemetaan
+    assert f24["11541"]["futbol24_slug"] == "national/Paraguay/Division-Profesional/2026"
+    assert f24["11539"]["futbol24_slug"] == "national/Colombia/Primera-A/2026"
+    assert g["11541"]["goaloo_id"] == 354
+    assert g["11539"]["goaloo_id"] == 250
+    # Ettan South punya sub_league_name
+    assert g["68"].get("sub_league_name") == "South"
+    # tidak ada duplikat id di masing-masing pemetaan
+    assert len({v["futbol24_id"] for v in f24.values()}) == len(f24)
+    assert len({v["goaloo_id"] for v in g.values()}) == len(g)
+
+
+# --- refresh gabungan (mock storage + mock fetch) ----------------------------
+
+def _profile_df():
+    return pd.DataFrame([{
+        "league_code": 11541, "league_name": "Paraguay Division 1",
+        "score_combination_distribution": "{}",
+        "last_round_avg_goals": 2.5, "prev_round_avg_goals": 2.5,
+    }])
+
+
+def test_refresh_extra_stats_updates_profile():
+    storage = MagicMock()
+    storage.load_dataframe.return_value = _profile_df()
+    saved = {}
+
+    def save(name, df):
+        saved["df"] = df.copy()
+
+    storage.save_dataframe.side_effect = save
+
+    fake_dist = {"1:0": 0.2077, "2:1": 0.1769, "Other": 0.0231}
+    fake_rounds = {"sub_league": "Clausura",
+                   "last_round": {"round": 21, "avg_goals": 3.5, "matches": 6, "total_goals": 21},
+                   "prev_round": {"round": 20, "avg_goals": 2.5, "matches": 6, "total_goals": 15}}
+    with patch("services.league_extra_stats_fetcher.fetch_correct_score_distribution",
+               return_value=(fake_dist, 260, 84493)), \
+         patch("services.league_extra_stats_fetcher.fetch_round_avg_goals",
+               return_value=fake_rounds):
+        st = refresh_league_extra_stats(storage, 11541)
+    assert st["correct_score"] == "updated"
+    assert st["cs_total"] == 260
+    assert st["round_avg"] == "updated"
+    assert st["last_round_avg_goals"] == 3.5
+    assert st["prev_round_avg_goals"] == 2.5
+    df = saved["df"]
+    row = df.iloc[0]
+    assert json.loads(row["score_combination_distribution"]) == fake_dist
+    assert float(row["last_round_avg_goals"]) == 3.5
+    assert float(row["prev_round_avg_goals"]) == 2.5
+
+
+def test_refresh_extra_stats_no_mapping_is_fail_safe():
+    """Liga tanpa pemetaan -> status no_mapping, profil tidak disentuh."""
+    storage = MagicMock()
+    st = refresh_league_extra_stats(storage, 480)  # Copa Sudamericana
+    assert st["correct_score"] == "no_mapping"
+    assert st["round_avg"] == "no_mapping"
+    storage.save_dataframe.assert_not_called()
+
+
+def test_refresh_extra_stats_fetch_failure_is_fail_safe():
+    """Fetch gagal -> status fetch_failed, tidak raise."""
+    storage = MagicMock()
+    storage.load_dataframe.return_value = _profile_df()
+    with patch("services.league_extra_stats_fetcher.fetch_correct_score_distribution",
+               side_effect=RuntimeError("boom")), \
+         patch("services.league_extra_stats_fetcher.fetch_round_avg_goals",
+               side_effect=RuntimeError("boom")):
+        st = refresh_league_extra_stats(storage, 11541)
+    assert st["correct_score"] == "fetch_failed"
+    assert st["round_avg"] == "fetch_failed"

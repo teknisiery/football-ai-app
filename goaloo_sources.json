@@ -1,0 +1,231 @@
+{
+  "20": {
+    "goaloo_id": 22,
+    "season": "2026",
+    "goaloo_name": "NOR D1",
+    "league_name": "Norway Eliteserien"
+  },
+  "22": {
+    "goaloo_id": 123,
+    "season": "2026",
+    "goaloo_name": "NOR AL",
+    "league_name": "Norway Adeccoligaen"
+  },
+  "40": {
+    "goaloo_id": 26,
+    "season": "2026",
+    "goaloo_name": "SWE D1",
+    "league_name": "Sweden Allsvenskan"
+  },
+  "41": {
+    "goaloo_id": 13,
+    "season": "2026",
+    "goaloo_name": "FIN D1",
+    "league_name": "Finland Veikkausliiga"
+  },
+  "45": {
+    "goaloo_id": 3,
+    "season": "2026-2027",
+    "goaloo_name": "AUT D1",
+    "league_name": "Austria Bundesliga"
+  },
+  "46": {
+    "goaloo_id": 122,
+    "season": "2026",
+    "goaloo_name": "SWE D2",
+    "league_name": "Sweden Superettan"
+  },
+  "47": {
+    "goaloo_id": 127,
+    "season": "2026-2027",
+    "goaloo_name": "DEN D1",
+    "league_name": "Danish 1st Division"
+  },
+  "55": {
+    "goaloo_id": 212,
+    "season": "2026",
+    "goaloo_name": "FIN D2",
+    "league_name": "Finland Ykkonen"
+  },
+  "68": {
+    "goaloo_id": 218,
+    "season": "2026",
+    "goaloo_name": "SWE D1 SN",
+    "league_name": "Sweden Division 1",
+    "sub_league_name": "South"
+  },
+  "155": {
+    "goaloo_id": 2,
+    "season": "2026",
+    "goaloo_name": "ARG D1",
+    "league_name": "Argentina Primera Division"
+  },
+  "178": {
+    "goaloo_id": 353,
+    "season": "2026",
+    "goaloo_name": "EST D1",
+    "league_name": "Estonia Meistriliiga"
+  },
+  "188": {
+    "goaloo_id": 166,
+    "season": "2026",
+    "goaloo_name": "ICE PR",
+    "league_name": "Iceland Besta deild"
+  },
+  "192": {
+    "goaloo_id": 1,
+    "season": "2026",
+    "goaloo_name": "IRE PR",
+    "league_name": "Ireland Premier Division"
+  },
+  "197": {
+    "goaloo_id": 214,
+    "season": "2026",
+    "goaloo_name": "LAT D1",
+    "league_name": "Latvia Virsliga"
+  },
+  "198": {
+    "goaloo_id": 217,
+    "season": "2026",
+    "goaloo_name": "TOPLYGA",
+    "league_name": "Lithuania A Lyga"
+  },
+  "240": {
+    "goaloo_id": 596,
+    "season": "2026",
+    "goaloo_name": "ECU LPSA",
+    "league_name": "Liga Pro Ecuador Serie A"
+  },
+  "242": {
+    "goaloo_id": 21,
+    "season": "2026",
+    "goaloo_name": "MLS",
+    "league_name": "USA MLS"
+  },
+  "278": {
+    "goaloo_id": 240,
+    "season": "2026",
+    "goaloo_name": "URU D1",
+    "league_name": "Uruguay Primera Division"
+  },
+  "352": {
+    "goaloo_id": 140,
+    "season": "2026-2027",
+    "goaloo_name": "MEX D1",
+    "league_name": "Mexico Liga MX"
+  },
+  "390": {
+    "goaloo_id": 358,
+    "season": "2026",
+    "goaloo_name": "BRA D2",
+    "league_name": "Brazil Serie B"
+  },
+  "649": {
+    "goaloo_id": 60,
+    "season": "2026",
+    "goaloo_name": "CHA CSL",
+    "league_name": "China Super League"
+  },
+  "671": {
+    "goaloo_id": 469,
+    "season": "2026-2027",
+    "goaloo_name": "ARM D1",
+    "league_name": "Armenia Premier League"
+  },
+  "675": {
+    "goaloo_id": 381,
+    "season": "2026",
+    "goaloo_name": "ICE D1",
+    "league_name": "Iceland Division 1"
+  },
+  "678": {
+    "goaloo_id": 1043,
+    "season": "2026",
+    "goaloo_name": "EST D2",
+    "league_name": "Estonia Esiliiga"
+  },
+  "682": {
+    "goaloo_id": 466,
+    "season": "2026",
+    "goaloo_name": "KAZ PR",
+    "league_name": "Kazakhstan Premier League"
+  },
+  "704": {
+    "goaloo_id": 563,
+    "season": "2026",
+    "goaloo_name": "GEO D1",
+    "league_name": "Georgia Erovnuli Liga"
+  },
+  "772": {
+    "goaloo_id": 772,
+    "season": "2026",
+    "goaloo_name": "UZB D1",
+    "league_name": "Uzbekistan Super League"
+  },
+  "782": {
+    "goaloo_id": 61,
+    "season": "2026",
+    "goaloo_name": "CHA D1",
+    "league_name": "China League One"
+  },
+  "1238": {
+    "goaloo_id": 1169,
+    "season": "2026",
+    "goaloo_name": "COL D2",
+    "league_name": "Colombia Primera B"
+  },
+  "1240": {
+    "goaloo_id": 611,
+    "season": "2026",
+    "goaloo_name": "CHI D2",
+    "league_name": "Chile Primera B"
+  },
+  "1274": {
+    "goaloo_id": 616,
+    "season": "2026",
+    "goaloo_name": "AUS NSW",
+    "league_name": "NSW Premier League"
+  },
+  "1275": {
+    "goaloo_id": 436,
+    "season": "2026",
+    "goaloo_name": "AUS VPL",
+    "league_name": "VIC Premier League"
+  },
+  "10240": {
+    "goaloo_id": 1398,
+    "season": "2026",
+    "goaloo_name": "ECU LPSB",
+    "league_name": "Liga Pro Ecuador Serie B"
+  },
+  "11539": {
+    "goaloo_id": 250,
+    "season": "2026",
+    "goaloo_name": "COL D1",
+    "league_name": "Colombia Liga BetPlay"
+  },
+  "11612": {
+    "goaloo_id": 847,
+    "season": "2026-2027",
+    "goaloo_name": "MEX Lig2",
+    "league_name": "Liga de Expansion MX"
+  },
+  "11653": {
+    "goaloo_id": 415,
+    "season": "2026",
+    "goaloo_name": "CHI D1",
+    "league_name": "Chile Primera Division"
+  },
+  "16736": {
+    "goaloo_id": 593,
+    "season": "2026",
+    "goaloo_name": "BOL D1",
+    "league_name": "Bolivia Liga De Futbol Prof"
+  },
+  "11541": {
+    "goaloo_id": 354,
+    "season": "2026",
+    "goaloo_name": "PAR D1",
+    "league_name": "Paraguay Division 1"
+  }
+}

@@ -2224,6 +2224,51 @@ def main():
                             "🔄 Gagal mengambil statistik liga terbaru "
                             f"({_rs.get('detail', 'error')}) — prediksi memakai "
                             "statistik liga tersimpan.")
+                    # Status statistik tambahan (Correct Score futbol24 +
+                    # round avg goal goaloo) — gagal-aman, tidak blokir prediksi.
+                    _xs = _rs.get("extra_stats") or {}
+                    if _xs:
+                        _cs = _xs.get("correct_score")
+                        _ra = _xs.get("round_avg")
+                        if _cs == "updated" and _ra == "updated":
+                            st.caption(
+                                "🔄 Correct Score diperbarui dari futbol24 "
+                                f"({_xs.get('cs_total')} match, teratas "
+                                f"{_xs.get('cs_top')}); round avg goal diperbarui "
+                                f"dari goaloo (last "
+                                f"{_xs.get('last_round_avg_goals')}, prev "
+                                f"{_xs.get('prev_round_avg_goals')}).")
+                        elif _cs == "updated" or _ra == "updated":
+                            _parts = []
+                            if _cs == "updated":
+                                _parts.append(
+                                    f"Correct Score diperbarui dari futbol24 "
+                                    f"({_xs.get('cs_total')} match)")
+                            if _ra == "updated":
+                                _parts.append(
+                                    f"round avg goal diperbarui dari goaloo "
+                                    f"(last {_xs.get('last_round_avg_goals')}, "
+                                    f"prev {_xs.get('prev_round_avg_goals')})")
+                            st.caption("🔄 " + "; ".join(_parts) + ".")
+                            _missing = []
+                            if _cs == "no_mapping":
+                                _missing.append("Correct Score (futbol24)")
+                            elif _cs == "fetch_failed":
+                                _missing.append("Correct Score (gagal fetch)")
+                            if _ra == "no_mapping":
+                                _missing.append("round avg goal (goaloo)")
+                            elif _ra == "fetch_failed":
+                                _missing.append("round avg goal (gagal fetch)")
+                            if _missing:
+                                st.caption(
+                                    "ℹ️ Tidak diperbarui: "
+                                    + ", ".join(_missing)
+                                    + " — memakai nilai tersimpan.")
+                        else:
+                            st.caption(
+                                "ℹ️ Correct Score & round avg goal tidak "
+                                "diperbarui (" + str(_xs.get("detail", "")) + ") "
+                                "— memakai nilai tersimpan.")
                 render_prediction_card(summary)
                 if st.button("💾 Save Pending"):
                     ps = session.get_prediction_state()

@@ -229,6 +229,10 @@ def refresh_league_profile(storage, league_code, session=None,
     - Gagal apa pun -> status gagal, TIDAK raise; pemanggil tetap memakai
       profil tersimpan.
 
+    Setelah statistik utama, Correct Score (futbol24) dan round avg goal
+    (goaloo) ikut di-refresh lewat refresh_league_extra_stats; hasilnya
+    ada di kunci 'extra_stats' (gagal-aman, tidak memblokir prediksi).
+
     Mengembalikan dict status: 'refreshed' | 'added' | 'unchanged' |
     'no_league_code' | 'no_mapping' | 'fetch_failed' (+ 'detail' bila ada).
     """
@@ -283,46 +287,54 @@ def refresh_league_profile(storage, league_code, session=None,
                     profile_df.at[idx, col] = val
                     changed = True
         if not changed:
-            return {"status": "unchanged", "league_code": league_code,
-                    "league_name": entry.get("league_name"),
-                    "total_matches": row.get("total_matches")}
+            result = {"status": "unchanged", "league_code": league_code,
+                      "league_name": entry.get("league_name"),
+                      "total_matches": row.get("total_matches")}
+        else:
+            storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profile_df)
+            if session:
+                session.invalidate_league_profile_cache()
+            result = {"status": "refreshed", "league_code": league_code,
+                      "league_name": entry.get("league_name"),
+                      "total_matches": row.get("total_matches"),
+                      "league_avg_goals": row.get("league_avg_goals")}
+    else:
+        # Liga baru — tambah baris dengan statistik hasil fetch + default.
+        new_row = {
+            "league_code": league_code,
+            "league_name": entry.get("league_name") or entry.get("profile_name") or "Unknown League",
+            "league_avg_goals": row.get("league_avg_goals", 2.5),
+            "league_over25_pct": row.get("league_over25_pct", 0.5),
+            "league_btts_pct": row.get("league_btts_pct", 0.5),
+            "league_under35_pct": row.get("league_under35_pct", 0.7),
+            "eg_p25": 0.0, "eg_p75": 0.0,
+            "btts_p25": 0.0, "btts_p75": 0.0,
+            "ht0_p25": 0.0, "ht0_p75": 0.0,
+            "ev_over_threshold": DEFAULT_EV_OVER,
+            "ev_under_threshold": DEFAULT_EV_UNDER,
+            "total_matches": row.get("total_matches", 0),
+            "btts_threshold": 0.22,
+            "home_win_pct": row.get("home_win_pct", 0.40),
+            "away_win_pct": row.get("away_win_pct", 0.30),
+            "draw_pct": row.get("draw_pct", 0.30),
+            "score_combination_distribution": "{}",
+            "home_avg_goals": row.get("home_avg_goals", 1.20),
+            "away_avg_goals": row.get("away_avg_goals", 0.90),
+            "prev_round_avg_goals": 2.5,
+            "last_round_avg_goals": 2.5,
+        }
+        profile_df = pd.concat([profile_df, pd.DataFrame([new_row])], ignore_index=True)
         storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profile_df)
         if session:
             session.invalidate_league_profile_cache()
-        return {"status": "refreshed", "league_code": league_code,
-                "league_name": entry.get("league_name"),
-                "total_matches": row.get("total_matches"),
-                "league_avg_goals": row.get("league_avg_goals")}
+        result = {"status": "added", "league_code": league_code,
+                  "league_name": new_row["league_name"],
+                  "total_matches": new_row["total_matches"],
+                  "league_avg_goals": new_row["league_avg_goals"]}
 
-    # Liga baru — tambah baris dengan statistik hasil fetch + default.
-    new_row = {
-        "league_code": league_code,
-        "league_name": entry.get("league_name") or entry.get("profile_name") or "Unknown League",
-        "league_avg_goals": row.get("league_avg_goals", 2.5),
-        "league_over25_pct": row.get("league_over25_pct", 0.5),
-        "league_btts_pct": row.get("league_btts_pct", 0.5),
-        "league_under35_pct": row.get("league_under35_pct", 0.7),
-        "eg_p25": 0.0, "eg_p75": 0.0,
-        "btts_p25": 0.0, "btts_p75": 0.0,
-        "ht0_p25": 0.0, "ht0_p75": 0.0,
-        "ev_over_threshold": DEFAULT_EV_OVER,
-        "ev_under_threshold": DEFAULT_EV_UNDER,
-        "total_matches": row.get("total_matches", 0),
-        "btts_threshold": 0.22,
-        "home_win_pct": row.get("home_win_pct", 0.40),
-        "away_win_pct": row.get("away_win_pct", 0.30),
-        "draw_pct": row.get("draw_pct", 0.30),
-        "score_combination_distribution": "{}",
-        "home_avg_goals": row.get("home_avg_goals", 1.20),
-        "away_avg_goals": row.get("away_avg_goals", 0.90),
-        "prev_round_avg_goals": 2.5,
-        "last_round_avg_goals": 2.5,
-    }
-    profile_df = pd.concat([profile_df, pd.DataFrame([new_row])], ignore_index=True)
-    storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profile_df)
-    if session:
-        session.invalidate_league_profile_cache()
-    return {"status": "added", "league_code": league_code,
-            "league_name": new_row["league_name"],
-            "total_matches": new_row["total_matches"],
-            "league_avg_goals": new_row["league_avg_goals"]}
+    # Statistik tambahan (Correct Score futbol24 + round avg goal goaloo).
+    # Gagal-aman: bila sumber ini gagal, profil utama tetap tersimpan dan
+    # prediksi jalan dengan kolom lama + peringatan di UI.
+    from services.league_extra_stats_fetcher import refresh_league_extra_stats
+    result["extra_stats"] = refresh_league_extra_stats(storage, league_code, session)
+    return result

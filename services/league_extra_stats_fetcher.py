@@ -1,0 +1,427 @@
+"""Pengambilan otomatis statistik tambahan liga saat upload match.
+
+Dua sumber, keduanya bisa diakses TANPA browser (HTTP biasa):
+
+1. futbol24 (Correct Score) — API publik yang dipakai frontend-nya sendiri:
+   - GET https://api.futbol24.com/api/stats/league/meta?slug=<slug>
+     -> {"id": ..., "expire": ..., "sign": ...}
+   - GET https://api.futbol24.com/api/stats/league/correct_scores
+     ?expire=...&id=...&sign=...   (parameter HARUS urutan alfabetis,
+     kalau tidak server menolak 422 "Wrong param order")
+     -> [{"score": "1-0", "value": 54}, ...]
+   Skor sudah ternormalisasi "besar:kecil" (mis. "1-0" mencakup 1-0 kandang
+   DAN 0-1 tandang) — persis format score_combination_distribution aplikasi.
+   Skor dengan salah satu sisi >= 5 digabung ke "Other".
+   Pemetaan kode Sofascore -> slug ada di futbol24_sources.json.
+
+2. goaloo (last/prev round avg goal) — file JSON statis per liga:
+   - https://football.goaloo.com/jsData/matchResult/json/<musim>/s<id>_en.json
+   - ID liga + musim ada di football.goaloo.com/jsData/infoHeaderEn.js
+   - Isi: ScheduleList = {sub_<id>: {R_<n>: [[match_id, liga, -1,
+     datetime, home_id, away_id, 'FT-score', 'HT-score', ...]]}}
+   "Last round" = round bernomor tertinggi yang SEMUA match-nya punya skor
+   FT (round yang masih berjalan dilewati); "prev round" = round lengkap
+   sebelumnya di sub-liga yang sama. Sub-liga aktif = yang match
+   terakhirnya paling baru, kecuali pemetaan menentukan sub_league_name
+   (mis. Ettan South -> "South", karena file goaloo Division 1 berisi
+   grup North dan South).
+   Pemetaan kode Sofascore -> (goaloo_id, musim) ada di goaloo_sources.json.
+
+Semua fungsi di sini TIDAK PERNAH melempar exception ke pemanggil
+(gagal-aman: bila satu sumber gagal, kolom itu dibiarkan dari profil
+tersimpan dan status mencatat kegagalannya).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections import OrderedDict
+from datetime import datetime
+from typing import Any, Dict, Optional, Tuple
+
+import requests
+
+# Direktori root repo (folder yang berisi app.py).
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+FUTBOL24_API = "https://api.futbol24.com/api"
+GOALOO_BASE = "https://football.goaloo.com"
+
+REQUEST_TIMEOUT = 30
+
+_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+    )
+}
+
+
+# ---------------------------------------------------------------------------
+# Pemetaan sumber
+# ---------------------------------------------------------------------------
+
+def load_futbol24_sources() -> Dict[str, Dict[str, Any]]:
+    """Muat pemetaan kode Sofascore -> slug futbol24.
+
+    Mengembalikan {} bila file tidak ada / rusak (bukan error fatal).
+    """
+    path = os.path.join(BASE_DIR, "futbol24_sources.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def load_goaloo_sources() -> Dict[str, Dict[str, Any]]:
+    """Muat pemetaan kode Sofascore -> (goaloo_id, musim[, sub_league_name]).
+
+    Mengembalikan {} bila file tidak ada / rusak (bukan error fatal).
+    """
+    path = os.path.join(BASE_DIR, "goaloo_sources.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+# ---------------------------------------------------------------------------
+# futbol24 — Correct Score
+# ---------------------------------------------------------------------------
+
+def fetch_correct_score_distribution(
+    slug: str, session: Optional[requests.Session] = None
+) -> Tuple[Dict[str, float], int, Optional[int]]:
+    """Ambil distribusi Correct Score sebuah liga dari futbol24.
+
+    Mengembalikan (distribusi, total_match, futbol24_id) dengan distribusi
+    berupa dict kunci "H:A" (angka besar dulu) / "Other" -> probabilitas
+    0..1 yang jumlahnya 1.0. Melempar exception bila gagal (ditangkap oleh
+    refresh_league_extra_stats).
+    """
+    s = session or requests.Session()
+    s.headers.update(_HEADERS)
+
+    meta = s.get(
+        f"{FUTBOL24_API}/stats/league/meta",
+        params={"slug": slug},
+        timeout=REQUEST_TIMEOUT,
+    ).json()
+    if not isinstance(meta, dict) or "id" not in meta:
+        raise ValueError(f"meta futbol24 gagal untuk slug {slug!r}: {meta}")
+
+    # Parameter HARUS urutan alfabetis (expire, id, sign), kalau tidak 422.
+    params = OrderedDict(
+        [
+            ("expire", meta["expire"]),
+            ("id", meta["id"]),
+            ("sign", meta["sign"]),
+        ]
+    )
+    r = s.get(
+        f"{FUTBOL24_API}/stats/league/correct_scores",
+        params=params,
+        timeout=REQUEST_TIMEOUT,
+    )
+    r.raise_for_status()
+    cs_list = r.json()
+
+    counts: Dict[str, int] = {}
+    for item in cs_list:
+        try:
+            h, a = map(int, str(item["score"]).split("-"))
+            value = int(item["value"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        # Sama seperti update_league_profile: skor 5+ -> "Other",
+        # sisanya kunci "besar:kecil" (skor futbol24 sudah ternormalisasi).
+        key = "Other" if (h >= 5 or a >= 5) else f"{h}:{a}"
+        counts[key] = counts.get(key, 0) + value
+
+    total = sum(counts.values())
+    if total <= 0:
+        raise ValueError(f"correct_scores kosong untuk slug {slug!r}")
+    dist = {k: v / total for k, v in sorted(counts.items(), key=lambda kv: -kv[1])}
+    return dist, total, int(meta["id"])
+
+
+# ---------------------------------------------------------------------------
+# goaloo — last/prev round avg goal
+# ---------------------------------------------------------------------------
+
+def _round_avg_goals(matches) -> Tuple[Optional[float], int, int, int]:
+    """Rata-rata gol satu round. Mengembalikan (avg, selesai, total, gol).
+
+    avg None bila tidak ada match selesai di round itu.
+    """
+    goals = 0
+    done = 0
+    for m in matches:
+        ft = m[6] if len(m) > 6 else ""
+        if ft and "-" in ft:
+            try:
+                h, a = ft.split("-")
+                goals += int(h) + int(a)
+                done += 1
+            except ValueError:
+                pass
+    if done == 0:
+        return None, 0, len(matches), 0
+    return goals / done, done, len(matches), goals
+
+
+def fetch_round_avg_goals(
+    goaloo_id: int,
+    season: str,
+    sub_league_name: Optional[str] = None,
+    session: Optional[requests.Session] = None,
+    min_matches_per_round: int = 4,
+) -> Dict[str, Any]:
+    """Hitung last/prev round avg goal sebuah liga dari goaloo.
+
+    Mengembalikan dict:
+    {"sub_league": str, "last_round": {"round", "avg_goals", "matches",
+     "total_goals"} | None, "prev_round": ... | None}
+    Melempar exception bila gagal (ditangkap oleh refresh_league_extra_stats).
+
+    Pemilihan sub-liga: bila sub_league_name ditentukan, pakai itu
+    (mis. Ettan South -> "South"). Kalau tidak, pakai sub-liga yang
+    match terakhirnya paling baru — TAPI bila round lengkapnya rata-rata
+    kurang dari min_matches_per_round match (mis. grup playoff yang hanya
+    2 match/round), fallback ke sub-liga dengan rata-rata match per round
+    lengkap terbanyak (biasanya stage reguler), karena rata-rata dari
+    2 match terlalu berisik untuk sinyal tren.
+    """
+    s = session or requests.Session()
+    s.headers.update(_HEADERS)
+    url = f"{GOALOO_BASE}/jsData/matchResult/json/{season}/s{goaloo_id}_en.json"
+    r = s.get(url, timeout=REQUEST_TIMEOUT)
+    r.raise_for_status()
+    data = json.loads(r.content.decode("utf-8-sig"))
+
+    sched = data.get("ScheduleList", {}) or {}
+    subs = {f"sub_{row[0]}": row[1] for row in data.get("SubLeagueInfo", [])}
+    if not sched:
+        raise ValueError(f"goaloo: ScheduleList kosong (id={goaloo_id}, musim={season})")
+
+    # Round lengkap per sub-liga + tanggal match terakhir.
+    def _completed_rounds(rounds):
+        out = []
+        for rk, matches in rounds.items():
+            try:
+                n = int(str(rk).split("_")[1])
+            except (IndexError, ValueError):
+                continue
+            avg, done, total, goals = _round_avg_goals(matches)
+            if avg is not None and done == total and total > 0:
+                out.append((n, avg, done, goals))
+        out.sort()
+        return out
+
+    def _latest_dt(rounds):
+        latest: Optional[datetime] = None
+        for matches in rounds.values():
+            for m in matches:
+                ft = m[6] if len(m) > 6 else ""
+                if ft and "-" in ft:
+                    try:
+                        dt = datetime.strptime(m[3], "%Y-%m-%d %H:%M")
+                    except (ValueError, IndexError):
+                        continue
+                    if latest is None or dt > latest:
+                        latest = dt
+        return latest
+
+    info = {}
+    for key, rounds in sched.items():
+        comp = _completed_rounds(rounds)
+        if not comp:
+            continue
+        avg_matches = sum(c[2] for c in comp) / len(comp)
+        info[key] = {
+            "completed": comp,
+            "avg_matches": avg_matches,
+            "latest": _latest_dt(rounds),
+        }
+    if not info:
+        raise ValueError(f"goaloo: tidak ada round lengkap (id={goaloo_id})")
+
+    # Pilih sub-liga.
+    chosen_key: Optional[str] = None
+    if sub_league_name:
+        needle = sub_league_name.strip().lower()
+        for key, name in subs.items():
+            if key in info and needle in str(name).lower():
+                chosen_key = key
+                break
+    if chosen_key is None:
+        # Sub-liga dengan match terakhir paling baru.
+        def _key_latest(item):
+            dt = item[1]["latest"]
+            return dt if dt is not None else datetime.min
+
+        latest_key = max(info.items(), key=_key_latest)[0]
+        # Bila round-nya terlalu kecil (mis. grup playoff 2 match),
+        # fallback ke sub-liga dengan rata-rata match/round terbanyak.
+        if info[latest_key]["avg_matches"] < min_matches_per_round:
+            def _key_full(item):
+                dt = item[1]["latest"]
+                return (item[1]["avg_matches"], dt if dt is not None else datetime.min)
+
+            chosen_key = max(info.items(), key=_key_full)[0]
+        else:
+            chosen_key = latest_key
+    if chosen_key is None:
+        raise ValueError(f"goaloo: tidak ada sub-liga bermatch selesai (id={goaloo_id})")
+
+    completed = info[chosen_key]["completed"]
+
+    def _fmt(entry):
+        if entry is None:
+            return None
+        n, avg, done, goals = entry
+        return {
+            "round": n,
+            "avg_goals": round(avg, 4),
+            "matches": done,
+            "total_goals": goals,
+        }
+
+    last = completed[-1] if completed else None
+    prev = completed[-2] if len(completed) >= 2 else None
+    return {
+        "sub_league": subs.get(chosen_key, chosen_key),
+        "last_round": _fmt(last),
+        "prev_round": _fmt(prev),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Refresh gabungan ke profil liga
+# ---------------------------------------------------------------------------
+
+def refresh_league_extra_stats(
+    storage, league_code, session: Optional[Any] = None
+) -> Dict[str, Any]:
+    """Perbarui kolom Correct Score + round avg goal profil liga.
+
+    Dipanggil SETELAH refresh statistik utama (makeyourstats) — profil liga
+    sudah ada di titik ini (dibuat bila liga baru). Mengembalikan status:
+    {
+      "correct_score": "updated" | "no_mapping" | "fetch_failed",
+      "round_avg": "updated" | "no_mapping" | "fetch_failed",
+      "cs_total": int | None, "cs_top": str | None,
+      "last_round_avg_goals": float | None, "prev_round_avg_goals": float | None,
+      "detail": str,
+    }
+    Tidak pernah melempar exception; kegagalan satu sumber tidak memblokir
+    sumber lain maupun prediksi.
+    """
+    from services.storage import ResourceRegistry
+
+    status: Dict[str, Any] = {
+        "correct_score": "no_mapping",
+        "round_avg": "no_mapping",
+        "cs_total": None,
+        "cs_top": None,
+        "last_round_avg_goals": None,
+        "prev_round_avg_goals": None,
+        "detail": "",
+    }
+    if league_code is None:
+        status["detail"] = "tanpa league_code"
+        return status
+
+    code = str(int(league_code))
+    details = []
+
+    # --- Correct Score (futbol24) ---
+    f24_sources = load_futbol24_sources()
+    entry = f24_sources.get(code)
+    if not entry:
+        details.append("Correct Score: liga belum terpetakan di futbol24")
+    else:
+        try:
+            dist, total, _fid = fetch_correct_score_distribution(
+                entry["futbol24_slug"]
+            )
+            profile_df = storage.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
+            mask = profile_df["league_code"] == int(league_code)
+            if mask.any():
+                idx = profile_df[mask].index[0]
+                profile_df.at[idx, "score_combination_distribution"] = json.dumps(dist)
+                storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profile_df)
+                if session is not None:
+                    session.invalidate_league_profile_cache()
+                status["correct_score"] = "updated"
+                status["cs_total"] = total
+                top_key = next(iter(dist))
+                status["cs_top"] = f"{top_key} {dist[top_key]:.1%}"
+                details.append(
+                    f"Correct Score: diperbarui dari futbol24 ({total} match, "
+                    f"teratas {top_key} {dist[top_key]:.1%})"
+                )
+            else:
+                status["correct_score"] = "fetch_failed"
+                details.append("Correct Score: profil liga tidak ditemukan")
+        except Exception as e:
+            status["correct_score"] = "fetch_failed"
+            details.append(f"Correct Score: gagal ({e})")
+
+    # --- Round avg goal (goaloo) ---
+    g_sources = load_goaloo_sources()
+    gentry = g_sources.get(code)
+    if not gentry:
+        details.append("Round avg goal: liga belum terpetakan di goaloo")
+    else:
+        try:
+            res = fetch_round_avg_goals(
+                int(gentry["goaloo_id"]),
+                str(gentry["season"]),
+                sub_league_name=gentry.get("sub_league_name"),
+            )
+            last = res.get("last_round")
+            prev = res.get("prev_round")
+            if last is None:
+                status["round_avg"] = "fetch_failed"
+                details.append("Round avg goal: tidak ada round lengkap di goaloo")
+            else:
+                profile_df = storage.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
+                mask = profile_df["league_code"] == int(league_code)
+                if mask.any():
+                    idx = profile_df[mask].index[0]
+                    profile_df.at[idx, "last_round_avg_goals"] = float(last["avg_goals"])
+                    if prev is not None:
+                        profile_df.at[idx, "prev_round_avg_goals"] = float(prev["avg_goals"])
+                    storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profile_df)
+                    if session is not None:
+                        session.invalidate_league_profile_cache()
+                    status["round_avg"] = "updated"
+                    status["last_round_avg_goals"] = float(last["avg_goals"])
+                    if prev is not None:
+                        status["prev_round_avg_goals"] = float(prev["avg_goals"])
+                    sub = res.get("sub_league", "")
+                    details.append(
+                        f"Round avg goal: diperbarui dari goaloo ({sub} — "
+                        f"last R{last['round']} avg {last['avg_goals']}"
+                        + (
+                            f", prev R{prev['round']} avg {prev['avg_goals']}"
+                            if prev is not None
+                            else ""
+                        )
+                        + ")"
+                    )
+                else:
+                    status["round_avg"] = "fetch_failed"
+                    details.append("Round avg goal: profil liga tidak ditemukan")
+        except Exception as e:
+            status["round_avg"] = "fetch_failed"
+            details.append(f"Round avg goal: gagal ({e})")
+
+    status["detail"] = "; ".join(details)
+    return status

@@ -1,0 +1,182 @@
+{
+  "20": {
+    "futbol24_slug": "national/Norway/Eliteserien/2026",
+    "futbol24_id": 84770,
+    "profile_name": "Norway Eliteserien"
+  },
+  "22": {
+    "futbol24_slug": "national/Norway/1-Division/2026",
+    "futbol24_id": 84787,
+    "profile_name": "Norway 1st Obosligaen"
+  },
+  "40": {
+    "futbol24_slug": "national/Sweden/Allsvenskan/2026",
+    "futbol24_id": 84798,
+    "profile_name": "Sweden Allsvenskan"
+  },
+  "41": {
+    "futbol24_slug": "national/Finland/Veikkausliiga/2026",
+    "futbol24_id": 85906,
+    "profile_name": "Finlandia Veikkausliiga"
+  },
+  "45": {
+    "futbol24_slug": "national/Austria/Bundesliga/2026-2027",
+    "futbol24_id": 86824,
+    "profile_name": "Austrian Bundesliga"
+  },
+  "46": {
+    "futbol24_slug": "national/Sweden/Superettan/2026",
+    "futbol24_id": 84800,
+    "profile_name": "Sweden Superettan"
+  },
+  "47": {
+    "futbol24_slug": "national/Denmark/1-Division/2026-2027",
+    "futbol24_id": 86650,
+    "profile_name": "Denmark First Division"
+  },
+  "55": {
+    "futbol24_slug": "national/Finland/Ykkonen/2026",
+    "futbol24_id": 86027,
+    "profile_name": "Finlandia Ykkösliiga"
+  },
+  "68": {
+    "futbol24_slug": "national/Sweden/Ettan-Sodra/2026",
+    "futbol24_id": 85019,
+    "profile_name": "Sweden  Ettan South"
+  },
+  "155": {
+    "futbol24_slug": "national/Argentina/Primera-Division/2026",
+    "futbol24_id": 84531,
+    "profile_name": "Argentina D1"
+  },
+  "178": {
+    "futbol24_slug": "national/Estonia/Meistriliiga/2026",
+    "futbol24_id": 85506,
+    "profile_name": "Estonia Meistriliiga"
+  },
+  "188": {
+    "futbol24_slug": "national/Iceland/Premier/2026",
+    "futbol24_id": 86052,
+    "profile_name": "Iceland Besta deild"
+  },
+  "192": {
+    "futbol24_slug": "national/Ireland/Premier-League/2026",
+    "futbol24_id": 84526,
+    "profile_name": "Ireland Primera Divisi"
+  },
+  "197": {
+    "futbol24_slug": "national/Latvia/Virsliga/2026",
+    "futbol24_id": 85685,
+    "profile_name": "Latvia Virslīga"
+  },
+  "198": {
+    "futbol24_slug": "national/Lithuania/A-Lyga/2026",
+    "futbol24_id": 85494,
+    "profile_name": "Lithuania ALyga"
+  },
+  "240": {
+    "futbol24_slug": "national/Ecuador/Campeonato-Serie-A/2026",
+    "futbol24_id": 85362,
+    "profile_name": "Ecuador Liga Pro"
+  },
+  "242": {
+    "futbol24_slug": "national/United-States/MLS/2026",
+    "futbol24_id": 84505,
+    "profile_name": "USA MLS"
+  },
+  "278": {
+    "futbol24_slug": "national/Uruguay/Primera-Division/2026",
+    "futbol24_id": 84846,
+    "profile_name": "Uruguay Primera División"
+  },
+  "352": {
+    "futbol24_slug": "national/Mexico/Primera-Division/2026-2027",
+    "futbol24_id": 86993,
+    "profile_name": "Mexico Liga MX"
+  },
+  "390": {
+    "futbol24_slug": "national/Brazil/Serie-B/2026",
+    "futbol24_id": 85742,
+    "profile_name": "Brazil Serie B"
+  },
+  "649": {
+    "futbol24_slug": "national/China/Super-League/2026",
+    "futbol24_id": 85511,
+    "profile_name": "China CSL"
+  },
+  "671": {
+    "futbol24_slug": "national/Armenia/Premier-League/2026-2027",
+    "futbol24_id": 87397,
+    "profile_name": "Armenia  Premier League"
+  },
+  "678": {
+    "futbol24_slug": "national/Estonia/Esiliiga/2026",
+    "futbol24_id": 85561,
+    "profile_name": "Estonia D2 Esiliiga"
+  },
+  "682": {
+    "futbol24_slug": "national/Kazakhstan/Super-League/2026",
+    "futbol24_id": 85554,
+    "profile_name": "Kazakhstan Premier League"
+  },
+  "704": {
+    "futbol24_slug": "national/Georgia/Erovnuli-Liga/2026",
+    "futbol24_id": 85496,
+    "profile_name": " Georgia Premier League"
+  },
+  "772": {
+    "futbol24_slug": "national/Uzbekistan/Professional-Football-League/2026",
+    "futbol24_id": 85374,
+    "profile_name": "Uzbekistan Super league"
+  },
+  "782": {
+    "futbol24_slug": "national/China/League-One/2026",
+    "futbol24_id": 85535,
+    "profile_name": "China league One"
+  },
+  "1238": {
+    "futbol24_slug": "national/Colombia/Primera-B/2026",
+    "futbol24_id": 84891,
+    "profile_name": "Columbia Primera B"
+  },
+  "1240": {
+    "futbol24_slug": "national/Chile/Primera-B/2026",
+    "futbol24_id": 85125,
+    "profile_name": "Chile Primera B"
+  },
+  "1275": {
+    "futbol24_slug": "national/Australia/NPL-Victoria/2026",
+    "futbol24_id": 85348,
+    "profile_name": "Australia NPL Victoria"
+  },
+  "10240": {
+    "futbol24_slug": "national/Ecuador/Campeonato-Serie-B/2026",
+    "futbol24_id": 85663,
+    "profile_name": "Ecuador Serie B"
+  },
+  "11539": {
+    "futbol24_slug": "national/Colombia/Primera-A/2026",
+    "futbol24_id": 84772,
+    "profile_name": "Columbia Liga BetPlay"
+  },
+  "11541": {
+    "futbol24_slug": "national/Paraguay/Division-Profesional/2026",
+    "futbol24_id": 84493,
+    "profile_name": "Paraguay Division 1"
+  },
+  "11612": {
+    "futbol24_slug": "national/Mexico/Liga-de-Expansion/2026-2027",
+    "futbol24_id": 87557,
+    "profile_name": "Mexico Expansión MX"
+  },
+  "11653": {
+    "futbol24_slug": "national/Chile/Primera-Division/2026",
+    "futbol24_id": 84982,
+    "profile_name": "Chile Primera Divisi"
+  },
+  "16736": {
+    "futbol24_slug": "national/Bolivia/Liga-de-Futbol-Prof/2026",
+    "futbol24_id": 85412,
+    "profile_name": "Bolivia Liga De Futbol Prof"
+  }
+}
