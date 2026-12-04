@@ -285,5 +285,12 @@
     "country": "Bolivia",
     "league_name": "Liga De Futbol Prof",
     "profile_name": "Bolivia Liga De Futbol Prof"
+  },
+  "1015": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/indonesia/liga-1/1019",
+    "makeyourstats_id": 1019,
+    "country": "Indonesia",
+    "league_name": "Liga 1",
+    "profile_name": "Indonesia Super League"
   }
 }

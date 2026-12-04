@@ -191,6 +191,11 @@ def test_mapping_files_load():
     assert f24["11539"]["futbol24_slug"] == "national/Colombia/Primera-A/2026"
     assert g["11541"]["goaloo_id"] == 354
     assert g["11539"]["goaloo_id"] == 250
+    # Indonesia Liga 1 (1015) harus ada di ketiga pemetaan
+    assert f24["1015"]["futbol24_slug"] == "national/Indonesia/Super-League/2026-2027"
+    assert f24["1015"]["futbol24_id"] == 87141
+    assert g["1015"]["goaloo_id"] == 1122
+    assert g["1015"]["season"] == "2026-2027"
     # Ettan South punya sub_league_name
     assert g["68"].get("sub_league_name") == "South"
     # tidak ada duplikat id di masing-masing pemetaan
