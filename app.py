@@ -55,6 +55,7 @@ from services.league_stats_fetcher import refresh_league_profile
 from services.pending_service import PendingService
 from services.threshold_service import ThresholdService
 from services.coherence_filter import evaluate_coherence
+from services.ah_decision import decide_ah, settle_ah
 from services.shadow_predictor import compute_shadow_prediction
 
 # ============================================================
@@ -90,6 +91,9 @@ class PendingContract:
         # Coherence: alasan veto (mis. 1X2 bertentangan dengan top-3 CS)
         # agar Pending Manager bisa menampilkan keterangan, bukan hanya NO BET.
         "coherence_reason",
+        # Asian Handicap — pasar sisi pengganti 1X2.
+        "prediction_ah","stake_ah","ah_line","ah_voor",
+        "ev_ah_home","ev_ah_away","ah_home_odds","ah_away_odds",
         "cs_score_1", "cs_odds_1", "cs_stake_1",
         "cs_score_2", "cs_odds_2", "cs_stake_2",
         "cs_score_3", "cs_odds_3", "cs_stake_3",
@@ -904,6 +908,27 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
     except Exception as e:
         shadow_result = {'error': str(e)}
 
+    # --- Asian Handicap (AH) sebagai pasar sisi pengganti 1X2 ---
+    # 1X2 sulit karena draw paling susah diprediksi model (3 dari 6
+    # kekalahan 1X2 pada evaluasi Des 2026 berakhir seri). AH adalah pasar
+    # 2 arah: draw tidak otomatis kalah (line 0 = push, ±0,25 = setengah).
+    # Voor ditentukan dari odds 1X2 (tim odds terkecil memberi voor) — lihat
+    # services/ah_decision.py. 1X2 tidak lagi dipasang sebagai taruhan;
+    # probabilitas dan EV 1X2 tetap tersimpan sebagai info.
+    ah_decision = decide_ah(
+        score_probs=r.get('score_probs'),
+        ah_odds=session.ah_odds,
+        odds_1x2=odds_1x2_dict,
+        ev_threshold=ev_th_over,
+        target_net_profit=100000.0,
+    )
+    prediction_ah = ah_decision["prediction_ah"]
+    stake_ah = ah_decision["stake_ah"]
+    prediction_1x2 = "NO BET"
+    stake_1x2 = 0.0
+    r['prediction_1x2'] = prediction_1x2
+    r['stake_1x2'] = stake_1x2
+
     summary = {
         "home": home, "away": away, "league": safe_html(str(df.get('league_name','Unknown'))),
         "ou_pred": ou_pred, "ou_line": ou_line, "over_odds": over_odds, "under_odds": under_odds,
@@ -929,6 +954,18 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
         "ev_1x2_away": ev_1x2_away,
         "prediction_1x2": prediction_1x2,
         "stake_1x2": stake_1x2,
+        # Asian Handicap — pasar sisi pengganti 1X2 (lihat decide_ah).
+        "prediction_ah": prediction_ah,
+        "stake_ah": stake_ah,
+        "ev_ah_home": ah_decision["ev_home"],
+        "ev_ah_away": ah_decision["ev_away"],
+        "ah_line": ah_decision["ah_line"],
+        "ah_voor": ah_decision["ah_voor"],
+        "ah_home_odds": ah_decision["ah_home_odds"],
+        "ah_away_odds": ah_decision["ah_away_odds"],
+        "p_home_cover": ah_decision["p_home_cover"],
+        "p_away_cover": ah_decision["p_away_cover"],
+        "p_ah_push": ah_decision["p_push"],
         "movement": movement,
         "btts_movement": btts_movement,
         "ah_movement": ah_movement,
@@ -1081,6 +1118,21 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                         lines.append(f"1X2 (TARUHAN {pred_1x2} - Rp{int(float(stake_1x2)):,})")
                 elif pred_1x2 == 'NO BET':
                     lines.append("1X2 (NO BET)")
+
+                # Asian Handicap — pasar sisi pengganti 1X2.
+                pred_ah = row.get('prediction_ah')
+                stake_ah = row.get('stake_ah')
+                if pred_ah and pred_ah != 'NO BET' and stake_ah is not None and float(stake_ah) > 0:
+                    ah_line = row.get('ah_line')
+                    odds_col = 'ah_home_odds' if str(pred_ah).upper() == 'HOME' else 'ah_away_odds'
+                    odds_ah = row.get(odds_col)
+                    line_txt = f" {float(ah_line):+.2f}" if ah_line is not None and not pd.isna(ah_line) else ""
+                    if odds_ah is not None and not pd.isna(odds_ah) and float(odds_ah) > 0:
+                        lines.append(f"AH (TARUHAN {pred_ah}{line_txt} @{float(odds_ah):.2f} - Rp{int(float(stake_ah)):,})")
+                    else:
+                        lines.append(f"AH (TARUHAN {pred_ah}{line_txt} - Rp{int(float(stake_ah)):,})")
+                elif pred_ah == 'NO BET':
+                    lines.append("AH (NO BET)")
 
                 rec_btts = row.get('recommendation_btts')
                 stake_btts = row.get('stake_btts')
@@ -1610,6 +1662,88 @@ def render_1x2_history(session: SessionManager, storage: StorageProvider):
                     f"Skor: {score} | {status_str}"
                     f"</div>", unsafe_allow_html=True
                 )
+
+
+def render_ah_history(session: SessionManager, storage: StorageProvider):
+    st.subheader("🎯 AH History")
+    try:
+        raw = storage.load_dataframe(ResourceRegistry.HISTORY)
+    except:
+        raw = pd.DataFrame()
+    if raw.empty:
+        st.info("Belum ada data history.")
+        return
+
+    if 'prediction_ah' not in raw.columns:
+        st.info("Data AH belum tersedia di history.")
+        return
+
+    df = raw.dropna(subset=['prediction_ah']).copy()
+    bets_df = df[df['prediction_ah'] != 'NO BET'].copy()
+    nobet_df = df[df['prediction_ah'] == 'NO BET'].copy()
+
+    if not bets_df.empty:
+        bets_df['settlement_dt'] = pd.to_datetime(bets_df.get('settlement_time'), errors='coerce')
+        bets_df = bets_df.dropna(subset=['settlement_dt'])
+        bets_df['tanggal'] = bets_df['settlement_dt'].dt.date
+
+        if 'profit_ah' not in bets_df.columns:
+            bets_df['profit_ah'] = np.nan
+        if 'result_ah' not in bets_df.columns:
+            bets_df['result_ah'] = None
+
+        for idx, row in bets_df.iterrows():
+            if pd.notna(row.get('profit_ah')):
+                continue
+            pred = str(row.get('prediction_ah', '')).strip().upper()
+            try:
+                stake = float(row.get('stake_ah', 0) or 0)
+            except (TypeError, ValueError):
+                stake = 0.0
+            try:
+                home_goals = int(row.get('home_goals', 0) or 0)
+                away_goals = int(row.get('away_goals', 0) or 0)
+            except (TypeError, ValueError):
+                home_goals = away_goals = 0
+            try:
+                line = float(row.get('ah_line', 0) or 0)
+            except (TypeError, ValueError):
+                line = 0.0
+            odds_col = 'ah_home_odds' if pred == 'HOME' else 'ah_away_odds'
+            try:
+                odds = float(row.get(odds_col, 0) or 0)
+            except (TypeError, ValueError):
+                odds = 0.0
+            if pred in ('HOME', 'AWAY') and stake > 0 and odds > 1:
+                profit, result = settle_ah(home_goals, away_goals, line, pred, stake, odds)
+                bets_df.at[idx, 'profit_ah'] = profit
+                bets_df.at[idx, 'result_ah'] = result
+
+        valid_profit = pd.to_numeric(bets_df['profit_ah'], errors='coerce').notna()
+        bets_df = bets_df[valid_profit].copy()
+        if bets_df.empty:
+            st.info("Data profit AH belum tersedia di history.")
+        else:
+            bets_df['profit_ah'] = pd.to_numeric(bets_df['profit_ah'], errors='coerce').fillna(0.0)
+            accumulated_profit_ah = bets_df['profit_ah'].sum()
+            st.metric("Profit Akumulasi AH", f"Rp {accumulated_profit_ah:+,.0f}")
+
+            hari_ini = datetime.now().date()
+            start_date = hari_ini - timedelta(days=6)
+            bets_df_7d = bets_df[(bets_df['tanggal'] >= start_date) & (bets_df['tanggal'] <= hari_ini)].copy()
+            if bets_df_7d.empty:
+                st.info("Tidak ada data AH aktif dalam 7 hari terakhir.")
+            else:
+                total_profit = bets_df_7d['profit_ah'].sum()
+                total_bets = len(bets_df_7d)
+                win_count = (bets_df_7d['result_ah'].astype(str).str.upper().isin(['FULL WIN', 'HALF WIN'])).sum()
+                total_stake = pd.to_numeric(bets_df_7d.get('stake_ah', 0), errors='coerce').fillna(0).sum()
+                st.metric("Total Profit AH (7 Hari)", f"Rp {total_profit:+,.0f}")
+                st.metric("Taruhan AH (7 Hari)", f"{total_bets} (menang {win_count})")
+                if total_stake > 0:
+                    st.metric("ROI AH (7 Hari)", f"{total_profit / total_stake * 100:+.1f}%")
+    else:
+        st.info("Belum ada taruhan AH aktif di history.")
 
 
 def render_btts_history(session: SessionManager, storage: StorageProvider):
@@ -2428,6 +2562,15 @@ def main():
                     # Alasan veto coherence (mis. 1X2 vs top-3 CS) — disimpan
                     # agar Pending Manager bisa menampilkan keterangan.
                     row['coherence_reason'] = summary.get('coherence_reason')
+                    # Asian Handicap — pasar sisi pengganti 1X2.
+                    row['prediction_ah'] = summary.get('prediction_ah')
+                    row['stake_ah'] = summary.get('stake_ah', 0)
+                    row['ah_line'] = summary.get('ah_line')
+                    row['ah_voor'] = summary.get('ah_voor')
+                    row['ev_ah_home'] = summary.get('ev_ah_home')
+                    row['ev_ah_away'] = summary.get('ev_ah_away')
+                    row['ah_home_odds'] = summary.get('ah_home_odds')
+                    row['ah_away_odds'] = summary.get('ah_away_odds')
 
                     # Simpan data BTTS
                     row['recommendation_btts'] = summary.get('recommendation_btts')
@@ -2510,9 +2653,10 @@ def main():
                         st.success("Disimpan ke Pending!")
                     st.rerun()
 
-                tab_shadow, tab1, tab2, tab_match_pnl, tab2_5, tab2_6, tab3, tab4, tab5, tab6, tab7, tab8, tab9 = st.tabs([
+                tab_shadow, tab1, tab2, tab_match_pnl, tab2_5, tab_ah, tab2_6, tab3, tab4, tab5, tab6, tab7, tab8, tab9 = st.tabs([
                     "🆕 Prediksi Baru",
                     "📋 Pending", "📝 Settlement", "💰 MATCH P&L", "🎯 1X2",
+                    "🎯 AH",
                     "🤝 BTTS", "🎯 Correct Score", "📜 History", "🧠 Learning",
                     "🗄️ Database", "📋 Trans Log", "🐞 Debug", "📊 Perf"
                 ], on_change="rerun", key="main_tabs")
@@ -2528,6 +2672,8 @@ def main():
                     with tab_match_pnl: render_match_pnl(session, db_storage)
                 if tab2_5.open:
                     with tab2_5: render_1x2_history(session, db_storage)
+                if tab_ah.open:
+                    with tab_ah: render_ah_history(session, db_storage)
                 if tab2_6.open:
                     with tab2_6: render_btts_history(session, db_storage)
                 if tab3.open:

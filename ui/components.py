@@ -81,10 +81,18 @@ def render_prediction_card(summary: dict):
         ("💰", "EV Under", f"{ev_under:+.3f}<br>Odds: {under_odds:.2f}", ev_c(ev_under)),
     ], allow_html=True)
 
-    # Baris kedua: 1X2, Stake 1X2, BTTS, Stake OU
+    # Baris kedua: AH (pasar sisi pengganti 1X2), Stake AH, BTTS, Stake OU
     stake_val = summary.get('stake', 0)
-    rec_1x2 = summary.get('prediction_1x2')
-    stake_1x2 = summary.get('stake_1x2', 0)
+    rec_ah = summary.get('prediction_ah')
+    stake_ah = summary.get('stake_ah', 0)
+    ah_line = summary.get('ah_line')
+    if rec_ah and rec_ah != 'NO BET' and ah_line is not None:
+        try:
+            ah_label = f"{rec_ah} {float(ah_line):+.2f}"
+        except (TypeError, ValueError):
+            ah_label = str(rec_ah)
+    else:
+        ah_label = rec_ah if rec_ah else "N/A"
     rec_btts = summary.get('recommendation_btts')
     stake_btts = summary.get('stake_btts', 0)
 
@@ -98,12 +106,12 @@ def render_prediction_card(summary: dict):
             btts_value += f" ({summary.get('confidence_btts', 0):.0%})"
 
     cards_row2 = [
-        ("🎯", "1X2",
-         rec_1x2 if rec_1x2 else "N/A",
-         "#16a34a" if rec_1x2 and rec_1x2 != 'NO BET' else ("#ef4444" if rec_1x2 == 'NO BET' else "#334155")),
-        ("💵", "Stake 1X2",
-         f"Rp{stake_1x2:,.0f}" if (rec_1x2 and rec_1x2 != 'NO BET') else "Rp0",
-         "#16a34a" if stake_1x2 > 0 else "#6b7280"),
+        ("🎯", "AH",
+         ah_label,
+         "#16a34a" if rec_ah and rec_ah != 'NO BET' else ("#ef4444" if rec_ah == 'NO BET' else "#334155")),
+        ("💵", "Stake AH",
+         f"Rp{stake_ah:,.0f}" if (rec_ah and rec_ah != 'NO BET') else "Rp0",
+         "#16a34a" if stake_ah > 0 else "#6b7280"),
         ("🤝", "BTTS",
          btts_value,
          btts_card_color(rec_btts) if rec_btts else btts_c(
