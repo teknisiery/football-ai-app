@@ -174,4 +174,23 @@ def render_prediction_card(summary: dict):
             unsafe_allow_html=True
         )
 
+    # Alasan NO BET (coherence veto) — tampilkan keterangannya, jangan
+    # hanya "NO BET". Mis. 1X2 HOME yang bertentangan dengan top-3 CS.
+    # Pesan default "Data skor tidak tersedia..." bukan veto, jadi tidak ditampilkan.
+    coh_reason = summary.get('coherence_reason')
+    if isinstance(coh_reason, str) and coh_reason.strip() and coh_reason != "Data skor tidak tersedia untuk coherence check.":
+        st.markdown(
+            f"<p style='text-align:center; font-size:0.85rem; color:#f59e0b; margin:6px 0;'>"
+            f"⚠️ Alasan NO BET: {safe_html(coh_reason)}</p>",
+            unsafe_allow_html=True
+        )
+    coh_warnings = summary.get('coherence_warnings') or []
+    if coh_warnings:
+        warn_txt = "; ".join(str(w) for w in coh_warnings)
+        st.markdown(
+            f"<p style='text-align:center; font-size:0.75rem; color:#a0a0b0; margin:4px 0;'>"
+            f"ℹ️ {safe_html(warn_txt)}</p>",
+            unsafe_allow_html=True
+        )
+
     st.markdown("</div>", unsafe_allow_html=True)

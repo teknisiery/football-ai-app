@@ -87,6 +87,9 @@ class PendingContract:
         "recommendation","stake",
         # P1-3 (CLV): closing odds diisi saat settlement; clv = bet/close - 1
         "close_over_odds","close_under_odds","clv",
+        # Coherence: alasan veto (mis. 1X2 bertentangan dengan top-3 CS)
+        # agar Pending Manager bisa menampilkan keterangan, bukan hanya NO BET.
+        "coherence_reason",
         "cs_score_1", "cs_odds_1", "cs_stake_1",
         "cs_score_2", "cs_odds_2", "cs_stake_2",
         "cs_score_3", "cs_odds_3", "cs_stake_3",
@@ -1096,6 +1099,15 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                         st.markdown(f"<p style='margin:2px 0;'>{safe_html(line)}</p>", unsafe_allow_html=True)
                 else:
                     st.markdown("<p>Belum ada rekomendasi.</p>", unsafe_allow_html=True)
+                # Keterangan tambahan bila ada pasar yang di-veto coherence
+                # (mis. 1X2 bertentangan dengan top-3 Correct Score) — jangan
+                # hanya tampil "NO BET" tanpa alasan.
+                coh = row.get('coherence_reason')
+                if isinstance(coh, str) and coh.strip() and coh != "Data skor tidak tersedia untuk coherence check.":
+                    st.markdown(
+                        f"<p style='margin:2px 0; color:#f59e0b;'>⚠️ Alasan NO BET: {safe_html(coh)}</p>",
+                        unsafe_allow_html=True
+                    )
                 st.markdown("---")
 
                 def _get_initial(val):
@@ -2370,6 +2382,9 @@ def main():
                     row['ev_1x2_away'] = summary.get('ev_1x2_away')
                     row['prediction_1x2'] = summary.get('prediction_1x2')
                     row['stake_1x2'] = summary.get('stake_1x2', 0)
+                    # Alasan veto coherence (mis. 1X2 vs top-3 CS) — disimpan
+                    # agar Pending Manager bisa menampilkan keterangan.
+                    row['coherence_reason'] = summary.get('coherence_reason')
 
                     # Simpan data BTTS
                     row['recommendation_btts'] = summary.get('recommendation_btts')
