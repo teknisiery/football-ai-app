@@ -50,6 +50,8 @@ from services.league_profile import (
     update_league_profile,
     add_new_league,
 )
+# Auto-refresh statistik liga dari makeyourstats saat upload match.
+from services.league_stats_fetcher import refresh_league_profile
 from services.pending_service import PendingService
 from services.threshold_service import ThresholdService
 from services.coherence_filter import evaluate_coherence
@@ -434,6 +436,9 @@ class AppState:
     analysis_needed: bool = False
     debug_trace: List[str] = field(default_factory=list)
     league_profile_cache: Optional[pd.DataFrame] = None
+    # Status auto-refresh statistik liga terakhir (dari makeyourstats) —
+    # ditampilkan di UI setelah prediksi, bertahan melewati st.rerun.
+    league_refresh_status: Optional[dict] = None
     uploaded_file: Optional[object] = None
     uploaded_df: Optional[pd.DataFrame] = None
     uploaded_odds: Optional[dict] = None
@@ -591,6 +596,18 @@ def run_analysis(session: SessionManager, storage: StorageProvider, predictor: P
     # dinormalisasi. Jangan parse nama file mentah di sini — file contoh Ery
     # 'Atl_tico_Nacional_vs_Millonarios.csv' membuat split(' vs ') crash.
     home, away = resolve_match_teams(df, session.uploaded_file.name)
+    # Auto-refresh statistik liga dari makeyourstats (sebelum attach) —
+    # supaya prediksi memakai baseline musim berjalan, bukan snapshot lama.
+    # Gagal-aman: bila fetch gagal / liga belum terpetakan, prediksi tetap
+    # jalan dengan profil tersimpan dan statusnya ditampilkan di UI.
+    league_code = None
+    if 'league_code' in df.columns and len(df) > 0:
+        try:
+            league_code = int(df['league_code'].iloc[0])
+        except (TypeError, ValueError):
+            league_code = None
+    session.state.league_refresh_status = refresh_league_profile(
+        storage, league_code, session)
     df = attach_league_profile(storage, df, session)
     df = add_features(df)
     result = predictor.predict(df)
@@ -2182,6 +2199,31 @@ def main():
 
             summary = get_match_prediction_summary(session, db_storage)
             if summary:
+                # Status auto-refresh statistik liga (makeyourstats).
+                _rs = session.state.league_refresh_status
+                if _rs:
+                    _st = _rs.get("status")
+                    _nm = _rs.get("league_name") or f"liga {_rs.get('league_code')}"
+                    if _st in ("refreshed", "added"):
+                        _verb = "ditambahkan" if _st == "added" else "diperbarui"
+                        st.success(
+                            f"🔄 Statistik {_nm} {_verb} otomatis dari makeyourstats "
+                            f"({ _rs.get('total_matches')} match, avg gol "
+                            f"{_rs.get('league_avg_goals')}).")
+                    elif _st == "unchanged":
+                        st.caption(
+                            f"🔄 Statistik {_nm} sudah terbaru "
+                            f"({ _rs.get('total_matches')} match).")
+                    elif _st == "no_mapping":
+                        st.warning(
+                            "🔄 Liga ini belum terpetakan ke makeyourstats — "
+                            "prediksi memakai statistik liga tersimpan. "
+                            "Tambahkan pemetaannya di league_sources.json.")
+                    elif _st == "fetch_failed":
+                        st.warning(
+                            "🔄 Gagal mengambil statistik liga terbaru "
+                            f"({_rs.get('detail', 'error')}) — prediksi memakai "
+                            "statistik liga tersimpan.")
                 render_prediction_card(summary)
                 if st.button("💾 Save Pending"):
                     ps = session.get_prediction_state()

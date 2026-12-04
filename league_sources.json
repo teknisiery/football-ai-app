@@ -1,0 +1,289 @@
+{
+  "20": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/norway/eliteserien/444",
+    "makeyourstats_id": 444,
+    "country": "Norway",
+    "league_name": "Eliteserien",
+    "profile_name": "Norway Eliteserien"
+  },
+  "22": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/norway/obos-ligaen/447",
+    "makeyourstats_id": 447,
+    "country": "Norway",
+    "league_name": "OBOS Ligaen",
+    "profile_name": "Norway 1st Obosligaen"
+  },
+  "40": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/sweden/allsvenskan/573",
+    "makeyourstats_id": 573,
+    "country": "Sweden",
+    "league_name": "Allsvenskan",
+    "profile_name": "Sweden Allsvenskan"
+  },
+  "41": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/finland/veikkausliiga/292",
+    "makeyourstats_id": 292,
+    "country": "Finland",
+    "league_name": "Veikkausliiga",
+    "profile_name": "Finlandia Veikkausliiga"
+  },
+  "45": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/germany/bundesliga/82",
+    "makeyourstats_id": 82,
+    "country": "Germany",
+    "league_name": "Bundesliga",
+    "profile_name": "Austrian Bundesliga"
+  },
+  "46": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/sweden/superettan/579",
+    "makeyourstats_id": 579,
+    "country": "Sweden",
+    "league_name": "Superettan",
+    "profile_name": "Sweden Superettan"
+  },
+  "47": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/denmark/first-division/274",
+    "makeyourstats_id": 274,
+    "country": "Denmark",
+    "league_name": "First Division",
+    "profile_name": "Denmark First Division"
+  },
+  "55": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/finland/ykkosliiga/295",
+    "makeyourstats_id": 295,
+    "country": "Finland",
+    "league_name": "Ykkösliiga",
+    "profile_name": "Finlandia Ykkösliiga"
+  },
+  "68": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/sweden/ettan-south/588",
+    "makeyourstats_id": 588,
+    "country": "Sweden",
+    "league_name": "Ettan: South",
+    "profile_name": "Sweden  Ettan South"
+  },
+  "155": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/argentina/liga-profesional-de-futbol/636",
+    "makeyourstats_id": 636,
+    "country": "Argentina",
+    "league_name": "Liga Profesional de Fútbol",
+    "profile_name": "Argentina D1"
+  },
+  "178": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/estonia/meistriliiga/286",
+    "makeyourstats_id": 286,
+    "country": "Estonia",
+    "league_name": "Meistriliiga",
+    "profile_name": "Estonia Meistriliiga"
+  },
+  "188": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/iceland/pepsideild/345",
+    "makeyourstats_id": 345,
+    "country": "Iceland",
+    "league_name": "Besta deild",
+    "profile_name": "Iceland Besta deild"
+  },
+  "192": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/republic-of-ireland/premier-division/360",
+    "makeyourstats_id": 360,
+    "country": "Republic of Ireland",
+    "league_name": "Premier Division",
+    "profile_name": "Ireland Primera Divisi"
+  },
+  "197": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/latvia/virsliga/399",
+    "makeyourstats_id": 399,
+    "country": "Latvia",
+    "league_name": "Virsliga",
+    "profile_name": "Latvia Virslīga"
+  },
+  "198": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/lithuania/a-lyga/405",
+    "makeyourstats_id": 405,
+    "country": "Lithuania",
+    "league_name": "A Lyga",
+    "profile_name": "Lithuania ALyga"
+  },
+  "240": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/ecuador/liga-pro/696",
+    "makeyourstats_id": 696,
+    "country": "Ecuador",
+    "league_name": "Liga Pro",
+    "profile_name": "Ecuador Liga Pro"
+  },
+  "242": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/united-states/major-league-soccer/779",
+    "makeyourstats_id": 779,
+    "country": "United States",
+    "league_name": "Major League Soccer",
+    "profile_name": "USA MLS"
+  },
+  "278": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/uruguay/primera-division/770",
+    "makeyourstats_id": 770,
+    "country": "Uruguay",
+    "league_name": "Primera Division",
+    "profile_name": "Uruguay Primera División"
+  },
+  "352": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/mexico/liga-mx/743",
+    "makeyourstats_id": 743,
+    "country": "Mexico",
+    "league_name": "Liga MX",
+    "profile_name": "Mexico Liga MX"
+  },
+  "390": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/brazil/serie-b/651",
+    "makeyourstats_id": 651,
+    "country": "Brazil",
+    "league_name": "Serie B",
+    "profile_name": "Brazil Serie B"
+  },
+  "480": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/south-america/copa-sudamericana/1116",
+    "makeyourstats_id": 1116,
+    "country": "South America",
+    "league_name": "Copa Sudamericana",
+    "profile_name": "Copa Sundamericana"
+  },
+  "649": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/china/super-league/989",
+    "makeyourstats_id": 989,
+    "country": "China",
+    "league_name": "Super League",
+    "profile_name": "China CSL"
+  },
+  "671": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/armenia/premier-league/175",
+    "makeyourstats_id": 175,
+    "country": "Armenia",
+    "league_name": "Premier League",
+    "profile_name": "Armenia  Premier League"
+  },
+  "675": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/iceland/inkasso-deildin/348",
+    "makeyourstats_id": 348,
+    "country": "Iceland",
+    "league_name": "Inkasso-Deildin",
+    "profile_name": "Iceland Inkasso-Deild"
+  },
+  "678": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/estonia/esiliiga-a/289",
+    "makeyourstats_id": 289,
+    "country": "Estonia",
+    "league_name": "Esiliiga A",
+    "profile_name": "Estonia D2 Esiliiga"
+  },
+  "682": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/kazakhstan/premier-league/393",
+    "makeyourstats_id": 393,
+    "country": "Kazakhstan",
+    "league_name": "Premier League",
+    "profile_name": "Kazakhstan Premier League"
+  },
+  "704": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/georgia/crystalbet-erovnuli-liga/319",
+    "makeyourstats_id": 319,
+    "country": "Georgia",
+    "league_name": "Crystalbet Erovnuli Liga",
+    "profile_name": "Georgia Premier League"
+  },
+  "772": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/uzbekistan/super-league/1349",
+    "makeyourstats_id": 1349,
+    "country": "Uzbekistan",
+    "league_name": "Super league",
+    "profile_name": "Uzbekistan Super league"
+  },
+  "782": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/china/league-one/992",
+    "makeyourstats_id": 992,
+    "country": "China",
+    "league_name": "League One",
+    "profile_name": "China league One"
+  },
+  "1238": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/colombia/torneo-betplay/678",
+    "makeyourstats_id": 678,
+    "country": "Colombia",
+    "league_name": "Primera B",
+    "profile_name": "Columbia Primera B"
+  },
+  "1240": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/chile/primera-b/666",
+    "makeyourstats_id": 666,
+    "country": "Chile",
+    "league_name": "Primera B",
+    "profile_name": "Chile Primera B"
+  },
+  "1260": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/australia/capital-territory/1382",
+    "makeyourstats_id": 1382,
+    "country": "Australia",
+    "league_name": "Capital Territory",
+    "profile_name": " Australia Capital Territory"
+  },
+  "1268": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/australia/npl-queensland/1409",
+    "makeyourstats_id": 1409,
+    "country": "Australia",
+    "league_name": "Npl Queensland",
+    "profile_name": "Australia NPL Queensland"
+  },
+  "1274": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/australia/northern-nsw/1514",
+    "makeyourstats_id": 1514,
+    "country": "Australia",
+    "league_name": "Northern Nsw",
+    "profile_name": " Australia NSW"
+  },
+  "1275": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/australia/npl-victoria/1490",
+    "makeyourstats_id": 1490,
+    "country": "Australia",
+    "league_name": "Npl Victoria",
+    "profile_name": "Australia NPL Victoria"
+  },
+  "10240": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/ecuador/liga-pro-serie-b/699",
+    "makeyourstats_id": 699,
+    "country": "Ecuador",
+    "league_name": "Liga Pro Serie B",
+    "profile_name": "Ecuador Serie B"
+  },
+  "11539": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/colombia/liga-betplay/672",
+    "makeyourstats_id": 672,
+    "country": "Colombia",
+    "league_name": "Liga BetPlay",
+    "profile_name": "Columbia Liga BetPlay"
+  },
+  "11541": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/paraguay/division-1/755",
+    "makeyourstats_id": 755,
+    "country": "Paraguay",
+    "league_name": "Division 1",
+    "profile_name": "Paraguay Division 1"
+  },
+  "11612": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/mexico/liga-de-expansion-mx/749",
+    "makeyourstats_id": 749,
+    "country": "Mexico",
+    "league_name": "Liga de Expansión MX",
+    "profile_name": "Mexico Expansión MX"
+  },
+  "11653": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/chile/primera-division/663",
+    "makeyourstats_id": 663,
+    "country": "Chile",
+    "league_name": "Primera Division",
+    "profile_name": "Chile Primera Divisi"
+  },
+  "16736": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/bolivia/liga-de-futbol-prof/1098",
+    "makeyourstats_id": 1098,
+    "country": "Bolivia",
+    "league_name": "Liga De Futbol Prof",
+    "profile_name": "Bolivia Liga De Futbol Prof"
+  }
+}
