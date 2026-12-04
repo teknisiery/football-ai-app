@@ -83,6 +83,8 @@ class PendingContract:
         "home_ht_goals","away_ht_goals","home_goals","away_goals",
         "actual_over","actual_btts","settlement_time",
         "recommendation","stake",
+        # P1-3 (CLV): closing odds diisi saat settlement; clv = bet/close - 1
+        "close_over_odds","close_under_odds","clv",
         "cs_score_1", "cs_odds_1", "cs_stake_1",
         "cs_score_2", "cs_odds_2", "cs_stake_2",
         "cs_score_3", "cs_odds_3", "cs_stake_3",
@@ -1080,6 +1082,14 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                 with c3: ft_h = st.number_input("FT Home", value=init_ft_h, key=f"fth_{match_uid}", min_value=0, step=1)
                 with c4: ft_a = st.number_input("FT Away", value=init_ft_a, key=f"fta_{match_uid}", min_value=0, step=1)
 
+                # P1-3 (CLV): closing odds pada garis taruhan, diisi saat
+                # settlement. 0 = tidak ada data (CLV tidak dihitung).
+                # Isi dengan odds sesaat sebelum kickoff untuk sisi yang sama.
+                st.markdown("**Closing odds (untuk CLV)** — odds sesaat sebelum kickoff, pada garis yang sama. Kosongkan (0) bila tidak ada datanya.")
+                c5,c6 = st.columns(2)
+                with c5: close_o = st.number_input("Close Over", value=0.0, key=f"clo_{match_uid}", min_value=0.0, step=0.01, format="%.2f")
+                with c6: close_u = st.number_input("Close Under", value=0.0, key=f"clu_{match_uid}", min_value=0.0, step=0.01, format="%.2f")
+
                 processing_key = f"processing_{match_uid}"
                 if processing_key not in st.session_state:
                     st.session_state[processing_key] = False
@@ -1109,7 +1119,9 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                                 ht_h_val, ht_a_val,
                                 ft_h_val, ft_a_val,
                                 storage,
-                                session
+                                session,
+                                close_over_odds=(float(close_o) if close_o and float(close_o) > 1.0 else None),
+                                close_under_odds=(float(close_u) if close_u and float(close_u) > 1.0 else None),
                             )
                             if success:
                                 st.success(message)
@@ -1896,6 +1908,32 @@ def render_learning(session: SessionManager, storage: StorageProvider):
         c3.metric("Yield", f"{eval_result['yield_pct']:.2f}%")
         st.caption(f"Berdasarkan {eval_result['total_bets_fin']} taruhan, total profit Rp {eval_result['total_profit_fin']:+,.0f}")
     else: st.info("Belum ada taruhan yang dipasang.")
+
+    # P1-3 (CLV): metrik proses terbaik — menilai skill tanpa menunggu hasil.
+    st.markdown("**Closing Line Value (CLV)**")
+    try:
+        hist = storage.load_dataframe(ResourceRegistry.HISTORY)
+    except Exception:
+        hist = pd.DataFrame()
+    if hist is None or hist.empty or 'clv' not in hist.columns:
+        st.info("Belum ada data CLV. Isi closing odds saat settlement untuk mulai melacak CLV.")
+    else:
+        clv = pd.to_numeric(hist['clv'], errors='coerce').dropna()
+        # Hanya taruhan aktif (bukan NO BET) yang punya CLV bermakna.
+        if 'recommendation' in hist.columns:
+            mask_bet = hist['recommendation'].astype(str).str.upper() != 'NO BET'
+            clv = pd.to_numeric(hist.loc[mask_bet, 'clv'], errors='coerce').dropna()
+        if clv.empty:
+            st.info("Belum ada taruhan dengan closing odds. Isi closing odds saat settlement untuk mulai melacak CLV.")
+        else:
+            n_clv = len(clv)
+            avg_clv = float(clv.mean())
+            pct_pos = float((clv > 0).mean() * 100)
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Taruhan dgn CLV", f"{n_clv}")
+            c2.metric("Rata-rata CLV", f"{avg_clv:+.2%}")
+            c3.metric("CLV positif", f"{pct_pos:.0f}%")
+            st.caption("CLV = odds taruhan / odds penutupan − 1. CLV positif berarti odds yang diambil lebih baik dari close — tanda adanya edge, bahkan sebelum hasil settlement. Isi closing odds saat settlement (0 = tidak ada data).")
 
 
 def render_database(session: SessionManager, storage: StorageProvider):

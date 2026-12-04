@@ -19,8 +19,14 @@ class PendingService:
         ft_away_goals: int,
         storage: StorageProvider,
         session=None,
+        close_over_odds=None,
+        close_under_odds=None,
     ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
         """Proses settlement untuk satu baris pending.
+
+        close_over_odds / close_under_odds (P1-3): closing odds (desimal)
+        pada garis taruhan, diisi dari UI settlement. Bila None/0, CLV tidak
+        dihitung (None), bukan 0.
 
         Returns:
             Tuple[bool, str, dict | None]:
@@ -38,6 +44,17 @@ class PendingService:
         full_record['totalgol_ft'] = ft_home_goals + ft_away_goals
         full_record['totalgol_ht'] = ht_home_goals + ht_away_goals
         full_record['settlement_time'] = pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S")
+        # P1-3: simpan closing odds (hanya bila diisi dengan nilai valid > 1).
+        try:
+            _co = float(close_over_odds) if close_over_odds is not None else None
+            full_record['close_over_odds'] = _co if (_co is not None and _co > 1.0) else None
+        except (TypeError, ValueError):
+            full_record['close_over_odds'] = None
+        try:
+            _cu = float(close_under_odds) if close_under_odds is not None else None
+            full_record['close_under_odds'] = _cu if (_cu is not None and _cu > 1.0) else None
+        except (TypeError, ValueError):
+            full_record['close_under_odds'] = None
 
         # Pastikan status VALIDATED terbawa ke history meskipun row_dict tidak mengirimkannya
         full_record['prediction_status'] = 'VALIDATED'

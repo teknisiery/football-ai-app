@@ -38,6 +38,7 @@ class SettlementEngine:
         if rec == 'NO BET' or (stake_val is not None and float(stake_val) == 0):
             profit_ou = 0.0
             result_ou = "NO BET"
+            clv = None
         else:
             effective_stake = float(stake_val) if (stake_val is not None and float(stake_val) > 0) else 100000.0
             pred_str = str(row.get('prediction', '')).strip().upper()
@@ -54,8 +55,24 @@ class SettlementEngine:
                     'result': 'UNKNOWN',
                     'actual_over': np.nan,
                     'actual_btts': 0,
-                    'cs_profit': 0.0
+                    'cs_profit': 0.0,
+                    'clv': None,
                 }
+
+            # P1-3 (CLV): bandingkan odds taruhan dengan closing odds pada
+            # garis yang sama. close_*_odds diisi saat settlement; bila tidak
+            # diisi, CLV = None (tidak dihitung, bukan 0).
+            clv = None
+            try:
+                if bet_type == "OVER":
+                    close_odds = row.get('close_over_odds')
+                else:
+                    close_odds = row.get('close_under_odds')
+                if close_odds is not None and not pd_is_na(close_odds):
+                    from utils import compute_clv
+                    clv = compute_clv(odds, float(close_odds))
+            except (TypeError, ValueError):
+                clv = None
 
             splits = split_quarter_line(ou_line)
             total_profit = 0.0
@@ -126,5 +143,6 @@ class SettlementEngine:
             'result': result_ou,
             'actual_over': actual_over,
             'actual_btts': actual_btts,
-            'cs_profit': cs_profit
+            'cs_profit': cs_profit,
+            'clv': clv,
         }

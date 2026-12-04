@@ -153,6 +153,26 @@ def split_quarter_line(ou_line: float) -> List[Tuple[float, float]]:
         return [(ou_line, 1.0)]
 
 
+def compute_clv(bet_odds: float, close_odds: float):
+    """Closing Line Value (CLV) per 1 unit: bet_odds/close_odds - 1.
+
+    Mengukur apakah odds yang diambil mengalahkan garis penutupan (closing
+    line). CLV positif = odds taruhan lebih baik dari close (value didapat);
+    CLV negatif = odds taruhan lebih buruk dari close. CLV adalah metrik
+    proses terbaik yang teruji — menilai skill tanpa menunggu hasil settlement.
+    Odds harus desimal (>1). Mengembalikan None bila input tidak valid
+    (mis. closing odds tidak diisi).
+    """
+    try:
+        bet_odds = float(bet_odds)
+        close_odds = float(close_odds)
+    except (TypeError, ValueError):
+        return None
+    if bet_odds <= 1.0 or close_odds <= 1.0:
+        return None
+    return bet_odds / close_odds - 1.0
+
+
 def platt_calibrate(p: float, coef: float, intercept: float) -> float:
     """Kalibrasi Platt (regresi logistik 1 fitur): sigmoid(coef*p + intercept).
     Dipakai untuk memetakan probabilitas mentah model menjadi probabilitas
