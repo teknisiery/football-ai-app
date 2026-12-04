@@ -1,4 +1,5 @@
 # utils.py
+import math
 import pandas as pd
 import numpy as np
 from io import BytesIO
@@ -142,13 +143,20 @@ def settle_basic(total_goals: int, line: float, bet_type: str) -> str:
         else: return "LOSE"
 
 def split_quarter_line(ou_line: float) -> List[Tuple[float, float]]:
-    remainder = round(ou_line % 1, 2)
+    # WAJIB pakai math.floor (bukan int() dan bukan `ou_line % 1`):
+    # untuk garis NEGATIF (AH saat tim tandang memberi voor), `% 1` di
+    # Python memberi sisa positif dan int() memotong ke nol — sehingga
+    # split(-0.25) dulu salah jadi [(0.5, 0.5), (1.0, 0.5)].
+    # math.floor(-0.25) = -1 -> remainder 0.75 -> [(-0.5, 0.5), (0.0, 0.5)].
+    # Untuk garis positif (OU, selalu >= 0) hasilnya identik dengan kode lama.
+    base = math.floor(ou_line)
+    remainder = round(ou_line - base, 2)
     if remainder == 0.0 or remainder == 0.5:
         return [(ou_line, 1.0)]
     elif remainder == 0.25:
-        return [(float(int(ou_line)), 0.5), (int(ou_line) + 0.5, 0.5)]
+        return [(float(base), 0.5), (base + 0.5, 0.5)]
     elif remainder == 0.75:
-        return [(int(ou_line) + 0.5, 0.5), (int(ou_line) + 1.0, 0.5)]
+        return [(base + 0.5, 0.5), (base + 1.0, 0.5)]
     else:
         return [(ou_line, 1.0)]
 

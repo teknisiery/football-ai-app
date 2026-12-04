@@ -16,6 +16,32 @@ from services.ah_decision import (
     resolve_ah_line,
     settle_ah,
 )
+from utils import split_quarter_line
+
+
+class TestSplitQuarterLineNegative:
+    """Regresi bug 2026-12-05: split garis quarter NEGATIF (AH saat tim
+    tandang memberi voor) dulu salah karena `% 1` dan int() — mis.
+    split(-0.25) jadi [(0.5, 0.5), (1.0, 0.5)]. Harus pakai math.floor."""
+
+    def test_negative_quarter_lines(self):
+        assert split_quarter_line(-0.25) == [(-0.5, 0.5), (0.0, 0.5)]
+        assert split_quarter_line(-0.75) == [(-1.0, 0.5), (-0.5, 0.5)]
+        assert split_quarter_line(-1.25) == [(-1.5, 0.5), (-1.0, 0.5)]
+        assert split_quarter_line(-1.75) == [(-2.0, 0.5), (-1.5, 0.5)]
+
+    def test_negative_whole_and_half_unchanged(self):
+        assert split_quarter_line(-1.0) == [(-1.0, 1.0)]
+        assert split_quarter_line(-0.5) == [(-0.5, 1.0)]
+        assert split_quarter_line(0.0) == [(0.0, 1.0)]
+
+    def test_positive_lines_unchanged(self):
+        # Perilaku lama untuk garis positif (OU) tidak berubah.
+        assert split_quarter_line(2.75) == [(2.5, 0.5), (3.0, 0.5)]
+        assert split_quarter_line(2.25) == [(2.0, 0.5), (2.5, 0.5)]
+        assert split_quarter_line(2.5) == [(2.5, 1.0)]
+        assert split_quarter_line(0.25) == [(0.0, 0.5), (0.5, 0.5)]
+        assert split_quarter_line(0.75) == [(0.5, 0.5), (1.0, 0.5)]
 
 
 # Distribusi skor sederhana (probabilitas total = 1.0).
