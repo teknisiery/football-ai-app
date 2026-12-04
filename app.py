@@ -341,7 +341,7 @@ class Predictor:
         k_over = calc_kelly(prob_over, over_odds)
         k_under = calc_kelly(1 - prob_over, under_odds)
 
-        pred_ou = int(prob_over >= 0.10)
+        pred_ou = int(prob_over >= 0.5)
 
         return PredictionResult(
             expected_goal=lam,

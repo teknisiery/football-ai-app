@@ -24,14 +24,14 @@ def evaluate_ou_decision(
         stake (float): 0 jika NO BET
     """
     prob_under = 1.0 - prob_over
-    if prob_over >= 0.10 and ev_over > ev_th_over:
+    if prob_over >= 0.5 and ev_over > ev_th_over:
         return {
             "ou_pred": "OVER",
             "recommendation": "TARUHAN OVER",
             "rec_color": "a",
             "stake": default_stake,
         }
-    elif prob_under >= 0.10 and ev_under > ev_th_under:
+    elif prob_under >= 0.5 and ev_under > ev_th_under:
         return {
             "ou_pred": "UNDER",
             "recommendation": "TARUHAN UNDER",

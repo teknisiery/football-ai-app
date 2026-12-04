@@ -83,9 +83,9 @@ def calculate_live_recommendation(
     kelly_under = calc_kelly(1 - prob_over, current_under_odds)
 
     ev_th_over, ev_th_under = ThresholdService.get_thresholds(storage)
-    if prob_over >= 0.10 and ev_over > ev_th_over:
+    if prob_over >= 0.5 and ev_over > ev_th_over:
         rec = "OVER"
-    elif (1 - prob_over) >= 0.10 and ev_under > ev_th_under:
+    elif (1 - prob_over) >= 0.5 and ev_under > ev_th_under:
         rec = "UNDER"
     else:
         rec = "NO BET"
