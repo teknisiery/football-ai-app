@@ -196,6 +196,11 @@ def test_mapping_files_load():
     assert f24["1015"]["futbol24_id"] == 87141
     assert g["1015"]["goaloo_id"] == 1122
     assert g["1015"]["season"] == "2026-2027"
+    # Azerbaijan Premier League (709) harus ada di kedua pemetaan
+    assert f24["709"]["futbol24_slug"] == "national/Azerbaijan/Premier-League/2026-2027"
+    assert f24["709"]["futbol24_id"] == 87704
+    assert g["709"]["goaloo_id"] == 613
+    assert g["709"]["season"] == "2026-2027"
     # Ettan South punya sub_league_name
     assert g["68"].get("sub_league_name") == "South"
     # tidak ada duplikat id di masing-masing pemetaan

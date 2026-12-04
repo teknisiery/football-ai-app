@@ -292,5 +292,12 @@
     "country": "Indonesia",
     "league_name": "Liga 1",
     "profile_name": "Indonesia Super League"
+  },
+  "709": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/azerbaijan/premier-league/190",
+    "makeyourstats_id": 190,
+    "country": "Azerbaijan",
+    "league_name": "Premier League",
+    "profile_name": "Azerbaijan  Premier League"
   }
 }
