@@ -173,7 +173,7 @@ class TestRefresh:
 
     def test_mapping_file_loads(self):
         sources = load_league_sources()
-        assert len(sources) == 47  # 40 liga lama + Paraguay (11541) + Liga 1 (1015) + Azerbaijan (709) + Saudi (955) + Qatar (825) + UAE (971) + 2. Bundesliga (44)
+        assert len(sources) == 56  # 40 liga lama + Paraguay (11541) + Liga 1 (1015) + Azerbaijan (709) + Saudi (955) + Qatar (825) + UAE (971) + 2. Bundesliga (44) + 9 liga Eropa (8, 18, 23, 34, 35, 37, 53, 182, 238)
         assert sources["11539"]["makeyourstats_id"] == 672
         assert sources["278"]["makeyourstats_id"] == 770
         assert sources["11541"]["makeyourstats_id"] == 755
@@ -183,3 +183,17 @@ class TestRefresh:
         assert sources["825"]["makeyourstats_id"] == 938
         assert sources["971"]["makeyourstats_id"] == 959
         assert sources["44"]["makeyourstats_id"] == 85
+        # Austria (45) diperbaiki: dulu salah menunjuk Bundesliga Jerman (82), kini 181
+        assert sources["45"]["makeyourstats_id"] == 181
+        assert sources["45"]["country"] == "Austria"
+        # Bundesliga Jerman (35) tetap 82 — jangan tertukar dengan Austria
+        assert sources["35"]["makeyourstats_id"] == 82
+        # 9 liga Eropa baru
+        assert sources["34"]["makeyourstats_id"] == 301
+        assert sources["182"]["makeyourstats_id"] == 304
+        assert sources["37"]["makeyourstats_id"] == 72
+        assert sources["23"]["makeyourstats_id"] == 384
+        assert sources["53"]["makeyourstats_id"] == 387
+        assert sources["18"]["makeyourstats_id"] == 9
+        assert sources["8"]["makeyourstats_id"] == 564
+        assert sources["238"]["makeyourstats_id"] == 462

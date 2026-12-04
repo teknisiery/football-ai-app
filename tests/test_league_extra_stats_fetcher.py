@@ -220,6 +220,43 @@ def test_mapping_files_load():
     assert f24["44"]["futbol24_id"] == 87096
     assert g["44"]["goaloo_id"] == 9
     assert g["44"]["season"] == "2026-2027"
+    # 9 liga Eropa baru harus ada di kedua pemetaan
+    assert f24["34"]["futbol24_slug"] == "national/France/Ligue-1/2026-2027"
+    assert f24["34"]["futbol24_id"] == 86807
+    assert g["34"]["goaloo_id"] == 11
+    assert g["34"]["season"] == "2026-2027"
+    assert f24["182"]["futbol24_slug"] == "national/France/Ligue-2/2026-2027"
+    assert f24["182"]["futbol24_id"] == 86809
+    assert g["182"]["goaloo_id"] == 12
+    assert g["182"]["season"] == "2026-2027"
+    assert f24["37"]["futbol24_slug"] == "national/Netherlands/Eredivisie/2026-2027"
+    assert f24["37"]["futbol24_id"] == 86740
+    assert g["37"]["goaloo_id"] == 16
+    assert g["37"]["season"] == "2026-2027"
+    assert f24["35"]["futbol24_slug"] == "national/Germany/Bundesliga/2026-2027"
+    assert f24["35"]["futbol24_id"] == 87084
+    assert g["35"]["goaloo_id"] == 8
+    assert g["35"]["season"] == "2026-2027"
+    assert f24["23"]["futbol24_slug"] == "national/Italy/Serie-A/2026-2027"
+    assert f24["23"]["futbol24_id"] == 86646
+    assert g["23"]["goaloo_id"] == 34
+    assert g["23"]["season"] == "2026-2027"
+    assert f24["53"]["futbol24_slug"] == "national/Italy/Serie-B/2026-2027"
+    assert f24["53"]["futbol24_id"] == 87719
+    assert g["53"]["goaloo_id"] == 40
+    assert g["53"]["season"] == "2026-2027"
+    assert f24["18"]["futbol24_slug"] == "national/England/Championship/2026-2027"
+    assert f24["18"]["futbol24_id"] == 87021
+    assert g["18"]["goaloo_id"] == 37
+    assert g["18"]["season"] == "2026-2027"
+    assert f24["8"]["futbol24_slug"] == "national/Spain/Primera-Division/2026-2027"
+    assert f24["8"]["futbol24_id"] == 87086
+    assert g["8"]["goaloo_id"] == 31
+    assert g["8"]["season"] == "2026-2027"
+    assert f24["238"]["futbol24_slug"] == "national/Portugal/Primeira-Liga/2026-2027"
+    assert f24["238"]["futbol24_id"] == 87538
+    assert g["238"]["goaloo_id"] == 23
+    assert g["238"]["season"] == "2026-2027"
     # Ettan South punya sub_league_name
     assert g["68"].get("sub_league_name") == "South"
     # tidak ada duplikat id di masing-masing pemetaan

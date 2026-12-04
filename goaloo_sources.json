@@ -263,5 +263,59 @@
     "season": "2026-2027",
     "goaloo_name": "GER D2",
     "league_name": "2. Bundesliga"
+  },
+  "34": {
+    "goaloo_id": 11,
+    "season": "2026-2027",
+    "goaloo_name": "FRA D1",
+    "league_name": "Ligue 1"
+  },
+  "182": {
+    "goaloo_id": 12,
+    "season": "2026-2027",
+    "goaloo_name": "FRA D2",
+    "league_name": "Ligue 2"
+  },
+  "37": {
+    "goaloo_id": 16,
+    "season": "2026-2027",
+    "goaloo_name": "HOL D1",
+    "league_name": "Eredivisie"
+  },
+  "35": {
+    "goaloo_id": 8,
+    "season": "2026-2027",
+    "goaloo_name": "GER D1",
+    "league_name": "Bundesliga"
+  },
+  "23": {
+    "goaloo_id": 34,
+    "season": "2026-2027",
+    "goaloo_name": "ITA D1",
+    "league_name": "Serie A"
+  },
+  "53": {
+    "goaloo_id": 40,
+    "season": "2026-2027",
+    "goaloo_name": "ITA D2",
+    "league_name": "Serie B"
+  },
+  "18": {
+    "goaloo_id": 37,
+    "season": "2026-2027",
+    "goaloo_name": "ENG LCH",
+    "league_name": "Championship"
+  },
+  "8": {
+    "goaloo_id": 31,
+    "season": "2026-2027",
+    "goaloo_name": "SPA D1",
+    "league_name": "La Liga"
+  },
+  "238": {
+    "goaloo_id": 23,
+    "season": "2026-2027",
+    "goaloo_name": "POR D1",
+    "league_name": "Liga Portugal"
   }
 }

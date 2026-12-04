@@ -208,5 +208,50 @@
     "futbol24_slug": "national/Germany/2-Bundesliga/2026-2027",
     "futbol24_id": 87096,
     "profile_name": "2. Bundesliga"
+  },
+  "34": {
+    "futbol24_slug": "national/France/Ligue-1/2026-2027",
+    "futbol24_id": 86807,
+    "profile_name": "Ligue 1"
+  },
+  "182": {
+    "futbol24_slug": "national/France/Ligue-2/2026-2027",
+    "futbol24_id": 86809,
+    "profile_name": "Ligue 2"
+  },
+  "37": {
+    "futbol24_slug": "national/Netherlands/Eredivisie/2026-2027",
+    "futbol24_id": 86740,
+    "profile_name": "Eredivisie"
+  },
+  "35": {
+    "futbol24_slug": "national/Germany/Bundesliga/2026-2027",
+    "futbol24_id": 87084,
+    "profile_name": "Bundesliga"
+  },
+  "23": {
+    "futbol24_slug": "national/Italy/Serie-A/2026-2027",
+    "futbol24_id": 86646,
+    "profile_name": "Serie A"
+  },
+  "53": {
+    "futbol24_slug": "national/Italy/Serie-B/2026-2027",
+    "futbol24_id": 87719,
+    "profile_name": "Serie B"
+  },
+  "18": {
+    "futbol24_slug": "national/England/Championship/2026-2027",
+    "futbol24_id": 87021,
+    "profile_name": "Championship"
+  },
+  "8": {
+    "futbol24_slug": "national/Spain/Primera-Division/2026-2027",
+    "futbol24_id": 87086,
+    "profile_name": "La Liga"
+  },
+  "238": {
+    "futbol24_slug": "national/Portugal/Primeira-Liga/2026-2027",
+    "futbol24_id": 87538,
+    "profile_name": "Liga Portugal"
   }
 }

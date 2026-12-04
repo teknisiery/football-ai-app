@@ -28,10 +28,10 @@
     "profile_name": "Finlandia Veikkausliiga"
   },
   "45": {
-    "makeyourstats_url": "https://makeyourstats.com/football/league/germany/bundesliga/82",
-    "makeyourstats_id": 82,
-    "country": "Germany",
-    "league_name": "Bundesliga",
+    "makeyourstats_url": "https://makeyourstats.com/football/league/austria/admiral-bundesliga/181",
+    "makeyourstats_id": 181,
+    "country": "Austria",
+    "league_name": "Admiral Bundesliga",
     "profile_name": "Austrian Bundesliga"
   },
   "46": {
@@ -327,5 +327,68 @@
     "country": "Germany",
     "league_name": "2. Bundesliga",
     "profile_name": "2. Bundesliga"
+  },
+  "34": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/france/ligue-1/301",
+    "makeyourstats_id": 301,
+    "country": "France",
+    "league_name": "Ligue 1",
+    "profile_name": "Ligue 1"
+  },
+  "182": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/france/ligue-2/304",
+    "makeyourstats_id": 304,
+    "country": "France",
+    "league_name": "Ligue 2",
+    "profile_name": "Ligue 2"
+  },
+  "37": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/netherlands/eredivisie/72",
+    "makeyourstats_id": 72,
+    "country": "Netherlands",
+    "league_name": "Eredivisie",
+    "profile_name": "Eredivisie"
+  },
+  "35": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/germany/bundesliga/82",
+    "makeyourstats_id": 82,
+    "country": "Germany",
+    "league_name": "Bundesliga",
+    "profile_name": "Bundesliga"
+  },
+  "23": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/italy/serie-a/384",
+    "makeyourstats_id": 384,
+    "country": "Italy",
+    "league_name": "Serie A",
+    "profile_name": "Serie A"
+  },
+  "53": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/italy/serie-b/387",
+    "makeyourstats_id": 387,
+    "country": "Italy",
+    "league_name": "Serie B",
+    "profile_name": "Serie B"
+  },
+  "18": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/england/championship/9",
+    "makeyourstats_id": 9,
+    "country": "England",
+    "league_name": "Championship",
+    "profile_name": "Championship"
+  },
+  "8": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/spain/la-liga/564",
+    "makeyourstats_id": 564,
+    "country": "Spain",
+    "league_name": "La Liga",
+    "profile_name": "La Liga"
+  },
+  "238": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/portugal/liga-portugal/462",
+    "makeyourstats_id": 462,
+    "country": "Portugal",
+    "league_name": "Liga Portugal",
+    "profile_name": "Liga Portugal"
   }
 }
