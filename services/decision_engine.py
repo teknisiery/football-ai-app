@@ -2,14 +2,16 @@
 """Fungsi-fungsi pengambilan keputusan untuk OU dan 1X2."""
 from typing import Dict, Optional, Tuple
 from services.match_pnl import apply_1x2_odds_floor
+# P0-7: default threshold memakai satu sumber kebenaran (threshold_service).
+from services.threshold_service import DEFAULT_EV_OVER, DEFAULT_EV_UNDER
 
 
 def evaluate_ou_decision(
     prob_over: float,
     ev_over: float,
     ev_under: float,
-    ev_th_over: float = 0.01,
-    ev_th_under: float = 0.02,
+    ev_th_over: float = DEFAULT_EV_OVER,
+    ev_th_under: float = DEFAULT_EV_UNDER,
     default_stake: float = 100000.0,
 ) -> Dict:
     """
@@ -51,7 +53,7 @@ def compute_1x2_hybrid_and_ev(
     prob_1x2_model: Dict[str, float],
     prob_1x2_league: Dict[str, float],
     odds_1x2_dict: Optional[Dict[str, float]],
-    ev_threshold: float = 0.01,
+    ev_threshold: float = DEFAULT_EV_OVER,
     target_net_profit: float = 100000.0,
 ) -> Dict:
     """

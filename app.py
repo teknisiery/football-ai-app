@@ -59,7 +59,9 @@ from services.shadow_predictor import compute_shadow_prediction
 # CONFIGURATION (local overrides)
 # ============================================================
 BASE_DIR = Path(__file__).resolve().parent
-EV_THRESHOLD_FILE = BASE_DIR / "ev_threshold.json"
+# P0-7: EV_THRESHOLD_FILE dihapus — konstanta ini tidak dipakai di mana pun
+# (threshold dibaca lewat ThresholdService dari storage). Menyimpannya di sini
+# hanya mengundang salinan kedua yang bisa berbeda dari file online.
 
 LEAGUE_ROUND_CONFIG = load_league_round_config()
 
@@ -1886,9 +1888,13 @@ def main():
         st.title(APP_TITLE)
         st.caption(f"v{APP_VERSION}")
 
-        ev_over, ev_under = ThresholdService.get_thresholds(db_storage)
+        ev_over, ev_under, thr_source = ThresholdService.get_thresholds_with_source(db_storage)
         st.metric("Threshold Over", f"{ev_over:.2f}")
         st.metric("Threshold Under", f"{ev_under:.2f}")
+        if thr_source == 'default':
+            # P0-7: beri tahu pengguna bila threshold berasal dari nilai default,
+            # bukan dari ev_threshold.json — sebelumnya pergantian ini diam-diam.
+            st.warning("⚠️ Threshold memakai nilai default (0.02/0.02) karena ev_threshold.json tidak ditemukan di storage.")
 
         new_over = st.number_input("Min EV Over", value=ev_over, step=0.01)
         new_under = st.number_input("Min EV Under", value=ev_under, step=0.01)

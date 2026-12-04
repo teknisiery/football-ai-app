@@ -10,6 +10,8 @@ import config
 from config import BASE_DIR, load_league_round_config
 from services.resource_registry import ResourceRegistry
 from services.storage import StorageProvider
+# P0-7: default threshold liga baru memakai satu sumber kebenaran.
+from services.threshold_service import DEFAULT_EV_OVER, DEFAULT_EV_UNDER
 
 
 def get_league_profile(
@@ -213,7 +215,7 @@ def add_new_league(
         'eg_p25': 0.0, 'eg_p75': 0.0,
         'btts_p25': 0.0, 'btts_p75': 0.0,
         'ht0_p25': 0.0, 'ht0_p75': 0.0,
-        'ev_over_threshold': 0.01, 'ev_under_threshold': 0.02,
+        'ev_over_threshold': DEFAULT_EV_OVER, 'ev_under_threshold': DEFAULT_EV_UNDER,
         'total_matches': 0,
         'btts_threshold': 0.22,
         'home_win_pct': 0.40,
