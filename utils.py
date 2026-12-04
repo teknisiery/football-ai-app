@@ -243,19 +243,10 @@ def calculate_fair_probs(odds_dict):
     fair_probs = {k: v / total_implied for k, v in implied.items()}
     return fair_probs
 
-def get_hybrid_top3(score_probs, fair_probs):
-    if not fair_probs:
-        top3 = sorted(score_probs, key=lambda x: x[2], reverse=True)[:3]
-        return [(int(h), int(a), float(p)) for h, a, p in top3]
-    hybrid = []
-    for h, a, prob in score_probs:
-        key = f"{h}:{a}"
-        market_prob = fair_probs.get(key)
-        if market_prob is None:
-            market_prob = fair_probs.get("OTHER", 1.0)
-        hybrid.append((h, a, prob * market_prob))
-    top3 = sorted(hybrid, key=lambda x: x[2], reverse=True)[:3]
-    return [(int(h), int(a), float(p)) for h, a, p in top3]
+# get_hybrid_top3 DIHAPUS (2026-12-04): ranking hybrid model x pasar
+# membuang skor top-1 model (Bali 1:1, 6,2%) karena odds bandar mendominasi
+# perkalian. Rekomendasi CS kini memakai top-3 model langsung (top3_scores).
+# calculate_fair_probs dipertahankan — masih dipakai coherence filter.
 
 # ============================================================
 # FUNGSI 1X2

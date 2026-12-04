@@ -23,7 +23,7 @@ import plotly.express as px
 from config import APP_TITLE, APP_VERSION, EXPECTED_FEATURES, load_league_round_config
 from utils import (
     safe_html, calc_kelly, kelly_from_ev, reorder_columns, get_valid_time, normalize_kickoff,
-    parse_odds_csv, get_cs_recommendations, calculate_fair_probs, get_hybrid_top3,
+    parse_odds_csv, get_cs_recommendations, calculate_fair_probs,
     ev_ou_from_total_probs, resolve_match_teams, platt_calibrate,
 )
 from services.settlement import SettlementEngine
@@ -679,14 +679,17 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
 
     cs_recs = None
     odds_dict = session.uploaded_odds
-    hybrid_top3 = None
 
     if odds_dict:
-        fair_probs = calculate_fair_probs(odds_dict)
-        if fair_probs and r.get('score_probs'):
-            hybrid_top3 = get_hybrid_top3(r['score_probs'], fair_probs)
-
-        scores_for_recs = hybrid_top3 if hybrid_top3 else r.get('top3_scores')
+        # Rekomendasi CS memakai top-3 SKOR MODEL (top3_scores, sudah
+        # dibobot BTTS di Predictor) — BUKAN hybrid model x pasar.
+        # Hybrid mengalikan prob model dengan prob pasar (de-vigged), dan
+        # karena variasi odds bandar jauh lebih besar daripada variasi prob
+        # model, odds bandar mendominasi ranking sehingga skor top-1 model
+        # bisa terbuang. Contoh Bali vs PSM: model 1:1 (6,2%) terbuang,
+        # diganti 1:0 yang bukan top-3 model — padahal FT 1-1. Top-1 model
+        # harus selalu jadi rekomendasi CS #1.
+        scores_for_recs = r.get('top3_scores')
         if scores_for_recs:
             cs_recs = get_cs_recommendations(scores_for_recs, odds_dict)
 
@@ -903,7 +906,6 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
         "ht0_pred": "N/A", "insights": [],
         "top3_scores": r.get('top3_scores', []),
         "cs_recommendations": cs_recs,
-        "hybrid_top3": hybrid_top3,
         "prob_1x2_model": prob_1x2_model,
         "prob_1x2_league": prob_1x2_league,
         "prob_1x2_hybrid": prob_1x2_hybrid,

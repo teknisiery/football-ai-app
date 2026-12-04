@@ -114,9 +114,9 @@ def render_prediction_card(summary: dict):
     ]
     _render_horizontal_metric_row(cards_row2, allow_html=True)
 
-    # Baris ketiga: Correct Score top 3
+    # Baris ketiga: Correct Score top 3 (skor top-3 model)
     if summary.get('top3_scores'):
-        top3 = summary.get('hybrid_top3') or summary['top3_scores']
+        top3 = summary['top3_scores']
         cs_recs = summary.get('cs_recommendations')
         colors = ["#16a34a", "#2563eb", "#eab308"]
         cards_cs = []
