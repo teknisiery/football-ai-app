@@ -2,7 +2,7 @@
 """Kalkulasi rekomendasi live betting untuk Football AI V2."""
 from typing import Dict, Any
 from scipy.stats import poisson
-from utils import calc_kelly, ev_ou_from_total_probs
+from utils import calc_kelly, ev_ou_from_total_probs, kelly_from_ev
 from services.threshold_service import ThresholdService
 
 
@@ -76,8 +76,8 @@ def calculate_live_recommendation(
     prob_over = prob_over_win
     ev_over, ev_under = ev_ou_from_total_probs(total_probs, current_ou, current_over_odds, current_under_odds)
 
-    kelly_over = calc_kelly(prob_over, current_over_odds)
-    kelly_under = calc_kelly(1 - prob_over, current_under_odds)
+    kelly_over = kelly_from_ev(ev_over, current_over_odds)
+    kelly_under = kelly_from_ev(ev_under, current_under_odds)
 
     ev_th_over, ev_th_under = ThresholdService.get_thresholds(storage)
     if prob_over >= 0.5 and ev_over > ev_th_over:

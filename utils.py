@@ -15,6 +15,20 @@ def calc_kelly(prob: float, odds: float) -> float:
     k = (prob * (odds - 1) - (1 - prob)) / (odds - 1)
     return max(0.0, min(0.25, k))
 
+
+def kelly_from_ev(ev: float, odds: float, cap: float = 0.25) -> float:
+    """Kelly dari EV -- konsisten tanda dengan EV (P0-4).
+
+    Untuk taruhan win/lose biasa (garis setengah) ini sama persis dengan
+    Kelly standar: f = EV / (odds - 1). Untuk garis bulat/quarter, EV sudah
+    mengandung push / half win-loss, jadi Kelly ini tidak lagi 0 saat EV
+    positif. Sebelumnya calc_kelly memakai P(menang) mentah tanpa push,
+    sehingga kelly_over = 0 padahal EV Over positif (bertentangan tanda).
+    """
+    if odds <= 1.0:
+        return 0.0
+    return max(0.0, min(cap, ev / (odds - 1.0)))
+
 def reorder_columns(df: pd.DataFrame) -> pd.DataFrame:
     front = ['league_code', 'kickoff_time', 'home_team', 'away_team']
     existing_front = [c for c in front if c in df.columns]

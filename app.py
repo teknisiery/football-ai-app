@@ -22,7 +22,7 @@ import plotly.express as px
 # --- Modular imports ---
 from config import APP_TITLE, APP_VERSION, EXPECTED_FEATURES, load_league_round_config
 from utils import (
-    safe_html, calc_kelly, reorder_columns, get_valid_time, normalize_kickoff,
+    safe_html, calc_kelly, kelly_from_ev, reorder_columns, get_valid_time, normalize_kickoff,
     parse_odds_csv, get_cs_recommendations, calculate_fair_probs, get_hybrid_top3,
     ev_ou_from_total_probs,
 )
@@ -338,8 +338,8 @@ class Predictor:
             total_probs[_t] = total_probs.get(_t, 0.0) + _p
         ev_over, ev_under = ev_ou_from_total_probs(total_probs, ou_line, over_odds, under_odds)
 
-        k_over = calc_kelly(prob_over, over_odds)
-        k_under = calc_kelly(1 - prob_over, under_odds)
+        k_over = kelly_from_ev(ev_over, over_odds)
+        k_under = kelly_from_ev(ev_under, under_odds)
 
         pred_ou = int(prob_over >= 0.5)
 
