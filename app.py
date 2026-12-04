@@ -1083,12 +1083,20 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                 with c4: ft_a = st.number_input("FT Away", value=init_ft_a, key=f"fta_{match_uid}", min_value=0, step=1)
 
                 # P1-3 (CLV): closing odds pada garis taruhan, diisi saat
-                # settlement. 0 = tidak ada data (CLV tidak dihitung).
-                # Isi dengan odds sesaat sebelum kickoff untuk sisi yang sama.
-                st.markdown("**Closing odds (untuk CLV)** — odds sesaat sebelum kickoff, pada garis yang sama. Kosongkan (0) bila tidak ada datanya.")
+                # settlement. Terisi otomatis dari odds saat upload (current);
+                # ubah hanya bila odds bergerak antara upload dan kickoff.
+                # Bila dibiarkan sama dengan odds taruhan, CLV = 0 (odds tidak
+                # bergerak). 0 = tidak ada data (CLV tidak dihitung).
+                st.markdown("**Closing odds (untuk CLV)** — terisi otomatis dari odds saat upload. Ubah hanya bila odds bergerak sebelum kickoff.")
+                def _def_close(col):
+                    try:
+                        v = float(row.get(col))
+                        return v if v > 1.0 else 0.0
+                    except (TypeError, ValueError):
+                        return 0.0
                 c5,c6 = st.columns(2)
-                with c5: close_o = st.number_input("Close Over", value=0.0, key=f"clo_{match_uid}", min_value=0.0, step=0.01, format="%.2f")
-                with c6: close_u = st.number_input("Close Under", value=0.0, key=f"clu_{match_uid}", min_value=0.0, step=0.01, format="%.2f")
+                with c5: close_o = st.number_input("Close Over", value=_def_close('current_over_odds'), key=f"clo_{match_uid}", min_value=0.0, step=0.01, format="%.2f")
+                with c6: close_u = st.number_input("Close Under", value=_def_close('current_under_odds'), key=f"clu_{match_uid}", min_value=0.0, step=0.01, format="%.2f")
 
                 processing_key = f"processing_{match_uid}"
                 if processing_key not in st.session_state:
