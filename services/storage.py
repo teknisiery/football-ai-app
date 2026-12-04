@@ -7,6 +7,7 @@ import pandas as pd
 import json
 import os
 import base64
+import copy
 import requests
 import joblib
 import time
@@ -15,6 +16,11 @@ from abc import ABC, abstractmethod
 from typing import Any
 from dataclasses import dataclass
 from pathlib import Path
+
+# P0-5: batas waktu tiap panggilan GitHub API (detik). Sebelumnya tidak ada
+# timeout sama sekali, sehingga satu request yang hang menggantung aplikasi
+# selamanya. 30 detik cukup untuk file besar sekalipun di koneksi normal.
+GITHUB_REQUEST_TIMEOUT = 30
 
 from config import BASE_DIR
 from services.resource_registry import Resource, ResourceRegistry, OPTIONAL_RESOURCES
@@ -93,6 +99,12 @@ class LocalStorageProvider(StorageProvider):
 
 class GitHubStorageProvider(StorageProvider):
     LARGE_FILE_THRESHOLD = 1_000_000  # 1 MB
+    # P0-5: TTL cache baca (detik). Tanpa ini, setiap rerun Streamlit memanggil
+    # GitHub ~8+ kali untuk resource yang sama (threshold, profil liga, pending,
+    # dataset, ...). TTL pendek + invalidasi saat tulis menjaga data tetap segar.
+    # load_pickle sengaja TIDAK di-cache di sini: model sudah di-cache sebagai
+    # st.cache_resource di app.py (get_predictor).
+    _READ_CACHE_TTL = 60
 
     def __init__(self, owner, repo, branch, token):
         self.owner = owner
@@ -100,6 +112,30 @@ class GitHubStorageProvider(StorageProvider):
         self.api = f"https://api.github.com/repos/{owner}/{repo}/contents"
         self.branch = branch
         self.token = token
+        # (kind, resource_id) -> (timestamp, value). kind: 'df' | 'json' | 'exists'.
+        self._read_cache = {}
+
+    def _cache_get(self, kind, resource_id):
+        entry = self._read_cache.get((kind, resource_id))
+        if entry is None:
+            return None, False
+        ts, value = entry
+        if time.time() - ts > self._READ_CACHE_TTL:
+            del self._read_cache[(kind, resource_id)]
+            return None, False
+        return value, True
+
+    def _cache_put(self, kind, resource_id, value):
+        self._read_cache[(kind, resource_id)] = (time.time(), value)
+
+    def _invalidate_read_cache(self, resource_id=None):
+        """Hapus cache baca. Dipanggil di awal setiap tulis/hapus supaya data
+        yang dibaca setelahnya selalu segar, walau tulisnya gagal."""
+        if resource_id is None:
+            self._read_cache.clear()
+            return
+        for key in [k for k in self._read_cache if k[1] == resource_id]:
+            del self._read_cache[key]
 
     def _headers(self):
         return {
@@ -114,7 +150,7 @@ class GitHubStorageProvider(StorageProvider):
 
     def _get_sha(self, r):
         url = f"{self.api}/{r.default_filename}?ref={self.branch}"
-        resp = requests.get(url, headers=self._headers())
+        resp = requests.get(url, headers=self._headers(), timeout=GITHUB_REQUEST_TIMEOUT)
         return resp.json().get("sha") if resp.status_code == 200 else None
 
     def _crud(self, method, r, data=None):
@@ -125,12 +161,12 @@ class GitHubStorageProvider(StorageProvider):
             payload["sha"] = sha
         if method == "put" and data:
             payload["content"] = base64.b64encode(data).decode()
-        resp = requests.request(method, url, headers=self._headers(), json=payload)
+        resp = requests.request(method, url, headers=self._headers(), json=payload, timeout=GITHUB_REQUEST_TIMEOUT)
         if resp.status_code == 409:
             sha = self._get_sha(r)
             if sha:
                 payload["sha"] = sha
-                resp = requests.request(method, url, headers=self._headers(), json=payload)
+                resp = requests.request(method, url, headers=self._headers(), json=payload, timeout=GITHUB_REQUEST_TIMEOUT)
                 resp.raise_for_status()
             else:
                 raise RuntimeError("Conflict: file tidak ditemukan setelah konflik")
@@ -148,7 +184,7 @@ class GitHubStorageProvider(StorageProvider):
             **self._headers(),
             "Accept": "application/vnd.github.raw+json",
         }
-        resp = requests.get(url, headers=headers)
+        resp = requests.get(url, headers=headers, timeout=GITHUB_REQUEST_TIMEOUT)
         if resp.status_code != 200:
             raise RuntimeError(
                 f"Gagal mengambil raw file {r.default_filename}: "
@@ -182,13 +218,13 @@ class GitHubStorageProvider(StorageProvider):
 
         # 1. Ambil SHA commit terakhir dari branch
         ref_url = f"{base_url}/git/refs/heads/{self.branch}"
-        resp = requests.get(ref_url, headers=headers)
+        resp = requests.get(ref_url, headers=headers, timeout=GITHUB_REQUEST_TIMEOUT)
         _ensure_ok(resp, "GET ref")
         base_commit_sha = resp.json()["object"]["sha"]
 
         # 2. Ambil tree SHA dari commit terakhir
         commit_url = f"{base_url}/git/commits/{base_commit_sha}"
-        resp = requests.get(commit_url, headers=headers)
+        resp = requests.get(commit_url, headers=headers, timeout=GITHUB_REQUEST_TIMEOUT)
         _ensure_ok(resp, "GET commit")
         base_tree_sha = resp.json()["tree"]["sha"]
 
@@ -197,7 +233,7 @@ class GitHubStorageProvider(StorageProvider):
             "content": base64.b64encode(data).decode(),
             "encoding": "base64",
         }
-        resp = requests.post(f"{base_url}/git/blobs", headers=headers, json=blob_payload)
+        resp = requests.post(f"{base_url}/git/blobs", headers=headers, json=blob_payload, timeout=GITHUB_REQUEST_TIMEOUT)
         _ensure_ok(resp, "POST blob")
         blob_sha = resp.json()["sha"]
 
@@ -213,7 +249,7 @@ class GitHubStorageProvider(StorageProvider):
                 }
             ],
         }
-        resp = requests.post(f"{base_url}/git/trees", headers=headers, json=tree_payload)
+        resp = requests.post(f"{base_url}/git/trees", headers=headers, json=tree_payload, timeout=GITHUB_REQUEST_TIMEOUT)
         _ensure_ok(resp, "POST tree")
         new_tree_sha = resp.json()["sha"]
 
@@ -223,38 +259,44 @@ class GitHubStorageProvider(StorageProvider):
             "tree": new_tree_sha,
             "parents": [base_commit_sha],
         }
-        resp = requests.post(f"{base_url}/git/commits", headers=headers, json=commit_payload)
+        resp = requests.post(f"{base_url}/git/commits", headers=headers, json=commit_payload, timeout=GITHUB_REQUEST_TIMEOUT)
         _ensure_ok(resp, "POST commit")
         new_commit_sha = resp.json()["sha"]
 
         # 6. Update referensi branch
         ref_update_payload = {"sha": new_commit_sha, "force": False}
-        resp = requests.patch(ref_url, headers=headers, json=ref_update_payload)
+        resp = requests.patch(ref_url, headers=headers, json=ref_update_payload, timeout=GITHUB_REQUEST_TIMEOUT)
         _ensure_ok(resp, "PATCH ref")
 
     def load_dataframe(self, r):
         """Load CSV data from GitHub, with raw fallback for large files."""
+        cached, hit = self._cache_get("df", r.id)
+        if hit:
+            # Kembalikan salinan supaya mutasi oleh pemanggil tidak merusak cache.
+            return cached.copy()
         url = f"{self.api}/{r.default_filename}?ref={self.branch}"
-        resp = requests.get(url, headers=self._headers())
+        resp = requests.get(url, headers=self._headers(), timeout=GITHUB_REQUEST_TIMEOUT)
         if resp.status_code == 404:
             if r.id in OPTIONAL_RESOURCES:
-                return pd.DataFrame()
-            raise FileNotFoundError(f"Resource {r.id} not found in GitHub")
-        resp.raise_for_status()
-
-        metadata = resp.json()
-        content_b64 = metadata.get("content") or ""
-        if content_b64.strip():
-            content = base64.b64decode(content_b64)
-            return pd.read_csv(BytesIO(content)) if content.strip() else pd.DataFrame()
-
-        # Raw fallback untuk file besar
-        content = self._get_raw_content(r)
-        if not content.strip():
-            return pd.DataFrame()
-        return pd.read_csv(BytesIO(content))
+                result = pd.DataFrame()
+            else:
+                raise FileNotFoundError(f"Resource {r.id} not found in GitHub")
+        else:
+            resp.raise_for_status()
+            metadata = resp.json()
+            content_b64 = metadata.get("content") or ""
+            if content_b64.strip():
+                content = base64.b64decode(content_b64)
+                result = pd.read_csv(BytesIO(content)) if content.strip() else pd.DataFrame()
+            else:
+                # Raw fallback untuk file besar
+                content = self._get_raw_content(r)
+                result = pd.read_csv(BytesIO(content)) if content.strip() else pd.DataFrame()
+        self._cache_put("df", r.id, result.copy())
+        return result
 
     def save_dataframe(self, r, df):
+        self._invalidate_read_cache(r.id)
         data = df.to_csv(index=False).encode()
         if len(data) > self.LARGE_FILE_THRESHOLD:
             try:
@@ -267,24 +309,31 @@ class GitHubStorageProvider(StorageProvider):
             self._crud("put", r, data)
 
     def load_json(self, r):
+        cached, hit = self._cache_get("json", r.id)
+        if hit:
+            return copy.deepcopy(cached)
         url = f"{self.api}/{r.default_filename}?ref={self.branch}"
-        resp = requests.get(url, headers=self._headers())
+        resp = requests.get(url, headers=self._headers(), timeout=GITHUB_REQUEST_TIMEOUT)
         if resp.status_code == 404:
             if r.id in OPTIONAL_RESOURCES:
-                return {}
-            raise FileNotFoundError(f"Resource {r.id} not found in GitHub")
-        resp.raise_for_status()
-
-        metadata = resp.json()
-        content_b64 = metadata.get("content") or ""
-        if content_b64.strip():
-            return json.loads(base64.b64decode(content_b64))
-
-        # Raw fallback untuk file besar
-        content = self._get_raw_content(r)
-        return json.loads(content)
+                result = {}
+            else:
+                raise FileNotFoundError(f"Resource {r.id} not found in GitHub")
+        else:
+            resp.raise_for_status()
+            metadata = resp.json()
+            content_b64 = metadata.get("content") or ""
+            if content_b64.strip():
+                result = json.loads(base64.b64decode(content_b64))
+            else:
+                # Raw fallback untuk file besar
+                content = self._get_raw_content(r)
+                result = json.loads(content)
+        self._cache_put("json", r.id, copy.deepcopy(result))
+        return result
 
     def save_json(self, r, d):
+        self._invalidate_read_cache(r.id)
         data = json.dumps(d, indent=2).encode()
         if len(data) > self.LARGE_FILE_THRESHOLD:
             try:
@@ -298,7 +347,7 @@ class GitHubStorageProvider(StorageProvider):
 
     def load_pickle(self, r):
         url = f"{self.api}/{r.default_filename}?ref={self.branch}"
-        resp = requests.get(url, headers=self._headers())
+        resp = requests.get(url, headers=self._headers(), timeout=GITHUB_REQUEST_TIMEOUT)
         if resp.status_code == 404:
             raise FileNotFoundError
         resp.raise_for_status()
@@ -313,6 +362,7 @@ class GitHubStorageProvider(StorageProvider):
         return joblib.load(BytesIO(content))
 
     def save_pickle(self, r, o):
+        self._invalidate_read_cache(r.id)
         buf = BytesIO()
         joblib.dump(o, buf)
         data = buf.getvalue()
@@ -327,16 +377,23 @@ class GitHubStorageProvider(StorageProvider):
             self._crud("put", r, data)
 
     def exists(self, r):
+        cached, hit = self._cache_get("exists", r.id)
+        if hit:
+            return cached
         url = f"{self.api}/{r.default_filename}?ref={self.branch}"
-        return requests.get(url, headers=self._headers()).status_code == 200
+        result = requests.get(url, headers=self._headers(), timeout=GITHUB_REQUEST_TIMEOUT).status_code == 200
+        self._cache_put("exists", r.id, result)
+        return result
 
     def delete(self, r):
+        self._invalidate_read_cache(r.id)
         sha = self._get_sha(r)
         if sha:
             requests.delete(
                 f"{self.api}/{r.default_filename}",
                 headers=self._headers(),
                 json={"message": "delete", "sha": sha, "branch": self.branch},
+                timeout=GITHUB_REQUEST_TIMEOUT,
             )
 
 

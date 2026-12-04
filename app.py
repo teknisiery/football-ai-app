@@ -1850,12 +1850,20 @@ def main():
 
     app_storage = LocalStorageProvider()
 
+    @st.cache_resource
+    def get_db_storage(owner, repo, branch, token):
+        # P0-5: provider di-cache sebagai resource supaya instance-nya (beserta
+        # TTL read-cache di GitHubStorageProvider) bertahan antar rerun
+        # Streamlit. Tanpa ini, setiap rerun membuat provider baru dan cache
+        # baca selalu kosong, sehingga ~8+ panggilan GitHub terulang.
+        return GitHubStorageProvider(owner, repo, branch, token)
+
     token = os.getenv("GITHUB_TOKEN") or st.secrets.get("GITHUB_TOKEN")
     if token:
         repo_full = os.getenv("GITHUB_REPOSITORY") or st.secrets.get("GITHUB_REPOSITORY", "teknisiery/football-ai-db")
         owner, repo = repo_full.split("/") if "/" in repo_full else ("teknisiery", repo_full)
         branch = os.getenv("GITHUB_BRANCH") or st.secrets.get("GITHUB_BRANCH", "main")
-        db_storage = GitHubStorageProvider(owner, repo, branch, token)
+        db_storage = get_db_storage(owner, repo, branch, token)
     else:
         db_storage = LocalStorageProvider()
         st.sidebar.warning("Mode Offline: GitHub token tidak ditemukan. Data hanya disimpan lokal.")
