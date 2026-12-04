@@ -126,6 +126,9 @@ class TestRefresh:
     def test_add_new_league(self, tmp_path, monkeypatch):
         prov = _provider_with_profile(tmp_path)
         sess = FakeSession()
+        # Jangan hardcode jumlah baris: fixture profil bisa bertambah
+        # (liga baru terdaftar) — yang diuji adalah "satu baris ditambah".
+        before = len(prov.load_dataframe(ResourceRegistry.LEAGUE_PROFILE))
         monkeypatch.setattr(
             "services.league_stats_fetcher.fetch_league_stats",
             lambda url: dict(PARAGUAY_STATS))
@@ -136,7 +139,7 @@ class TestRefresh:
         res = refresh_league_profile(prov, 777001, sess, mapping_file=mp)
         assert res["status"] == "added"
         df = prov.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
-        assert len(df) == 41
+        assert len(df) == before + 1
         row = df[df["league_code"] == 777001].iloc[0]
         assert int(row["total_matches"]) == 251
         assert float(row["league_under35_pct"]) == pytest.approx(0.78)

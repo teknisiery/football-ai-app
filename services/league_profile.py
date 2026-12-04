@@ -247,6 +247,26 @@ def update_league_profile(
     storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE_HISTORY, history_df)
 
 
+def _save_league_round_config(league_code: int, teams: int, matches_per_round: int) -> None:
+    """Simpan konfigurasi round liga (UPSERT via dict — kode yang sudah
+    ada ditimpa nilainya, bukan diduplikasi)."""
+    config_file = BASE_DIR / "league_round_config.json"
+    config_dict = {}
+    if config_file.exists():
+        try:
+            with open(config_file) as f:
+                config_dict = json.load(f)
+        except json.JSONDecodeError:
+            config_dict = {}
+
+    config_dict[str(league_code)] = {'teams': teams, 'matches_per_round': matches_per_round}
+    with open(config_file, 'w') as f:
+        json.dump(config_dict, f, indent=2)
+
+    import config as cfg
+    cfg.LEAGUE_ROUND_CONFIG = load_league_round_config()
+
+
 def add_new_league(
     league_code: int,
     league_name: str,
@@ -259,14 +279,45 @@ def add_new_league(
     db_storage: StorageProvider,
     app_storage: StorageProvider,
 ) -> Tuple[bool, str]:
-    """Tambahkan liga baru ke profil dan konfigurasi round."""
+    """Tambahkan liga baru ke profil dan konfigurasi round.
+    UPSERT berdasarkan league_code (kode Sofascore): bila kode sudah ada
+    di profil, baris lama DIPERBARUI dengan nilai baru — BUKAN ditambah
+    baris kedua. Hanya kolom yang diisi form yang diperbarui (nama,
+    avg goals, Over 2.5%, BTTS%, Under 3.5%); data akumulasi
+    (total_matches, distribusi skor, prev/last round, threshold)
+    dipertahankan supaya statistik yang sudah terkumpul tidak terhapus.
+    Menolak mentah akan menghalangi koreksi data liga, dan auto-refresh
+    saat upload juga sudah memperbarui (bukan menduplikasi) liga yang
+    ada — perilaku ini konsisten dengan itu."""
     try:
         profil = db_storage.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
     except Exception:
         profil = pd.DataFrame()
 
-    if league_code in profil['league_code'].values:
-        return False, "Kode liga sudah ada di profil."
+    if (
+        not profil.empty
+        and "league_code" in profil.columns
+        and league_code in profil["league_code"].values
+    ):
+        # Kode sudah ada — UPSERT: perbarui baris lama dengan nilai baru.
+        idx = profil[profil["league_code"] == league_code].index[0]
+        profil.at[idx, "league_name"] = league_name
+        profil.at[idx, "league_avg_goals"] = avg_goals
+        profil.at[idx, "league_over25_pct"] = over25_pct
+        profil.at[idx, "league_btts_pct"] = btts_pct
+        profil.at[idx, "league_under35_pct"] = under35_pct
+        # Bila profil entah bagaimana sudah berisi duplikat kode ini
+        # (dari sebelum aturan upsert), buang baris ekstra agar satu
+        # kode liga hanya punya satu baris.
+        dup_idx = profil[profil["league_code"] == league_code].index[1:]
+        if len(dup_idx):
+            profil = profil.drop(index=dup_idx)
+        db_storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profil)
+        _save_league_round_config(league_code, teams, matches_per_round)
+        return True, (
+            f"Liga [{league_code}] {league_name} sudah ada — "
+            "data diperbarui (bukan duplikat)."
+        )
 
     new_row = {
         'league_code': league_code,
@@ -293,20 +344,6 @@ def add_new_league(
     profil = pd.concat([profil, pd.DataFrame([new_row])], ignore_index=True)
     db_storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profil)
 
-    config_file = BASE_DIR / "league_round_config.json"
-    config_dict = {}
-    if config_file.exists():
-        try:
-            with open(config_file) as f:
-                config_dict = json.load(f)
-        except json.JSONDecodeError:
-            config_dict = {}
-
-    config_dict[str(league_code)] = {'teams': teams, 'matches_per_round': matches_per_round}
-    with open(config_file, 'w') as f:
-        json.dump(config_dict, f, indent=2)
-
-    import config as cfg
-    cfg.LEAGUE_ROUND_CONFIG = load_league_round_config()
+    _save_league_round_config(league_code, teams, matches_per_round)
 
     return True, "Liga baru berhasil ditambahkan."
