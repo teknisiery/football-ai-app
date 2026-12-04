@@ -2,7 +2,7 @@
 """Kalkulasi rekomendasi live betting untuk Football AI V2."""
 from typing import Dict, Any
 from scipy.stats import poisson
-from utils import calc_kelly
+from utils import calc_kelly, ev_ou_from_total_probs
 from services.threshold_service import ThresholdService
 
 
@@ -52,6 +52,7 @@ def calculate_live_recommendation(
     prob_over_win = 0.0
     prob_under_win = 0.0
     prob_push = 0.0
+    total_probs = {}
     for h in range(0, max_goals + 1):
         for a in range(0, max_goals + 1):
             prob = poisson.pmf(h, lam_home_adj) * poisson.pmf(a, lam_away_adj)
@@ -64,6 +65,7 @@ def calculate_live_recommendation(
             elif h == 1 and a == 1:
                 prob *= (1 - rho)
             total_gol = h + a
+            total_probs[total_gol] = total_probs.get(total_gol, 0.0) + prob
             if total_gol > current_ou:
                 prob_over_win += prob
             elif total_gol < current_ou:
@@ -72,12 +74,7 @@ def calculate_live_recommendation(
                 prob_push += prob
 
     prob_over = prob_over_win
-    if current_ou % 1 == 0:
-        ev_over = (prob_over_win * current_over_odds) + (prob_push * 1) - 1
-        ev_under = (prob_under_win * current_under_odds) + (prob_push * 1) - 1
-    else:
-        ev_over = (prob_over_win * current_over_odds) - 1
-        ev_under = (prob_under_win * current_under_odds) - 1
+    ev_over, ev_under = ev_ou_from_total_probs(total_probs, current_ou, current_over_odds, current_under_odds)
 
     kelly_over = calc_kelly(prob_over, current_over_odds)
     kelly_under = calc_kelly(1 - prob_over, current_under_odds)

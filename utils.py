@@ -138,6 +138,31 @@ def split_quarter_line(ou_line: float) -> List[Tuple[float, float]]:
     else:
         return [(ou_line, 1.0)]
 
+
+def ev_ou_from_total_probs(total_probs, ou_line: float, over_odds: float, under_odds: float):
+    """Hitung EV Over/Under (per 1 stake) dari distribusi total gol.
+
+    Menangani garis bulat (push), setengah, dan quarter (split stake),
+    konsisten dengan split_quarter_line yang dipakai SettlementEngine.
+    Odds dianggap desimal (sama seperti settlement).
+    total_probs: dict {total_gol: probabilitas}.
+    Mengembalikan (ev_over, ev_under).
+    """
+    def ev_single(line, odds, is_over):
+        if is_over:
+            p_win = sum(p for k, p in total_probs.items() if k > line)
+        else:
+            p_win = sum(p for k, p in total_probs.items() if k < line)
+        p_push = total_probs.get(int(line), 0.0) if float(line).is_integer() else 0.0
+        return p_win * odds + p_push - 1.0
+
+    ev_over = 0.0
+    ev_under = 0.0
+    for line, weight in split_quarter_line(ou_line):
+        ev_over += weight * ev_single(line, over_odds, True)
+        ev_under += weight * ev_single(line, under_odds, False)
+    return ev_over, ev_under
+
 # ============================================================
 # FUNGSI HYBRID TOP 3 SCORE
 # ============================================================

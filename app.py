@@ -24,6 +24,7 @@ from config import APP_TITLE, APP_VERSION, EXPECTED_FEATURES, load_league_round_
 from utils import (
     safe_html, calc_kelly, reorder_columns, get_valid_time, normalize_kickoff,
     parse_odds_csv, get_cs_recommendations, calculate_fair_probs, get_hybrid_top3,
+    ev_ou_from_total_probs,
 )
 from services.settlement import SettlementEngine
 from services.feature_eng import add_features
@@ -331,12 +332,11 @@ class Predictor:
         if self.calibrator:
             prob_over = np.clip(self.calibrator.predict([[prob_raw]])[0], 0, 1)
 
-        if ou_line % 1 == 0:
-            ev_over = (prob_over_win * over_odds) + (prob_push * 1) - 1
-            ev_under = (prob_under_win * under_odds) + (prob_push * 1) - 1
-        else:
-            ev_over = (prob_over_win * over_odds) - 1
-            ev_under = (prob_under_win * under_odds) - 1
+        total_probs = {}
+        for _h, _a, _p in all_score_probs:
+            _t = _h + _a
+            total_probs[_t] = total_probs.get(_t, 0.0) + _p
+        ev_over, ev_under = ev_ou_from_total_probs(total_probs, ou_line, over_odds, under_odds)
 
         k_over = calc_kelly(prob_over, over_odds)
         k_under = calc_kelly(1 - prob_over, under_odds)
