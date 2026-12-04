@@ -313,5 +313,12 @@
     "country": "Qatar",
     "league_name": "Stars League",
     "profile_name": "Qatar Stars League"
+  },
+  "971": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/united-arab-emirates/uae-league/959",
+    "makeyourstats_id": 959,
+    "country": "United Arab Emirates",
+    "league_name": "UAE League",
+    "profile_name": "UAE Pro League"
   }
 }

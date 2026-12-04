@@ -251,5 +251,11 @@
     "season": "2026-2027",
     "goaloo_name": "QAT D1",
     "league_name": "Qatar Stars League"
+  },
+  "971": {
+    "goaloo_id": 301,
+    "season": "2026-2027",
+    "goaloo_name": "UAE LP",
+    "league_name": "UAE Pro League"
   }
 }
