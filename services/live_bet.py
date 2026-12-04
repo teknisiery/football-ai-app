@@ -18,8 +18,11 @@ def calculate_live_recommendation(
     current_under_odds: float,
     storage,
     max_goals: int = 7,
+    calibrate_fn=None,
 ) -> Dict[str, Any]:
-    """Hitung rekomendasi live betting berdasarkan xG dan menit berjalan."""
+    """Hitung rekomendasi live betting berdasarkan xG dan menit berjalan.
+    calibrate_fn (P1-2): bila diberikan, diterapkan pada P(Over) dan pada EV
+    supaya keduanya konsisten memakai probabilitas terkalibrasi yang sama."""
     total_xg = home_xg + away_xg
     if total_xg > 0:
         lam_home = lam_total * (home_xg / total_xg)
@@ -74,7 +77,12 @@ def calculate_live_recommendation(
                 prob_push += prob
 
     prob_over = prob_over_win
-    ev_over, ev_under = ev_ou_from_total_probs(total_probs, current_ou, current_over_odds, current_under_odds)
+    if calibrate_fn is not None:
+        prob_over = calibrate_fn(prob_over_win)
+    ev_over, ev_under = ev_ou_from_total_probs(
+        total_probs, current_ou, current_over_odds, current_under_odds,
+        calibrate_fn=calibrate_fn,
+    )
 
     kelly_over = kelly_from_ev(ev_over, current_over_odds)
     kelly_under = kelly_from_ev(ev_under, current_under_odds)

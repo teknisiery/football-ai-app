@@ -153,22 +153,45 @@ def split_quarter_line(ou_line: float) -> List[Tuple[float, float]]:
         return [(ou_line, 1.0)]
 
 
-def ev_ou_from_total_probs(total_probs, ou_line: float, over_odds: float, under_odds: float):
+def platt_calibrate(p: float, coef: float, intercept: float) -> float:
+    """Kalibrasi Platt (regresi logistik 1 fitur): sigmoid(coef*p + intercept).
+    Dipakai untuk memetakan probabilitas mentah model menjadi probabilitas
+    terkalibrasi. Koefisien disimpan sebagai JSON (ou_calibrator.json)."""
+    import math
+    z = coef * float(p) + intercept
+    # Stabil untuk z ekstrem.
+    if z >= 0:
+        return 1.0 / (1.0 + math.exp(-z))
+    ez = math.exp(z)
+    return ez / (1.0 + ez)
+
+
+def ev_ou_from_total_probs(total_probs, ou_line: float, over_odds: float, under_odds: float,
+                           calibrate_fn=None):
     """Hitung EV Over/Under (per 1 stake) dari distribusi total gol.
 
     Menangani garis bulat (push), setengah, dan quarter (split stake),
     konsisten dengan split_quarter_line yang dipakai SettlementEngine.
     Odds dianggap desimal (sama seperti settlement).
     total_probs: dict {total_gol: probabilitas}.
+    calibrate_fn: bila diberikan, fungsi probabilitas mentah -> terkalibrasi
+    (P1-2). Diterapkan pada P(Over) tiap garis split; P(Under) diturunkan
+    sebagai 1 - P(Over)_cal - P(push) supaya Over+Under+Push tetap = 1,
+    sehingga EV, Kelly, dan pred_ou konsisten memakai probabilitas yang sama.
+    Tanpa calibrate_fn, perilaku sama seperti sebelumnya (distribusi mentah).
     Mengembalikan (ev_over, ev_under).
     """
     def ev_single(line, odds, is_over):
-        if is_over:
-            p_win = sum(p for k, p in total_probs.items() if k > line)
-        else:
-            p_win = sum(p for k, p in total_probs.items() if k < line)
+        p_over_raw = sum(p for k, p in total_probs.items() if k > line)
         p_push = total_probs.get(int(line), 0.0) if float(line).is_integer() else 0.0
-        return p_win * odds + p_push - 1.0
+        if calibrate_fn is not None:
+            p_over = calibrate_fn(p_over_raw)
+        else:
+            p_over = p_over_raw
+        if is_over:
+            return p_over * odds + p_push - 1.0
+        p_under = 1.0 - p_over - p_push
+        return p_under * odds + p_push - 1.0
 
     ev_over = 0.0
     ev_under = 0.0

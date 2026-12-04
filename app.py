@@ -24,7 +24,7 @@ from config import APP_TITLE, APP_VERSION, EXPECTED_FEATURES, load_league_round_
 from utils import (
     safe_html, calc_kelly, kelly_from_ev, reorder_columns, get_valid_time, normalize_kickoff,
     parse_odds_csv, get_cs_recommendations, calculate_fair_probs, get_hybrid_top3,
-    ev_ou_from_total_probs, resolve_match_teams,
+    ev_ou_from_total_probs, resolve_match_teams, platt_calibrate,
 )
 from services.settlement import SettlementEngine
 from services.feature_eng import add_features
@@ -201,9 +201,43 @@ class Predictor:
         self.model_btts = bundle.get('model_btts')
         self.btts_calibrator = bundle.get('btts_calibrator')
         self.feature_cols = bundle['feature_cols']
+        # P1-2: kalibrator OU. Prioritas: file ou_calibrator.json (koefisien
+        # Platt, bisa di-commit sebagai teks) -> objek calibrator di bundle
+        # (cara lama, sklearn) -> None (prob mentah). File JSON lebih disukai
+        # karena model.pkl biner tidak bisa di-push lewat konektor GitHub.
         self.calibrator = bundle.get('calibrator')
+        self._platt_coef = None
+        self._platt_intercept = None
+        try:
+            import json as _json
+            _cal_path = BASE_DIR / "ou_calibrator.json"
+            if _cal_path.exists():
+                _cal = _json.loads(_cal_path.read_text())
+                if _cal.get('method') == 'platt':
+                    self._platt_coef = float(_cal['coef'])
+                    self._platt_intercept = float(_cal['intercept'])
+        except Exception:
+            self._platt_coef = None
+            self._platt_intercept = None
         self.league_profile = league_profile
         self.btts_available = self.model_btts is not None
+
+    def _calibrate_prob(self, p: float) -> float:
+        """Terapkan kalibrator OU ke probabilitas mentah (P1-2)."""
+        if self._platt_coef is not None:
+            return platt_calibrate(p, self._platt_coef, self._platt_intercept)
+        if self.calibrator is not None:
+            try:
+                return float(np.clip(self.calibrator.predict([[p]])[0], 0, 1))
+            except Exception:
+                return float(p)
+        return float(p)
+
+    def _calibrate_fn(self):
+        """Fungsi kalibrasi untuk EV (None bila tidak ada kalibrator)."""
+        if self._platt_coef is None and self.calibrator is None:
+            return None
+        return self._calibrate_prob
 
     def _get_btts_threshold(self, league_code):
         if self.league_profile is not None and 'btts_threshold' in self.league_profile.columns:
@@ -330,15 +364,21 @@ class Predictor:
             top3 = sorted(scores, key=lambda x: x[2], reverse=True)[:3]
 
         prob_raw = prob_over_win
-        prob_over = prob_raw
-        if self.calibrator:
-            prob_over = np.clip(self.calibrator.predict([[prob_raw]])[0], 0, 1)
+        # P1-2: probabilitas terkalibrasi (Platt dari ou_calibrator.json, atau
+        # objek calibrator di bundle). prob_over_raw tetap disimpan terpisah.
+        prob_over = self._calibrate_prob(prob_raw)
 
         total_probs = {}
         for _h, _a, _p in all_score_probs:
             _t = _h + _a
             total_probs[_t] = total_probs.get(_t, 0.0) + _p
-        ev_over, ev_under = ev_ou_from_total_probs(total_probs, ou_line, over_odds, under_odds)
+        # P1-2: EV dihitung dari probabilitas TERKALIBRASI yang sama (diterapkan
+        # pada P(Over) tiap garis split), supaya EV, Kelly, dan pred_ou konsisten
+        # dan tidak saling bertentangan. Tanpa kalibrator, sama seperti sebelumnya.
+        ev_over, ev_under = ev_ou_from_total_probs(
+            total_probs, ou_line, over_odds, under_odds,
+            calibrate_fn=self._calibrate_fn(),
+        )
 
         k_over = kelly_from_ev(ev_over, over_odds)
         k_under = kelly_from_ev(ev_under, under_odds)
@@ -1109,7 +1149,9 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                                 menit_berjalan=float(live_menit), home_goals_live=int(live_home_goals),
                                 away_goals_live=int(live_away_goals), current_ou=float(live_ou),
                                 current_over_odds=float(live_over_odds), current_under_odds=float(live_under_odds),
-                                storage=storage
+                                storage=storage,
+                                # P1-2: pakai kalibrator yang sama dengan prediksi pre-match.
+                                calibrate_fn=predictor._calibrate_fn() if predictor is not None else None,
                             )
                             session.set_live_result(match_uid, result_live)
 
@@ -1748,18 +1790,59 @@ def render_learning(session: SessionManager, storage: StorageProvider):
             model_ou.fit(X, y)
 
             model_btts = None
-            calibrator = None
             if 'home_goals' in hist.columns and 'away_goals' in hist.columns:
                 y_btts = ((hist['home_goals'] > 0) & (hist['away_goals'] > 0)).astype(int)
                 xgb_btts = XGBClassifier(n_estimators=100, max_depth=4, learning_rate=0.05, random_state=42)
                 calibrated_btts = CalibratedClassifierCV(estimator=xgb_btts, method='isotonic', cv=5)
                 calibrated_btts.fit(X, y_btts)
+                # P1-2: model_btts SUDAH terkalibrasi (CalibratedClassifierCV).
+                # Jangan lagi menyimpan kunci 'btts_calibrator' terpisah yang
+                # menduplikasi objek yang sama (duplikasi dihapus).
                 model_btts = calibrated_btts
-                calibrator = calibrated_btts
+
+            # P1-2: latih kalibrator OU (Platt) dari probabilitas mentah yang
+            # tersimpan di history vs hasil aktual. Disimpan sebagai JSON
+            # (koefisien) di ou_calibrator.json supaya bisa di-commit sebagai
+            # teks — model.pkl biner tidak bisa di-push lewat konektor GitHub.
+            ou_cal_path = BASE_DIR / "ou_calibrator.json"
+            try:
+                from utils import split_quarter_line, settle_basic
+                from sklearn.linear_model import LogisticRegression
+                import json as _json
+                _probs, _ys = [], []
+                for _, _row in hist.iterrows():
+                    if pd.isna(_row.get('prob_over')) or pd.isna(_row.get('totalgol_ft')) or pd.isna(_row.get('current_ou')):
+                        continue
+                    _line = float(_row['current_ou'])
+                    _tot = int(_row['totalgol_ft'])
+                    _frac = 0.0
+                    _pushed = False
+                    for _L, _w in split_quarter_line(_line):
+                        _res = settle_basic(_tot, _L, "OVER")
+                        if _res == "WIN":
+                            _frac += _w
+                        elif _res == "PUSH":
+                            _pushed = True
+                    if _pushed and _frac == 0.0:
+                        continue  # push penuh bukan hasil Over/Under
+                    _probs.append(float(_row['prob_over']))
+                    _ys.append(_frac)
+                if len(_probs) >= 50:
+                    _lr = LogisticRegression(C=1.0)
+                    _lr.fit(np.array(_probs).reshape(-1, 1), (np.array(_ys) >= 0.5).astype(int))
+                    _json.dump({
+                        'method': 'platt',
+                        'coef': float(_lr.coef_[0][0]),
+                        'intercept': float(_lr.intercept_[0]),
+                        'trained_on': len(_probs),
+                    }, open(ou_cal_path, 'w'), indent=2)
+                    st.info(f"Kalibrator OU dilatih dari {len(_probs)} match dan disimpan ke ou_calibrator.json.")
+            except Exception as _e:
+                st.warning(f"Kalibrator OU gagal dilatih ({_e}); memakai probabilitas mentah.")
 
             bundle = {
                 'model_ou': model_ou, 'feature_cols': feats,
-                'model_btts': model_btts, 'btts_calibrator': calibrator,
+                'model_btts': model_btts,
                 'calibrator': None
             }
             app_storage = LocalStorageProvider()
