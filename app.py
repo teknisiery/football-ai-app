@@ -814,8 +814,9 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
     r['prediction_1x2'] = prediction_1x2
     r['stake_1x2'] = stake_1x2
 
-    # --- Market Coherence Filter ---
+    # --- Market Coherence Filter (v2: veto PER-PASAR, bukan all-or-nothing) ---
     coherence_reason = "Data skor tidak tersedia untuk coherence check."
+    coherence_warnings: list = []
     score_probs = r.get('score_probs')
     if score_probs:
         league_profile_for_coherence = {
@@ -838,7 +839,7 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
         else:
             fair_1x2 = None
 
-        passed, reason = evaluate_coherence(
+        vetoed, reason, warnings = evaluate_coherence(
             ou_pred=ou_pred,
             ou_line=ou_line,
             recommendation_btts=recommendation_btts,
@@ -852,15 +853,20 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
             under_odds=under_odds,
         )
 
-        if not passed:
+        # Veto per-pasar (v2): hanya pasar yang bertentangan yang dibatalkan.
+        # Pasar lain tetap jalan dengan rekomendasi EV-nya.
+        if "ou" in vetoed:
             rec = "NO BET"
             rec_color = "d"
             stake = 0.0
+        if "1x2" in vetoed:
             prediction_1x2 = "NO BET"
             stake_1x2 = 0.0
+        if "btts" in vetoed:
             recommendation_btts = "NO BET"
             stake_btts = 0.0
         coherence_reason = reason
+        coherence_warnings = warnings
 
     # --- Shadow Prediction (Parallel Mode) ---
     shadow_result = None
@@ -927,6 +933,7 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
         "btts_filtered": btts_filtered,
         # Coherence
         "coherence_reason": coherence_reason,
+        "coherence_warnings": coherence_warnings,
         # Shadow
         "shadow_prediction": shadow_result,
     }
