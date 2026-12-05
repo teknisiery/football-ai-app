@@ -390,5 +390,26 @@
     "country": "Portugal",
     "league_name": "Liga Portugal",
     "profile_name": "Liga Portugal"
+  },
+  "406": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/peru/primera-division/764",
+    "makeyourstats_id": 764,
+    "country": "Peru",
+    "league_name": "Primera Division",
+    "profile_name": "Peru Liga 1"
+  },
+  "196": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/japan/j-league/968",
+    "makeyourstats_id": 968,
+    "country": "Japan",
+    "league_name": "J-League",
+    "profile_name": "J1 League"
+  },
+  "402": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/japan/j2-league/1022",
+    "makeyourstats_id": 1022,
+    "country": "Japan",
+    "league_name": "J2 League",
+    "profile_name": "J2 League"
   }
 }

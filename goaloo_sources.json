@@ -317,5 +317,23 @@
     "season": "2026-2027",
     "goaloo_name": "POR D1",
     "league_name": "Liga Portugal"
+  },
+  "406": {
+    "goaloo_id": 242,
+    "season": "2026",
+    "goaloo_name": "PER L1",
+    "league_name": "Peru Liga 1"
+  },
+  "196": {
+    "goaloo_id": 25,
+    "season": "2026-2027",
+    "goaloo_name": "JPN D1",
+    "league_name": "J1 League"
+  },
+  "402": {
+    "goaloo_id": 284,
+    "season": "2026-2027",
+    "goaloo_name": "JPN D2",
+    "league_name": "J2 League"
   }
 }

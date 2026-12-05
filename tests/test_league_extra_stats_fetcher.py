@@ -257,6 +257,20 @@ def test_mapping_files_load():
     assert f24["238"]["futbol24_id"] == 87538
     assert g["238"]["goaloo_id"] == 23
     assert g["238"]["season"] == "2026-2027"
+    # Peru Liga 1 (406), J1 (196), J2 (402) harus ada di kedua pemetaan
+    # J1 memakai slug "J-League", BUKAN "J1-League" (meta "J1-League" kosong)
+    assert f24["406"]["futbol24_slug"] == "national/Peru/Liga-1/2026"
+    assert f24["406"]["futbol24_id"] == 85068
+    assert g["406"]["goaloo_id"] == 242
+    assert g["406"]["season"] == "2026"
+    assert f24["196"]["futbol24_slug"] == "national/Japan/J-League/2026-2027"
+    assert f24["196"]["futbol24_id"] == 86901
+    assert g["196"]["goaloo_id"] == 25
+    assert g["196"]["season"] == "2026-2027"
+    assert f24["402"]["futbol24_slug"] == "national/Japan/J2-League/2026-2027"
+    assert f24["402"]["futbol24_id"] == 86902
+    assert g["402"]["goaloo_id"] == 284
+    assert g["402"]["season"] == "2026-2027"
     # Ettan South punya sub_league_name
     assert g["68"].get("sub_league_name") == "South"
     # tidak ada duplikat id di masing-masing pemetaan

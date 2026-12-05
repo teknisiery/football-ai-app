@@ -173,7 +173,7 @@ class TestRefresh:
 
     def test_mapping_file_loads(self):
         sources = load_league_sources()
-        assert len(sources) == 56  # 40 liga lama + Paraguay (11541) + Liga 1 (1015) + Azerbaijan (709) + Saudi (955) + Qatar (825) + UAE (971) + 2. Bundesliga (44) + 9 liga Eropa (8, 18, 23, 34, 35, 37, 53, 182, 238)
+        assert len(sources) == 59  # 40 liga lama + Paraguay (11541) + Liga 1 (1015) + Azerbaijan (709) + Saudi (955) + Qatar (825) + UAE (971) + 2. Bundesliga (44) + 9 liga Eropa (8, 18, 23, 34, 35, 37, 53, 182, 238) + Peru Liga 1 (406) + J1 (196) + J2 (402)
         assert sources["11539"]["makeyourstats_id"] == 672
         assert sources["278"]["makeyourstats_id"] == 770
         assert sources["11541"]["makeyourstats_id"] == 755
@@ -197,3 +197,11 @@ class TestRefresh:
         assert sources["18"]["makeyourstats_id"] == 9
         assert sources["8"]["makeyourstats_id"] == 564
         assert sources["238"]["makeyourstats_id"] == 462
+        # Peru Liga 1 (406), J1 (196), J2 (402)
+        assert sources["406"]["makeyourstats_id"] == 764
+        assert sources["406"]["country"] == "Peru"
+        # J1 (196) = 968, J2 (402) = 1022 — jangan tertukar
+        assert sources["196"]["makeyourstats_id"] == 968
+        assert sources["196"]["country"] == "Japan"
+        assert sources["402"]["makeyourstats_id"] == 1022
+        assert sources["402"]["country"] == "Japan"

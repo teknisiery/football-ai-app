@@ -253,5 +253,20 @@
     "futbol24_slug": "national/Portugal/Primeira-Liga/2026-2027",
     "futbol24_id": 87538,
     "profile_name": "Liga Portugal"
+  },
+  "406": {
+    "futbol24_slug": "national/Peru/Liga-1/2026",
+    "futbol24_id": 85068,
+    "profile_name": "Peru Liga 1"
+  },
+  "196": {
+    "futbol24_slug": "national/Japan/J-League/2026-2027",
+    "futbol24_id": 86901,
+    "profile_name": "J1 League"
+  },
+  "402": {
+    "futbol24_slug": "national/Japan/J2-League/2026-2027",
+    "futbol24_id": 86902,
+    "profile_name": "J2 League"
   }
 }
