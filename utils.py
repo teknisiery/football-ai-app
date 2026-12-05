@@ -161,6 +161,74 @@ def split_quarter_line(ou_line: float) -> List[Tuple[float, float]]:
         return [(ou_line, 1.0)]
 
 
+def _sanitize_for_json(obj):
+    """Ubah nilai menjadi JSON-serializable secara rekursif.
+
+    numpy (integer/floating/bool_/ndarray) -> tipe Python; NaN/Inf/pd.NA ->
+    None; tuple -> list; dict/list -> rekursif. Dipakai untuk menyimpan
+    summary prediksi lengkap ke kolom summary_json di Pending.
+    """
+    if obj is None or isinstance(obj, (str, bool)):
+        return obj
+    if isinstance(obj, dict):
+        return {str(k): _sanitize_for_json(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_for_json(v) for v in obj]
+    if isinstance(obj, (np.integer,)):
+        return int(obj)
+    if isinstance(obj, (np.floating,)):
+        f = float(obj)
+        return None if (math.isnan(f) or math.isinf(f)) else f
+    if isinstance(obj, (np.bool_,)):
+        return bool(obj)
+    if isinstance(obj, (np.ndarray,)):
+        return [_sanitize_for_json(v) for v in obj.tolist()]
+    if isinstance(obj, float):
+        return None if (math.isnan(obj) or math.isinf(obj)) else obj
+    try:
+        if pd.isna(obj):
+            return None
+    except (TypeError, ValueError):
+        pass
+    if isinstance(obj, (int, float)):
+        return obj
+    return str(obj)
+
+
+def summary_to_json(summary: Optional[Dict[str, Any]]) -> Optional[str]:
+    """Serialisasi dict summary prediksi ke JSON untuk disimpan di Pending.
+
+    Mengembalikan None bila summary kosong / gagal diserialisasi.
+    """
+    if not summary:
+        return None
+    try:
+        import json
+        return json.dumps(_sanitize_for_json(summary), ensure_ascii=False)
+    except (TypeError, ValueError):
+        return None
+
+
+def summary_from_json(json_str) -> Optional[Dict[str, Any]]:
+    """Deserialisasi summary prediksi dari kolom summary_json di Pending.
+
+    Mengembalikan None bila kosong / tidak valid.
+    """
+    if json_str is None:
+        return None
+    try:
+        import json
+        if isinstance(json_str, float) and (math.isnan(json_str) or math.isinf(json_str)):
+            return None
+        text = str(json_str).strip()
+        if not text:
+            return None
+        data = json.loads(text)
+        return data if isinstance(data, dict) else None
+    except (TypeError, ValueError):
+        return None
+
+
 def compute_clv(bet_odds: float, close_odds: float):
     """Closing Line Value (CLV) per 1 unit: bet_odds/close_odds - 1.
 

@@ -25,6 +25,7 @@ from utils import (
     safe_html, calc_kelly, kelly_from_ev, reorder_columns, get_valid_time, normalize_kickoff,
     parse_odds_csv, get_cs_recommendations, calculate_fair_probs,
     ev_ou_from_total_probs, resolve_match_teams, platt_calibrate,
+    summary_to_json, summary_from_json,
 )
 from services.settlement import SettlementEngine
 from services.feature_eng import add_features
@@ -94,6 +95,9 @@ class PendingContract:
         # Asian Handicap — pasar sisi pengganti 1X2.
         "prediction_ah","stake_ah","ah_line","ah_voor",
         "ev_ah_home","ev_ah_away","ah_home_odds","ah_away_odds",
+        # Kartu prediksi lengkap (JSON summary) — agar Pending Manager bisa
+        # menampilkan kartu yang sama seperti saat upload (tombol Lihat Kartu).
+        "summary_json",
         "cs_score_1", "cs_odds_1", "cs_stake_1",
         "cs_score_2", "cs_odds_2", "cs_stake_2",
         "cs_score_3", "cs_odds_3", "cs_stake_3",
@@ -1285,6 +1289,26 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                         st.markdown(f"**EV Over:** {res['ev_over']:+.3f} | **EV Under:** {res['ev_under']:+.3f}")
                         st.markdown(f"**Kelly Over:** {res['kelly_over']:.1%} | **Kelly Under:** {res['kelly_under']:.1%}")
                         st.markdown(f"**BTTS:** {res['btts_pred']} ({res['prob_btts_yes']:.1%} confidence {res['confidence_btts']:.1%})")
+
+                # Lihat kartu prediksi lengkap — sama seperti tampilan awal
+                # saat upload 2 file (OU/AH/BTTS/CS + probabilitas + EV).
+                # Summary lengkap disimpan sebagai JSON di kolom summary_json
+                # saat Save Pending; entri lama (sebelum fitur ini) tidak
+                # punya summary_json dan menampilkan info.
+                show_card_uid = st.session_state.get("show_full_card_uid")
+                if show_card_uid != match_uid:
+                    if st.button("🔍 Lihat Kartu Prediksi Lengkap", key=f"card_{match_uid}"):
+                        st.session_state["show_full_card_uid"] = match_uid
+                        st.rerun()
+                else:
+                    card_summary = summary_from_json(row.get('summary_json')) if 'summary_json' in row else None
+                    if card_summary:
+                        render_prediction_card(card_summary)
+                    else:
+                        st.info("Kartu prediksi lengkap tidak tersedia untuk entri ini (disimpan sebelum fitur ini ada — upload ulang untuk melihat kartu lengkap).")
+                    if st.button("Tutup Kartu", key=f"closecard_{match_uid}"):
+                        st.session_state["show_full_card_uid"] = None
+                        st.rerun()
 
                 # Hapus entri pending (mis. entri NO BET lama yang mau di-upload
                 # ulang dengan prediksi baru). Muat ulang data penuh agar filter
@@ -2571,6 +2595,9 @@ def main():
                     row['ev_ah_away'] = summary.get('ev_ah_away')
                     row['ah_home_odds'] = summary.get('ah_home_odds')
                     row['ah_away_odds'] = summary.get('ah_away_odds')
+                    # Kartu prediksi lengkap (JSON) — agar Pending Manager bisa
+                    # menampilkan kartu yang sama seperti saat upload.
+                    row['summary_json'] = summary_to_json(summary)
 
                     # Simpan data BTTS
                     row['recommendation_btts'] = summary.get('recommendation_btts')
