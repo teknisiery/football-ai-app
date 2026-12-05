@@ -1,0 +1,68 @@
+"""Settlement CS dengan 1-3 leg (R1, 2026-12-05).
+
+Dulu settlement CS mensyaratkan set lengkap 3 leg; baris dengan leg ke-3
+kosong diabaikan (cs_profit = 0). Sejak R1 CS maksimal 2 skor, jadi
+cs_score_3 sengaja None pada baris baru — settlement harus tetap menghitung
+2 leg itu. Baris legacy yang leg pertamanya saja hilang tetap diabaikan.
+"""
+import pytest
+from services.settlement import SettlementEngine, CORRECT_SCORE_NET_PROFIT
+
+
+def _row(**over):
+    base = {
+        'current_ou': 2.5, 'recommendation': 'NO BET', 'prediction': 'NO BET',
+        'stake': 0, 'current_over_odds': 1.90, 'current_under_odds': 1.90,
+    }
+    base.update(over)
+    return base
+
+
+def test_two_legs_one_hits():
+    # Zira-style: 2 leg, yang ke-2 kena (0:1), yang ke-1 kalah.
+    row = _row(cs_score_1='1:1', cs_odds_1=4.86,
+               cs_score_2='0:1', cs_odds_2=5.22,
+               cs_score_3=None, cs_odds_3=None)
+    res = SettlementEngine.evaluate(row, 0, 1)
+    # kena: +200rb bersih; kalah: -stake leg 1 = -200000/(4.86-1)
+    expected = CORRECT_SCORE_NET_PROFIT - CORRECT_SCORE_NET_PROFIT / (4.86 - 1.0)
+    assert res['cs_profit'] == pytest.approx(expected, abs=1.0)
+
+
+def test_two_legs_all_miss():
+    row = _row(cs_score_1='1:1', cs_odds_1=6.00,
+               cs_score_2='1:2', cs_odds_2=6.60,
+               cs_score_3=None, cs_odds_3=None)
+    res = SettlementEngine.evaluate(row, 2, 2)
+    expected = -(CORRECT_SCORE_NET_PROFIT / (6.00 - 1.0)
+                 + CORRECT_SCORE_NET_PROFIT / (6.60 - 1.0))
+    assert res['cs_profit'] == pytest.approx(expected, abs=1.0)
+
+
+def test_three_legs_still_settle():
+    # Kompatibilitas mundur: baris lama 3 leg tetap dihitung.
+    row = _row(cs_score_1='1:1', cs_odds_1=5.60,
+               cs_score_2='2:1', cs_odds_2=6.20,
+               cs_score_3='1:0', cs_odds_3=6.10)
+    res = SettlementEngine.evaluate(row, 1, 1)
+    expected = (CORRECT_SCORE_NET_PROFIT
+                - CORRECT_SCORE_NET_PROFIT / (6.20 - 1.0)
+                - CORRECT_SCORE_NET_PROFIT / (6.10 - 1.0))
+    assert res['cs_profit'] == pytest.approx(expected, abs=1.0)
+
+
+def test_no_legs_is_zero():
+    row = _row(cs_score_1=None, cs_odds_1=None,
+               cs_score_2=None, cs_odds_2=None,
+               cs_score_3=None, cs_odds_3=None)
+    res = SettlementEngine.evaluate(row, 1, 1)
+    assert res['cs_profit'] == 0.0
+
+
+def test_first_leg_missing_is_ignored():
+    # Baris legacy rusak: leg 1 hilang tapi leg 2 ada — tetap diabaikan.
+    row = _row(cs_score_1=None, cs_odds_1=None,
+               cs_score_2='0:1', cs_odds_2=5.22,
+               cs_score_3='1:2', cs_odds_3=6.00)
+    res = SettlementEngine.evaluate(row, 0, 1)
+    assert res['cs_profit'] == 0.0

@@ -1,4 +1,5 @@
-"""Rekomendasi Correct Score memakai top-3 SKOR MODEL (bukan hybrid).
+"""Rekomendasi Correct Score memakai top-3 SKOR MODEL (bukan hybrid),
+tapi MAKSIMAL 2 skor yang dipasang (R1, 2026-12-05 — Ery memilih 2).
 
 Regresi kasus Bali United vs PSM (2026-12-04): model menebak 1:1 sebagai
 skor top-1 (6,2%), tapi rekomendasi CS lama memakai hybrid model x pasar
@@ -26,7 +27,7 @@ BALI_MODEL_TOP3 = [(1, 1, 0.062), (2, 1, 0.053), (2, 0, 0.048)]
 def test_bali_regression_model_top1_is_first_cs_rec():
     """Regresi Bali: 1:1 (top-1 model) harus jadi rekomendasi CS #1."""
     recs = get_cs_recommendations(BALI_MODEL_TOP3, BALI_ODDS)
-    assert recs == [(1, 1, 8.8), (2, 1, 7.2), (2, 0, 5.6)]
+    assert recs == [(1, 1, 8.8), (2, 1, 7.2)]
     assert recs[0] == (1, 1, 8.8)
 
 
@@ -37,7 +38,7 @@ def test_cs_recs_preserve_model_order_despite_odds():
     tetap di urutan terakhir, bukan pertama (seperti yang dilakukan hybrid).
     """
     recs = get_cs_recommendations(BALI_MODEL_TOP3, BALI_ODDS)
-    assert [r[0:2] for r in recs] == [(1, 1), (2, 1), (2, 0)]
+    assert [r[0:2] for r in recs] == [(1, 1), (2, 1)]
 
 
 def test_cs_recs_other_fallback_when_score_missing():
@@ -45,7 +46,18 @@ def test_cs_recs_other_fallback_when_score_missing():
     odds_no_11 = {k: v for k, v in BALI_ODDS.items() if k != "1:1"}
     recs = get_cs_recommendations(BALI_MODEL_TOP3, odds_no_11)
     assert recs[0] == (1, 1, 6.8)  # fallback ke OTHER
-    assert len(recs) == 3
+    assert len(recs) == 2
+
+
+def test_cs_recs_max_two():
+    """R1 (2026-12-05): CS maksimal 2 skor — skor ke-3 model tidak dipasang.
+
+    Backtest 26 match: 3 skor P/L -Rp88.620, 2 skor +Rp334.134, 1 skor
+    +Rp691.895. Ery memilih 2 skor.
+    """
+    recs = get_cs_recommendations(BALI_MODEL_TOP3, BALI_ODDS)
+    assert len(recs) == 2
+    assert (2, 0) not in [r[0:2] for r in recs]
 
 
 def test_cs_recs_empty_when_no_odds():

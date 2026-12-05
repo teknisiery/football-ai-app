@@ -109,28 +109,28 @@ class SettlementEngine:
             actual_over = np.nan
         actual_btts = 1 if (home_goals > 0 and away_goals > 0) else 0
 
-        # Correct Score settlement: only a complete CS1/CS2/CS3 set with
-        # valid odds is a CS bet. Partial/incomplete legacy rows are ignored.
+        # Correct Score settlement: settle the legs that are present (1-3).
+        # R1 (2026-12-05): CS kini maksimal 2 skor, jadi cs_score_3 sengaja
+        # None pada baris baru — itu BUKAN baris rusak. Kumpulkan leg secara
+        # berurutan dan berhenti pada celah pertama; baris legacy yang
+        # leg pertamanya saja sudah hilang tetap menghasilkan 0 leg (diabaikan).
         cs_profit = 0.0
         cs_legs = []
         for i in range(1, 4):
             score_str = row.get(f'cs_score_{i}')
             odds_raw = row.get(f'cs_odds_{i}')
             if score_str is None or odds_raw is None or pd_is_na(score_str) or pd_is_na(odds_raw):
-                cs_legs = []
                 break
             try:
                 h, a = map(int, str(score_str).strip().split(':'))
                 odds = float(odds_raw)
             except (TypeError, ValueError):
-                cs_legs = []
                 break
             if not np.isfinite(odds) or odds <= 1.0:
-                cs_legs = []
                 break
             cs_legs.append((h, a, odds))
 
-        if len(cs_legs) == 3:
+        if len(cs_legs) >= 1:
             for h, a, odds in cs_legs:
                 normalized_stake = normalize_correct_score_stake(odds)
                 if h == home_goals and a == away_goals:

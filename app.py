@@ -2627,6 +2627,13 @@ def main():
                             row[f'cs_odds_{i+1}'] = rec[2]
                             odds = rec[2]
                             row[f'cs_stake_{i+1}'] = 200000.0 / (odds - 1) if odds > 1 else 0
+                        # R1 (2026-12-05): CS kini maksimal 2 skor — slot
+                        # ke-3 dikosongkan eksplisit supaya tidak ada sisa
+                        # dari baris/DataFrame sebelumnya.
+                        for i in range(len(cs_recs) + 1, 4):
+                            row[f'cs_score_{i}'] = None
+                            row[f'cs_odds_{i}'] = None
+                            row[f'cs_stake_{i}'] = None
                     else:
                         for i in range(1, 4):
                             row[f'cs_score_{i}'] = None

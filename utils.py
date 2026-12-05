@@ -95,6 +95,15 @@ def parse_odds_csv(file_content: bytes) -> dict:
     return odds_dict
 
 def get_cs_recommendations(top3_scores, odds_dict):
+    """Rekomendasi Correct Score: MAKSIMAL 2 skor top model (R1, 2026-12-05).
+
+    Dulu 3 skor selalu dipasang; backtest 26 match (2026-12-05) menunjukkan
+    skor ke-3 hanya menyelamatkan 1 match (Bielefeld 0:0) tapi biaya
+    stake-nya di semua match ~Rp643 ribu — 3 skor P/L -Rp88.620 (ROI -3,55%),
+    2 skor P/L +Rp334.134 (ROI +18,06%), 1 skor +Rp691.895 (ROI +68,16%).
+    Ery memilih 2 skor: frekuensi kena hampir sama dengan 3 skor (34,6% vs
+    38,5%) tapi sudah untung. Top-1 model selalu jadi rekomendasi CS #1.
+    """
     recs = []
     for h, a, prob in top3_scores:
         key = f"{h}:{a}"
@@ -103,7 +112,7 @@ def get_cs_recommendations(top3_scores, odds_dict):
             odds = odds_dict.get("OTHER")
         if odds is not None:
             recs.append((h, a, odds))
-    return recs[:3]
+    return recs[:2]
 
 def convert_odds_to_wide(match_uid, file_content):
     df = pd.read_csv(BytesIO(file_content))
