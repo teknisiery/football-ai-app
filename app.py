@@ -1304,6 +1304,86 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                     card_summary = summary_from_json(row.get('summary_json')) if 'summary_json' in row else None
                     if card_summary:
                         render_prediction_card(card_summary)
+                        # Input odds BTTS (bursa) di kartu ini — agar EV BTTS
+                        # bisa dihitung tanpa upload ulang. Probabilitas model
+                        # diambil dari summary tersimpan; keputusan memakai
+                        # evaluate_btts_filter yang sama seperti saat upload.
+                        _pb = card_summary.get('prob_btts')
+                        if _pb and 0 < _pb < 1:
+                            _fair_yes = 1.0 / _pb
+                            _fair_no = 1.0 / (1.0 - _pb)
+                            st.caption(
+                                f"📊 BTTS model prob {_pb:.0%} — fair odds Yes {_fair_yes:.2f} / No {_fair_no:.2f}. "
+                                f"Masukkan odds BTTS dari bursa Anda agar EV bisa dihitung."
+                            )
+                            _cur_yes = card_summary.get('market_odds_btts_yes') or 0.0
+                            _cur_no = card_summary.get('market_odds_btts_no') or 0.0
+                            _c_yes, _c_no = st.columns(2)
+                            with _c_yes:
+                                _p_yes = st.number_input(
+                                    "Odds BTTS Yes (bursa)", min_value=0.0,
+                                    value=float(_cur_yes), step=0.01,
+                                    key=f"pend_btts_yes_{match_uid}",
+                                )
+                            with _c_no:
+                                _p_no = st.number_input(
+                                    "Odds BTTS No (bursa)", min_value=0.0,
+                                    value=float(_cur_no), step=0.01,
+                                    key=f"pend_btts_no_{match_uid}",
+                                )
+                            if _p_yes and _p_yes > 1 and _p_no and _p_no > 1:
+                                _ev_yes = _pb * _p_yes - 1
+                                _ev_no = (1.0 - _pb) * _p_no - 1
+                                _dec = evaluate_btts_filter(_pb, _p_yes, _p_no, _ev_yes, _ev_no)
+                                _rec = _dec['recommendation']
+                                if _rec in {'YES', 'NO'}:
+                                    _odds_stake = _p_yes if _rec == 'YES' else _p_no
+                                    _stake = 100000.0 / (_odds_stake - 1)
+                                else:
+                                    _stake = 0.0
+                                st.markdown(
+                                    f"**BTTS:** :{'green' if _rec != 'NO BET' else 'red'}[{_rec}] "
+                                    f"| EV Yes {_ev_yes:+.3f} | EV No {_ev_no:+.3f} | Stake Rp{_stake:,.0f}"
+                                )
+                                if _dec.get('reason'):
+                                    st.caption(f"Alasan: {_dec['reason']}")
+                                if st.button("💾 Simpan Odds BTTS ke Pending", key=f"savebtts_{match_uid}"):
+                                    full_pend = db.load_pending()
+                                    if not full_pend.empty and 'match_uid' in full_pend.columns:
+                                        _idxs = full_pend.index[full_pend['match_uid'] == match_uid].tolist()
+                                        if _idxs:
+                                            _idx = _idxs[0]
+                                            full_pend.at[_idx, 'market_odds_btts_yes'] = float(_p_yes)
+                                            full_pend.at[_idx, 'market_odds_btts_no'] = float(_p_no)
+                                            full_pend.at[_idx, 'ev_btts_yes'] = _ev_yes
+                                            full_pend.at[_idx, 'ev_btts_no'] = _ev_no
+                                            full_pend.at[_idx, 'recommendation_btts'] = _rec
+                                            full_pend.at[_idx, 'stake_btts'] = _stake
+                                            full_pend.at[_idx, 'recommendation_btts_raw'] = _rec
+                                            full_pend.at[_idx, 'stake_btts_raw'] = _stake
+                                            full_pend.at[_idx, 'btts_filter_reason'] = _dec.get('reason')
+                                            full_pend.at[_idx, 'btts_filtered'] = bool(_dec.get('filtered'))
+                                            # Perbarui summary_json tersimpan agar
+                                            # kartu menampilkan keputusan BTTS baru
+                                            # saat dibuka lagi.
+                                            _sj = summary_from_json(full_pend.at[_idx, 'summary_json']) if 'summary_json' in full_pend.columns else None
+                                            if _sj is not None:
+                                                _sj['market_odds_btts_yes'] = float(_p_yes)
+                                                _sj['market_odds_btts_no'] = float(_p_no)
+                                                _sj['ev_btts_yes'] = _ev_yes
+                                                _sj['ev_btts_no'] = _ev_no
+                                                _sj['recommendation_btts'] = _rec
+                                                _sj['stake_btts'] = _stake
+                                                _sj['btts_filter_reason'] = _dec.get('reason')
+                                                _sj['btts_filtered'] = bool(_dec.get('filtered'))
+                                                full_pend.at[_idx, 'summary_json'] = summary_to_json(_sj)
+                                            db.save_pending(full_pend)
+                                            st.success(f"Odds BTTS tersimpan — BTTS {_rec} (EV Yes {_ev_yes:+.3f} / EV No {_ev_no:+.3f}).")
+                                    st.rerun()
+                            else:
+                                st.caption("Isi kedua odds (Yes dan No, > 1) untuk menghitung EV.")
+                        else:
+                            st.caption("BTTS tidak tersedia untuk entri ini (probabilitas model tidak tersimpan).")
                     else:
                         st.info("Kartu prediksi lengkap tidak tersedia untuk entri ini (disimpan sebelum fitur ini ada — upload ulang untuk melihat kartu lengkap).")
                     if st.button("Tutup Kartu", key=f"closecard_{match_uid}"):
