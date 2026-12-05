@@ -130,7 +130,9 @@ def render_prediction_card(summary: dict):
         cards_cs = []
         for i, (h, a, prob) in enumerate(top3):
             label = f"{h}-{a}"
-            value = f"{prob*100:.1f}%"
+            # prob bisa None pada kartu hasil rekonstruksi baris lama
+            # (top3_scores_json tidak ada) — tampilkan strip, bukan error.
+            value = f"{prob*100:.1f}%" if prob is not None else "—"
             odds_str = ""
             if cs_recs and i < len(cs_recs):
                 rec = cs_recs[i]

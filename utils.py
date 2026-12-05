@@ -195,6 +195,196 @@ def _sanitize_for_json(obj):
     return str(obj)
 
 
+def reconstruct_summary_from_row(row) -> Optional[Dict[str, Any]]:
+    """Bangun ulang summary prediksi lengkap dari baris Pending tersimpan.
+
+    Dipakai untuk entri lama yang tidak punya summary_json (disimpan sebelum
+    fitur kartu lengkap). Baris Pending sudah menyimpan hampir semua data
+    (serialize_prediction + kolom OU/AH/BTTS/CS + top3_scores_json), jadi
+    kartu bisa di-render tanpa upload ulang. Mengembalikan None bila data
+    pokok (nama tim) tidak ada / tidak bisa dibaca.
+    """
+    try:
+        if row is None:
+            return None
+        get = row.get if hasattr(row, 'get') else (lambda k, d=None: None)
+
+        def _num(value, default=None):
+            try:
+                if value is None:
+                    return default
+                f = float(value)
+                if f != f:  # NaN
+                    return default
+                return f
+            except (TypeError, ValueError):
+                return default
+
+        def _str(value, default=''):
+            if value is None:
+                return default
+            try:
+                if isinstance(value, float) and value != value:
+                    return default
+            except (TypeError, ValueError):
+                pass
+            return str(value)
+
+        home = _str(get('home_team'))
+        away = _str(get('away_team'))
+        if not home or not away:
+            return None
+
+        # OU pred + line. prediction_ou di baris adalah int (1 = OVER,
+        # 0 = UNDER), bukan string; fallback ke kolom 'prediction' ("OVER 2.75").
+        ou_pred = ''
+        _ou_raw = get('prediction_ou')
+        if _ou_raw is not None:
+            try:
+                _ou_num = float(_ou_raw)
+                if _ou_num == 1:
+                    ou_pred = 'OVER'
+                elif _ou_num == 0:
+                    ou_pred = 'UNDER'
+            except (TypeError, ValueError):
+                ou_pred = _str(_ou_raw)
+        ou_line = _num(get('current_ou'))
+        pred_txt = _str(get('prediction'))
+        if pred_txt:
+            parts = pred_txt.split()
+            if len(parts) >= 2:
+                if not ou_pred or ou_pred not in ('OVER', 'UNDER'):
+                    if parts[0] in ('OVER', 'UNDER'):
+                        ou_pred = parts[0]
+                if ou_line is None:
+                    ou_line = _num(parts[1])
+        if ou_line is None:
+            ou_line = 2.5
+
+        # Top-3 CS (dengan probabilitas model) dari top3_scores_json.
+        top3 = []
+        top3_raw = get('top3_scores_json')
+        if top3_raw:
+            try:
+                import json
+                parsed = json.loads(str(top3_raw))
+                if isinstance(parsed, list):
+                    for item in parsed:
+                        if isinstance(item, (list, tuple)) and len(item) >= 3:
+                            top3.append((int(item[0]), int(item[1]), float(item[2])))
+            except (TypeError, ValueError):
+                pass
+        # Fallback: skor CS dari kolom cs_score_1/2/3 (tanpa probabilitas).
+        if not top3:
+            for i in (1, 2, 3):
+                score = _str(get(f'cs_score_{i}'))
+                if score and ':' in score:
+                    h, a = score.split(':', 1)
+                    try:
+                        top3.append((int(h), int(a), None))
+                    except (TypeError, ValueError):
+                        pass
+
+        # Rekomendasi CS dari kolom cs_score + cs_odds.
+        cs_recs = []
+        for i in (1, 2, 3):
+            score = _str(get(f'cs_score_{i}'))
+            odds = _num(get(f'cs_odds_{i}'))
+            if score and ':' in score and odds:
+                h, a = score.split(':', 1)
+                try:
+                    cs_recs.append((int(h), int(a), odds))
+                except (TypeError, ValueError):
+                    pass
+
+        # Movement 1X2 dari open vs current.
+        movement = {}
+        for side in ('home', 'draw', 'away'):
+            open_v = _num(get(f'open_odds_1x2_{side}'))
+            cur_v = _num(get(f'market_odds_1x2_{side}'))
+            if open_v is not None and cur_v is not None:
+                movement[side] = round(cur_v - open_v, 4)
+            else:
+                movement[side] = 0.0
+
+        # BTTS: prob dari kolom prob_btts, atau dari fair odds.
+        prob_btts = _num(get('prob_btts'))
+        fair_yes = _num(get('fair_odds_btts_yes'))
+        fair_no = _num(get('fair_odds_btts_no'))
+        if prob_btts is None and fair_yes and fair_yes > 0:
+            prob_btts = 1.0 / fair_yes
+        if fair_yes is None and prob_btts and 0 < prob_btts < 1:
+            fair_yes = 1.0 / prob_btts
+        if fair_no is None and prob_btts and 0 < prob_btts < 1:
+            fair_no = 1.0 / (1.0 - prob_btts)
+
+        # btts_pred dari kolom prediction_btts (1 = YES, 0 = NO).
+        _pb_pred = _num(get('prediction_btts'))
+        if _pb_pred == 1:
+            btts_pred = 'YES'
+        elif _pb_pred == 0:
+            btts_pred = 'NO'
+        else:
+            btts_pred = 'N/A'
+
+        rec = _str(get('recommendation'))
+        summary = {
+            "home": home, "away": away,
+            "league": _str(get('league_name'), 'Unknown'),
+            "ou_pred": ou_pred, "ou_line": ou_line,
+            "over_odds": _num(get('current_over_odds'), 0),
+            "under_odds": _num(get('current_under_odds'), 0),
+            "expected_goal": _num(get('expected_goal'), 0),
+            "confidence_ou": _num(get('confidence_ou'), 0),
+            "ev_over": _num(get('ev_over'), 0),
+            "ev_under": _num(get('ev_under'), 0),
+            "kelly_over": _num(get('kelly_over'), 0),
+            "kelly_under": _num(get('kelly_under'), 0),
+            "recommendation": rec,
+            "rec_color": "a" if rec == "TARUHAN" else "d",
+            "stake": _num(get('stake'), 0),
+            "btts_pred": btts_pred,
+            "confidence_btts": _num(get('confidence_btts')),
+            "prob_btts": prob_btts,
+            "ht0_pred": "N/A", "insights": [],
+            "top3_scores": top3,
+            "cs_recommendations": cs_recs,
+            "movement": movement,
+            "btts_movement": {
+                "yes": _num(get('btts_movement_yes'), 0.0),
+                "no": _num(get('btts_movement_no'), 0.0),
+            },
+            "ah_movement": {
+                "line": _num(get('ah_movement_line'), 0.0),
+                "home": _num(get('ah_movement_home'), 0.0),
+                "away": _num(get('ah_movement_away'), 0.0),
+            },
+            "recommendation_btts": _str(get('recommendation_btts')) or None,
+            "stake_btts": _num(get('stake_btts'), 0),
+            "market_odds_btts_yes": _num(get('market_odds_btts_yes')),
+            "market_odds_btts_no": _num(get('market_odds_btts_no')),
+            "fair_odds_btts_yes": fair_yes,
+            "fair_odds_btts_no": fair_no,
+            "ev_btts_yes": _num(get('ev_btts_yes')),
+            "ev_btts_no": _num(get('ev_btts_no')),
+            "btts_filter_reason": _str(get('btts_filter_reason')),
+            "btts_filtered": bool(get('btts_filtered')) if get('btts_filtered') is not None else False,
+            "coherence_reason": _str(get('coherence_reason')),
+            "coherence_warnings": [],
+            "prediction_ah": _str(get('prediction_ah')) or None,
+            "stake_ah": _num(get('stake_ah'), 0),
+            "ah_line": _num(get('ah_line')),
+            "ah_voor": _str(get('ah_voor')) or None,
+            "ev_ah_home": _num(get('ev_ah_home')),
+            "ev_ah_away": _num(get('ev_ah_away')),
+            "ah_home_odds": _num(get('ah_home_odds')),
+            "ah_away_odds": _num(get('ah_away_odds')),
+        }
+        return summary
+    except Exception:
+        return None
+
+
 def summary_to_json(summary: Optional[Dict[str, Any]]) -> Optional[str]:
     """Serialisasi dict summary prediksi ke JSON untuk disimpan di Pending.
 

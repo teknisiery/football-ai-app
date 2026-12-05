@@ -25,7 +25,7 @@ from utils import (
     safe_html, calc_kelly, kelly_from_ev, reorder_columns, get_valid_time, normalize_kickoff,
     parse_odds_csv, get_cs_recommendations, calculate_fair_probs,
     ev_ou_from_total_probs, resolve_match_teams, platt_calibrate,
-    summary_to_json, summary_from_json,
+    summary_to_json, summary_from_json, reconstruct_summary_from_row,
 )
 from services.settlement import SettlementEngine
 from services.feature_eng import add_features
@@ -1302,6 +1302,10 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                         st.rerun()
                 else:
                     card_summary = summary_from_json(row.get('summary_json')) if 'summary_json' in row else None
+                    if card_summary is None:
+                        # Entri lama tanpa summary_json — bangun ulang kartu
+                        # dari baris Pending tersimpan (tanpa upload ulang).
+                        card_summary = reconstruct_summary_from_row(row)
                     if card_summary:
                         render_prediction_card(card_summary)
                         # Input odds BTTS (bursa) di kartu ini — agar EV BTTS
@@ -1363,19 +1367,14 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                                             full_pend.at[_idx, 'stake_btts_raw'] = _stake
                                             full_pend.at[_idx, 'btts_filter_reason'] = _dec.get('reason')
                                             full_pend.at[_idx, 'btts_filtered'] = bool(_dec.get('filtered'))
-                                            # Perbarui summary_json tersimpan agar
-                                            # kartu menampilkan keputusan BTTS baru
-                                            # saat dibuka lagi.
-                                            _sj = summary_from_json(full_pend.at[_idx, 'summary_json']) if 'summary_json' in full_pend.columns else None
+                                            # Bangun (ulang) summary_json dari baris
+                                            # yang sudah diperbarui, agar kartu
+                                            # menampilkan keputusan BTTS baru saat
+                                            # dibuka lagi. Ini juga mengisi
+                                            # summary_json untuk entri lama yang
+                                            # belum punya.
+                                            _sj = reconstruct_summary_from_row(full_pend.loc[_idx].to_dict())
                                             if _sj is not None:
-                                                _sj['market_odds_btts_yes'] = float(_p_yes)
-                                                _sj['market_odds_btts_no'] = float(_p_no)
-                                                _sj['ev_btts_yes'] = _ev_yes
-                                                _sj['ev_btts_no'] = _ev_no
-                                                _sj['recommendation_btts'] = _rec
-                                                _sj['stake_btts'] = _stake
-                                                _sj['btts_filter_reason'] = _dec.get('reason')
-                                                _sj['btts_filtered'] = bool(_dec.get('filtered'))
                                                 full_pend.at[_idx, 'summary_json'] = summary_to_json(_sj)
                                             db.save_pending(full_pend)
                                             st.success(f"Odds BTTS tersimpan — BTTS {_rec} (EV Yes {_ev_yes:+.3f} / EV No {_ev_no:+.3f}).")
@@ -1385,7 +1384,7 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                         else:
                             st.caption("BTTS tidak tersedia untuk entri ini (probabilitas model tidak tersimpan).")
                     else:
-                        st.info("Kartu prediksi lengkap tidak tersedia untuk entri ini (disimpan sebelum fitur ini ada — upload ulang untuk melihat kartu lengkap).")
+                        st.info("Kartu prediksi lengkap tidak tersedia untuk entri ini (data tersimpan tidak cukup untuk membangun ulang kartu — upload ulang untuk melihat kartu lengkap).")
                     if st.button("Tutup Kartu", key=f"closecard_{match_uid}"):
                         st.session_state["show_full_card_uid"] = None
                         st.rerun()
