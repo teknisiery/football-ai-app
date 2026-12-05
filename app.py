@@ -1851,6 +1851,98 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
     else:
         st.info("Belum ada taruhan AH aktif di history.")
 
+    # ===== ACCORDION RIWAYAT 7 HARI (seperti tab BTTS/1X2) =====
+    # Sebelumnya tab AH hanya menampilkan metrik agregat tanpa daftar match.
+    df_all = raw.dropna(subset=['prediction_ah']).copy()
+    df_all['settlement_dt'] = pd.to_datetime(df_all.get('settlement_time'), errors='coerce')
+    df_all = df_all.dropna(subset=['settlement_dt'])
+    df_all['tanggal'] = df_all['settlement_dt'].dt.date
+
+    hari_ini = datetime.now().date()
+    start_date = hari_ini - timedelta(days=6)
+    df_all = df_all[(df_all['tanggal'] >= start_date) & (df_all['tanggal'] <= hari_ini)].copy()
+    df_all = df_all.sort_values('settlement_dt', ascending=False)
+
+    if df_all.empty:
+        st.info("Tidak ada pertandingan AH (termasuk NO BET) dalam 7 hari terakhir.")
+        return
+
+    profit_map = {}
+    result_map = {}
+    if not bets_df.empty and 'match_uid' in bets_df.columns:
+        valid_bets = bets_df[pd.to_numeric(bets_df['profit_ah'], errors='coerce').notna()]
+        profit_map = dict(zip(valid_bets['match_uid'], valid_bets['profit_ah']))
+        result_map = dict(zip(valid_bets['match_uid'], valid_bets['result_ah']))
+
+    st.markdown("### Riwayat AH (7 Hari) — Semua Status")
+    grouped_all = df_all.groupby('tanggal')
+    for tgl, group in sorted(grouped_all, key=lambda x: x[0], reverse=True):
+        if tgl == hari_ini:
+            label = "Hari Ini"
+        elif tgl == hari_ini - timedelta(days=1):
+            label = "Kemarin"
+        else:
+            label = pd.Timestamp(tgl).strftime("%A, %d %B %Y")
+
+        with st.expander(f"▼ {label} ({len(group)} pertandingan)"):
+            group_sorted = group.sort_values('settlement_dt', ascending=False)
+            for _, row in group_sorted.iterrows():
+                home = safe_html(str(row.get('home_team', '')))
+                away = safe_html(str(row.get('away_team', '')))
+                league = safe_html(str(row.get('league_name', '')))
+                pred = str(row.get('prediction_ah', '')).strip().upper()
+                home_goals = int(row.get('home_goals', 0) or 0)
+                away_goals = int(row.get('away_goals', 0) or 0)
+                score = f"{home_goals}-{away_goals}"
+
+                match_uid = row.get('match_uid')
+                try:
+                    stake_ah = float(row.get('stake_ah', 0) or 0)
+                except (TypeError, ValueError):
+                    stake_ah = 0.0
+
+                if pred == 'NO BET' or stake_ah <= 0:
+                    bg = "#334155"
+                    pred_str = "NO BET"
+                    status_str = "NO BET"
+                else:
+                    try:
+                        line = float(row.get('ah_line', 0) or 0)
+                    except (TypeError, ValueError):
+                        line = 0.0
+                    odds_col = 'ah_home_odds' if pred == 'HOME' else 'ah_away_odds'
+                    try:
+                        odds_ah = float(row.get(odds_col, 0) or 0)
+                    except (TypeError, ValueError):
+                        odds_ah = 0.0
+                    profit_val = float(profit_map.get(match_uid, 0.0)) if match_uid in profit_map else 0.0
+                    result = str(result_map.get(match_uid, 'UNKNOWN')).upper()
+                    if result in ('FULL WIN', 'HALF WIN'):
+                        bg = "#16a34a"
+                    elif result in ('FULL LOSE', 'HALF LOSE'):
+                        bg = "#ef4444"
+                    elif result == 'PUSH':
+                        bg = "#ca8a04"
+                    else:
+                        bg = "#334155"
+                    # Line tampil konvensi bandar (display_ah_line): angka di
+                    # samping tim = voor yang diterima tim itu.
+                    line_txt = f" {display_ah_line(line, pred):+.2f}"
+                    pred_str = f"{pred}{line_txt}"
+                    profit_str = f"Rp {profit_val:+,.0f}"
+                    if odds_ah > 0:
+                        status_str = f"@{odds_ah:.2f} | Stake: Rp{stake_ah:,.0f} | {result} | {profit_str}"
+                    else:
+                        status_str = f"Stake: Rp{stake_ah:,.0f} | {result} | {profit_str}"
+
+                st.markdown(
+                    f"<div style='background-color:{bg}; padding:8px; border-radius:8px; "
+                    f"margin:4px 0; color:white;'>"
+                    f"<strong>{home} vs {away}</strong> | {league} | Pred: {pred_str} | "
+                    f"Skor: {score} | {status_str}"
+                    f"</div>", unsafe_allow_html=True
+                )
+
 
 def render_btts_history(session: SessionManager, storage: StorageProvider):
     st.subheader("🤝 BTTS History")
