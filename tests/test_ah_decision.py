@@ -12,11 +12,48 @@ from services.ah_decision import (
     ah_cover_probs,
     decide_ah,
     determine_voor_from_1x2,
+    display_ah_line,
     ev_ah_from_score_probs,
     resolve_ah_line,
     settle_ah,
 )
 from utils import split_quarter_line
+
+
+class TestDisplayAhLine:
+    """Line untuk penjudi (konvensi bandar: + = tim menerima voor).
+
+    Line internal adalah handicap home (positif = home memberi voor).
+    Broadmeadow menerima +1,25 (line internal -1,25) harus tampil
+    'HOME +1,25', bukan 'HOME -1,25' — itulah yang membingungkan Ery.
+    """
+
+    def test_broadmeadow_home_receives(self):
+        # Away memberi voor -> line internal -1,25; taruhan HOME tampil +1,25.
+        assert display_ah_line(-1.25, 'HOME') == 1.25
+        assert display_ah_line(-1.25, 'home') == 1.25
+
+    def test_syunik_away_receives(self):
+        # Home memberi voor -> line internal +0,25; taruhan AWAY tampil +0,25.
+        assert display_ah_line(0.25, 'AWAY') == 0.25
+
+    def test_home_gives(self):
+        # Home memberi voor -> line internal +1,25; taruhan HOME tampil -1,25.
+        assert display_ah_line(1.25, 'HOME') == -1.25
+
+    def test_away_gives_bet_away(self):
+        # Away memberi voor -> line internal -1,25; taruhan AWAY tampil -1,25.
+        assert display_ah_line(-1.25, 'AWAY') == -1.25
+
+    def test_zero_and_invalid(self):
+        assert display_ah_line(0.0, 'HOME') == 0.0
+        assert display_ah_line(0.0, 'AWAY') == 0.0
+        assert display_ah_line(None, 'HOME') == 0.0
+        assert display_ah_line('abc', 'HOME') == 0.0
+        assert display_ah_line(float('nan'), 'HOME') == 0.0
+        # Side tidak dikenal: kembalikan line apa adanya.
+        assert display_ah_line(-1.25, 'DRAW') == -1.25
+        assert display_ah_line(-1.25, None) == -1.25
 
 
 class TestSplitQuarterLineNegative:

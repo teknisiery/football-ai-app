@@ -1,6 +1,7 @@
 # ui/components.py
 """Komponen UI yang dapat digunakan kembali untuk Football AI V2."""
 import streamlit as st
+from services.ah_decision import display_ah_line
 from utils import safe_html
 
 
@@ -88,7 +89,9 @@ def render_prediction_card(summary: dict):
     ah_line = summary.get('ah_line')
     if rec_ah and rec_ah != 'NO BET' and ah_line is not None:
         try:
-            ah_label = f"{rec_ah} {float(ah_line):+.2f}"
+            # Tampilkan line konvensi bandar (+ = tim menerima voor),
+            # bukan line internal (positif = home memberi voor).
+            ah_label = f"{rec_ah} {display_ah_line(float(ah_line), rec_ah):+.2f}"
         except (TypeError, ValueError):
             ah_label = str(rec_ah)
     else:

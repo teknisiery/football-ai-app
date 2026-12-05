@@ -69,6 +69,36 @@ def resolve_ah_line(raw_line: float, voor: Optional[str]) -> float:
     return raw
 
 
+def display_ah_line(line: float, side: Optional[str]) -> float:
+    """Line AH untuk ditampilkan ke penjudi (konvensi bandar).
+
+    Line internal adalah handicap home (positif = home memberi voor;
+    home cover bila selisih gol > line). Di konvensi bandar, angka di
+    samping tim adalah handicap yang DITAMBAH ke gol tim itu — positif =
+    tim menerima voor, negatif = tim memberi voor.
+
+    - Taruhan HOME: tampilkan -line (home menerima bila line negatif).
+    - Taruhan AWAY: tampilkan +line (away menerima bila line positif).
+    - Side tidak dikenal / line tidak valid: kembalikan line apa adanya.
+
+    Contoh: Broadmeadow (home) menerima +1,25 dari South Melbourne —
+    line internal -1,25, taruhan HOME ditampilkan "+1,25" (bukan "-1,25").
+    Syunik (home memberi voor, line internal +0,25), taruhan AWAY
+    ditampilkan "+0,25".
+    """
+    try:
+        value = float(line)
+    except (TypeError, ValueError):
+        return 0.0
+    if value != value:  # NaN
+        return 0.0
+    if isinstance(side, str) and side.strip().upper() == 'HOME':
+        return -value
+    if isinstance(side, str) and side.strip().upper() == 'AWAY':
+        return value
+    return value
+
+
 def ah_cover_probs(score_probs: List[Tuple[int, int, float]],
                    line: float) -> Tuple[float, float, float]:
     """Probabilitas cover AH dari distribusi skor model.

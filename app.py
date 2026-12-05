@@ -56,7 +56,7 @@ from services.league_stats_fetcher import refresh_league_profile
 from services.pending_service import PendingService
 from services.threshold_service import ThresholdService
 from services.coherence_filter import evaluate_coherence
-from services.ah_decision import decide_ah, settle_ah
+from services.ah_decision import decide_ah, settle_ah, display_ah_line
 from services.shadow_predictor import compute_shadow_prediction
 
 # ============================================================
@@ -1130,7 +1130,10 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                     ah_line = row.get('ah_line')
                     odds_col = 'ah_home_odds' if str(pred_ah).upper() == 'HOME' else 'ah_away_odds'
                     odds_ah = row.get(odds_col)
-                    line_txt = f" {float(ah_line):+.2f}" if ah_line is not None and not pd.isna(ah_line) else ""
+                    # Tampilkan line konvensi bandar (+ = tim menerima voor),
+                    # bukan line internal (positif = home memberi voor).
+                    # Mis. Broadmeadow menerima +1,25 tampil "+1,25", bukan "-1,25".
+                    line_txt = f" {display_ah_line(ah_line, pred_ah):+.2f}" if ah_line is not None and not pd.isna(ah_line) else ""
                     if odds_ah is not None and not pd.isna(odds_ah) and float(odds_ah) > 0:
                         lines.append(f"AH (TARUHAN {pred_ah}{line_txt} @{float(odds_ah):.2f} - Rp{int(float(stake_ah)):,})")
                     else:
