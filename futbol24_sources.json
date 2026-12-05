@@ -268,5 +268,15 @@
     "futbol24_slug": "national/Japan/J2-League/2026-2027",
     "futbol24_id": 86902,
     "profile_name": "J2 League"
+  },
+  "29": {
+    "futbol24_slug": "national/Scotland/Premiership/2026-2027",
+    "futbol24_id": 86589,
+    "profile_name": "Scotland Premiership"
+  },
+  "54": {
+    "futbol24_slug": "national/Spain/Segunda-Division/2026-2027",
+    "futbol24_id": 87634,
+    "profile_name": "Segunda Division"
   }
 }

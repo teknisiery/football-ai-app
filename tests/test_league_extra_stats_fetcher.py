@@ -271,6 +271,15 @@ def test_mapping_files_load():
     assert f24["402"]["futbol24_id"] == 86902
     assert g["402"]["goaloo_id"] == 284
     assert g["402"]["season"] == "2026-2027"
+    # Scotland Premiership (29), Segunda Division (54)
+    assert f24["29"]["futbol24_slug"] == "national/Scotland/Premiership/2026-2027"
+    assert f24["29"]["futbol24_id"] == 86589
+    assert g["29"]["goaloo_id"] == 29
+    assert g["29"]["season"] == "2026-2027"
+    assert f24["54"]["futbol24_slug"] == "national/Spain/Segunda-Division/2026-2027"
+    assert f24["54"]["futbol24_id"] == 87634
+    assert g["54"]["goaloo_id"] == 33
+    assert g["54"]["season"] == "2026-2027"
     # Ettan South punya sub_league_name
     assert g["68"].get("sub_league_name") == "South"
     # tidak ada duplikat id di masing-masing pemetaan

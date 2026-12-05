@@ -411,5 +411,19 @@
     "country": "Japan",
     "league_name": "J2 League",
     "profile_name": "J2 League"
+  },
+  "29": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/scotland/premiership/501",
+    "makeyourstats_id": 501,
+    "country": "Scotland",
+    "league_name": "Premiership",
+    "profile_name": "Scotland Premiership"
+  },
+  "54": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/spain/la-liga-2/567",
+    "makeyourstats_id": 567,
+    "country": "Spain",
+    "league_name": "La Liga 2",
+    "profile_name": "Segunda Division"
   }
 }

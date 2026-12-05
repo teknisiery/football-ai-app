@@ -335,5 +335,17 @@
     "season": "2026-2027",
     "goaloo_name": "JPN D2",
     "league_name": "J2 League"
+  },
+  "29": {
+    "goaloo_id": 29,
+    "season": "2026-2027",
+    "goaloo_name": "SCO PR",
+    "league_name": "Scotland Premiership"
+  },
+  "54": {
+    "goaloo_id": 33,
+    "season": "2026-2027",
+    "goaloo_name": "SPA D2",
+    "league_name": "Segunda Division"
   }
 }
