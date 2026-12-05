@@ -278,5 +278,20 @@
     "futbol24_slug": "national/Spain/Segunda-Division/2026-2027",
     "futbol24_id": 87634,
     "profile_name": "Segunda Division"
+  },
+  "52": {
+    "futbol24_slug": "national/Turkiye/Super-Lig/2026-2027",
+    "futbol24_id": 87646,
+    "profile_name": "Süper Lig"
+  },
+  "29010": {
+    "futbol24_slug": "national/Australia/Australian-Championship/2026",
+    "futbol24_id": 88813,
+    "profile_name": "Australian Championship"
+  },
+  "39": {
+    "futbol24_slug": "national/Denmark/Superligaen/2026-2027",
+    "futbol24_id": 86648,
+    "profile_name": "Superliga"
   }
 }

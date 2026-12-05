@@ -173,7 +173,7 @@ class TestRefresh:
 
     def test_mapping_file_loads(self):
         sources = load_league_sources()
-        assert len(sources) == 61  # 40 liga lama + Paraguay (11541) + Liga 1 (1015) + Azerbaijan (709) + Saudi (955) + Qatar (825) + UAE (971) + 2. Bundesliga (44) + 9 liga Eropa (8, 18, 23, 34, 35, 37, 53, 182, 238) + Peru Liga 1 (406) + J1 (196) + J2 (402) + Scotland Premiership (29) + Segunda Division (54)
+        assert len(sources) == 64  # 40 liga lama + Paraguay (11541) + Liga 1 (1015) + Azerbaijan (709) + Saudi (955) + Qatar (825) + UAE (971) + 2. Bundesliga (44) + 9 liga Eropa (8, 18, 23, 34, 35, 37, 53, 182, 238) + Peru Liga 1 (406) + J1 (196) + J2 (402) + Scotland Premiership (29) + Segunda Division (54) + Turkey Süper Lig (52) + Australian Championship (29010) + Denmark Superliga (39)
         assert sources["11539"]["makeyourstats_id"] == 672
         assert sources["278"]["makeyourstats_id"] == 770
         assert sources["11541"]["makeyourstats_id"] == 755
@@ -210,3 +210,10 @@ class TestRefresh:
         assert sources["29"]["country"] == "Scotland"
         assert sources["54"]["makeyourstats_id"] == 567
         assert sources["54"]["country"] == "Spain"
+        # Turkey Süper Lig (52), Australian Championship (29010), Denmark Superliga (39)
+        assert sources["52"]["makeyourstats_id"] == 600
+        assert sources["52"]["country"] == "Turkey"
+        assert sources["29010"]["makeyourstats_id"] == 3526
+        assert sources["29010"]["country"] == "Australia"
+        assert sources["39"]["makeyourstats_id"] == 271
+        assert sources["39"]["country"] == "Denmark"

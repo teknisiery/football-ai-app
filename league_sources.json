@@ -425,5 +425,26 @@
     "country": "Spain",
     "league_name": "La Liga 2",
     "profile_name": "Segunda Division"
+  },
+  "52": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/turkey/super-lig/600",
+    "makeyourstats_id": 600,
+    "country": "Turkey",
+    "league_name": "Super Lig",
+    "profile_name": "Süper Lig"
+  },
+  "29010": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/australia/australian-championship/3526",
+    "makeyourstats_id": 3526,
+    "country": "Australia",
+    "league_name": "Australian Championship",
+    "profile_name": "Australian Championship"
+  },
+  "39": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/denmark/superliga/271",
+    "makeyourstats_id": 271,
+    "country": "Denmark",
+    "league_name": "Superliga",
+    "profile_name": "Superliga"
   }
 }

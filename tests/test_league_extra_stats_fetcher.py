@@ -280,6 +280,17 @@ def test_mapping_files_load():
     assert f24["54"]["futbol24_id"] == 87634
     assert g["54"]["goaloo_id"] == 33
     assert g["54"]["season"] == "2026-2027"
+    # Turkey Süper Lig (52), Australian Championship (29010), Denmark Superliga (39)
+    assert f24["52"]["futbol24_slug"] == "national/Turkiye/Super-Lig/2026-2027"
+    assert f24["52"]["futbol24_id"] == 87646
+    assert g["52"]["goaloo_id"] == 30
+    assert g["52"]["season"] == "2026-2027"
+    assert f24["29010"]["futbol24_slug"] == "national/Australia/Australian-Championship/2026"
+    assert f24["29010"]["futbol24_id"] == 88813
+    assert f24["39"]["futbol24_slug"] == "national/Denmark/Superligaen/2026-2027"
+    assert f24["39"]["futbol24_id"] == 86648
+    assert g["39"]["goaloo_id"] == 7
+    assert g["39"]["season"] == "2026-2027"
     # Ettan South punya sub_league_name
     assert g["68"].get("sub_league_name") == "South"
     # tidak ada duplikat id di masing-masing pemetaan

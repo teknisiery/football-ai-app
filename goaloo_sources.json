@@ -347,5 +347,17 @@
     "season": "2026-2027",
     "goaloo_name": "SPA D2",
     "league_name": "Segunda Division"
+  },
+  "52": {
+    "goaloo_id": 30,
+    "season": "2026-2027",
+    "goaloo_name": "TUR D1",
+    "league_name": "Süper Lig"
+  },
+  "39": {
+    "goaloo_id": 7,
+    "season": "2026-2027",
+    "goaloo_name": "DEN SASL",
+    "league_name": "Superliga"
   }
 }
