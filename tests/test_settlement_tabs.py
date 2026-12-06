@@ -66,6 +66,28 @@ def test_settlement_totals_empty():
     assert t['total_profit'] == 0.0
 
 
+def test_settlement_totals_exclude_uids():
+    """Match baseline (uid m1, m2) dilewati — tidak double-counting."""
+    t = compute_settlement_totals(_history(), exclude_uids={'m1', 'm2'})
+    # Tinggal m3 (OU NO BET) -> 0 taruhan, total 0.
+    assert t['n_matches'] == 1
+    assert t['n_ah_bets'] == 0
+    assert t['n_ou_bets'] == 0
+    assert t['total_profit'] == 0.0
+
+
+def test_load_settlement_baseline():
+    """baseline_109.json termuat: 109 match, total -312.495."""
+    from app import load_settlement_baseline
+    b = load_settlement_baseline()
+    assert b is not None
+    assert b['n_matches'] == 109
+    assert len(b['match_uids']) == 109
+    assert b['total_profit'] == pytest.approx(-312495.0)
+    assert b['ah']['n_bets'] == 100
+    assert b['ou']['n_bets'] == 91
+
+
 def test_no_match_pnl_tab():
     """Tab MATCH P&L sudah dihapus dari daftar tab utama."""
     src = open('app.py', encoding='utf-8').read()

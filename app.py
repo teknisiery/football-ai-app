@@ -1444,13 +1444,33 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                     st.rerun()
 
 
-def compute_settlement_totals(history_df):
-    """Total akumulasi profit AH + OU dari seluruh match yang sudah settle.
+def load_settlement_baseline():
+    """Muat baseline backtest 109 match (baseline_109.json).
+
+    Baseline: 109 match AH-lengkap (Apr–Sep 2026, dataset seragam),
+    AH+OU dihitung ulang dari model (backtest, logika Des 2026).
+    Mengembalikan dict baseline atau None bila file tidak ada/rusak.
+    """
+    path = BASE_DIR / "baseline_109.json"
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        if not isinstance(data, dict) or "total_profit" not in data:
+            return None
+        return data
+    except (OSError, ValueError):
+        return None
+
+
+def compute_settlement_totals(history_df, exclude_uids=None):
+    """Total akumulasi profit AH + OU dari match yang sudah settle.
 
     Dipakai tab Settlement (2026-12-06, permintaan Ery): total gabungan
     AH + OU — dua pasar yang kini dipertaruhkan — beserta rincian tiap
-    pasar dan jumlah match. Mengembalikan dict: n_matches, n_ah_bets,
-    ah_profit, n_ou_bets, ou_profit, total_profit.
+    pasar dan jumlah match. exclude_uids: match_uid yang dilewati
+    (dipakai untuk menghindari double-counting dengan baseline 109).
+    Mengembalikan dict: n_matches, n_ah_bets, ah_profit, n_ou_bets,
+    ou_profit, total_profit.
     """
     empty = {
         'n_matches': 0, 'n_ah_bets': 0, 'ah_profit': 0.0,
@@ -1459,6 +1479,8 @@ def compute_settlement_totals(history_df):
     if history_df is None or history_df.empty:
         return empty
     df = history_df.copy()
+    if exclude_uids and 'match_uid' in df.columns:
+        df = df[~df['match_uid'].astype(str).isin({str(u) for u in exclude_uids})]
     if 'settlement_time' in df.columns:
         df['_dt'] = pd.to_datetime(df['settlement_time'], errors='coerce')
         df = df.dropna(subset=['_dt'])
@@ -1530,8 +1552,10 @@ def compute_settlement_totals(history_df):
 def render_settlement(session: SessionManager, storage: StorageProvider):
     """Tab Settlement: total akumulasi profit AH + OU (2026-12-06).
 
-    Dua pasar yang kini dipertaruhkan. Rincian per pasar + daftar
-    history ada di tab AH dan OU masing-masing.
+    Baseline 109 match (backtest, Apr–Sep 2026) + live (taruhan AH/OU
+    yang tersimpan di history, di luar 109 match baseline — supaya
+    tidak double-counting). Rincian per pasar + daftar history ada di
+    tab AH dan OU masing-masing.
     """
     st.subheader("📝 Settlement — Total Akumulasi AH + OU")
     try:
@@ -1541,19 +1565,33 @@ def render_settlement(session: SessionManager, storage: StorageProvider):
     if raw.empty:
         st.info("Belum ada data settlement.")
         return
-    totals = compute_settlement_totals(raw)
-    if totals['n_matches'] == 0:
-        st.info("Belum ada match yang sudah settle.")
-        return
-    st.metric("Total Profit AH + OU", f"Rp {totals['total_profit']:+,.0f}")
-    st.metric("Profit Akumulasi AH", f"Rp {totals['ah_profit']:+,.0f}")
-    st.metric("Profit Akumulasi OU", f"Rp {totals['ou_profit']:+,.0f}")
-    st.metric("Match yang sudah settle", f"{totals['n_matches']}")
-    st.metric("Taruhan AH", f"{totals['n_ah_bets']}")
-    st.metric("Taruhan OU", f"{totals['n_ou_bets']}")
+    baseline = load_settlement_baseline()
+    base_uids = set(baseline.get("match_uids", [])) if baseline else set()
+    live = compute_settlement_totals(raw, exclude_uids=base_uids)
+    base_total = float(baseline.get("total_profit", 0.0)) if baseline else 0.0
+    base_ah = float(baseline.get("ah", {}).get("profit", 0.0)) if baseline else 0.0
+    base_ou = float(baseline.get("ou", {}).get("profit", 0.0)) if baseline else 0.0
+    base_n = int(baseline.get("n_matches", 0)) if baseline else 0
+    combined_total = base_total + live['total_profit']
+    combined_ah = base_ah + live['ah_profit']
+    combined_ou = base_ou + live['ou_profit']
+    st.metric("Total Profit AH + OU", f"Rp {combined_total:+,.0f}")
+    st.metric("Profit Akumulasi AH", f"Rp {combined_ah:+,.0f}")
+    st.metric("Profit Akumulasi OU", f"Rp {combined_ou:+,.0f}")
+    if baseline:
+        st.metric(
+            "Baseline 109 match (backtest Apr–Sep 2026)",
+            f"Rp {base_total:+,.0f}  (AH Rp {base_ah:+,.0f} · OU Rp {base_ou:+,.0f})",
+        )
+    st.metric("Live (di luar baseline)", f"Rp {live['total_profit']:+,.0f}")
+    st.metric("Match yang sudah settle", f"{base_n + live['n_matches']} (baseline {base_n} + live {live['n_matches']})")
+    st.metric("Taruhan AH", f"{int(baseline.get('ah', {}).get('n_bets', 0)) + live['n_ah_bets'] if baseline else live['n_ah_bets']}")
+    st.metric("Taruhan OU", f"{int(baseline.get('ou', {}).get('n_bets', 0)) + live['n_ou_bets'] if baseline else live['n_ou_bets']}")
     st.caption(
-        "Total dihitung dari seluruh match yang sudah settle di history "
-        "(bukan hanya 7 hari terakhir). Rincian per match ada di tab AH dan OU."
+        "Baseline 109 match: AH+OU dihitung ulang dari model (backtest, "
+        "logika Des 2026) karena match lama itu tidak punya taruhan AH "
+        "tersimpan. Live: taruhan AH/OU yang tersimpan di history, di luar "
+        "109 match baseline. Rincian per match ada di tab AH dan OU."
     )
 
 
