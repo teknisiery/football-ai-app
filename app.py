@@ -1530,10 +1530,15 @@ def compute_settlement_totals(history_df, exclude_uids=None):
     pc = ProfitCalculator()
     for _, row in df.iterrows():
         rec = str(row.get('recommendation', '')).strip().upper()
-        if rec == 'NO BET':
+        # Baris tanpa catatan taruhan (rec kosong/NaN atau stake NaN)
+        # bukan taruhan — lewati (jangan hitung n_ou_bets-nya juga).
+        if rec in ('NO BET', 'NAN', ''):
+            continue
+        stake_raw = row.get('stake', 0)
+        if stake_raw is None or (isinstance(stake_raw, float) and stake_raw != stake_raw):
             continue
         try:
-            stake = float(row.get('stake', 0) or 0)
+            stake = float(stake_raw or 0)
         except (TypeError, ValueError):
             stake = 0.0
         if stake <= 0:

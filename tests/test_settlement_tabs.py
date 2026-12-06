@@ -76,6 +76,42 @@ def test_settlement_totals_exclude_uids():
     assert t['total_profit'] == 0.0
 
 
+def test_settlement_skips_rows_without_bet_record():
+    """Baris tanpa recommendation/stake (NaN) BUKAN taruhan: dilewati.
+
+    Regresi 2026-12-06: 887 baris Mar–Jul 2026 tanpa catatan terhitung
+    sebagai taruhan Rp100.000 dan memalsukan akumulasi OU +Rp31,1jt.
+    """
+    import numpy as np
+    df = pd.DataFrame([
+        # Baris tanpa catatan (NaN): harus dilewati, profit 0.
+        {'match_uid': 'nan1', 'settlement_time': '2026-05-01 10:00:00',
+         'recommendation': np.nan, 'stake': np.nan, 'prediction': 'OVER 2.5',
+         'current_ou': 2.5, 'current_over_odds': 1.95, 'current_under_odds': 1.85,
+         'home_goals': 2, 'away_goals': 1},
+        # Baris taruhan tercatat: OVER 2.5, FT 2-1 = 3 gol -> WIN +95.000.
+        {'match_uid': 'bet1', 'settlement_time': '2026-08-01 10:00:00',
+         'recommendation': 'TARUHAN', 'stake': 100000.0, 'prediction': 'OVER 2.5',
+         'current_ou': 2.5, 'current_over_odds': 1.95, 'current_under_odds': 1.85,
+         'home_goals': 2, 'away_goals': 1},
+    ])
+    t = compute_settlement_totals(df)
+    assert t['n_ou_bets'] == 1
+    assert t['ou_profit'] == pytest.approx(95000.0)
+    assert t['total_profit'] == pytest.approx(95000.0)
+
+
+def test_settlement_engine_nan_row_is_no_bet():
+    """SettlementEngine: baris tanpa recommendation/stake -> NO BET, profit 0."""
+    import numpy as np
+    from services.settlement import SettlementEngine
+    row = {'recommendation': np.nan, 'stake': np.nan, 'prediction': 'OVER 2.5',
+           'current_ou': 2.5, 'current_over_odds': 1.95, 'current_under_odds': 1.85}
+    res = SettlementEngine.evaluate(row, 2, 1)
+    assert res['profit'] == 0.0
+    assert res['result'] == 'NO BET'
+
+
 def test_load_settlement_baseline():
     """baseline_109.json termuat: 109 match, total -312.495."""
     from app import load_settlement_baseline

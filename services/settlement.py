@@ -34,13 +34,21 @@ class SettlementEngine:
         rec = str(row.get('recommendation', '')).strip().upper()
         stake_val = row.get('stake', 100000)
 
-        # Over/Under settlement
-        if rec == 'NO BET' or (stake_val is not None and float(stake_val) == 0):
+        # Baris tanpa catatan taruhan (recommendation/stake kosong/NaN)
+        # BUKAN taruhan: lewati sebagai NO BET (profit 0). Jangan
+        # default ke Rp100.000 — itu yang memalsukan akumulasi OU:
+        # 887 baris Mar–Jul 2026 tanpa catatan terhitung sebagai
+        # taruhan Rp100.000 dan menyumbang +Rp31,1jt palsu (2026-12-06).
+        if rec in ('NO BET', 'NAN', '') or pd_is_na(stake_val):
+            profit_ou = 0.0
+            result_ou = "NO BET"
+            clv = None
+        elif float(stake_val) == 0:
             profit_ou = 0.0
             result_ou = "NO BET"
             clv = None
         else:
-            effective_stake = float(stake_val) if (stake_val is not None and float(stake_val) > 0) else 100000.0
+            effective_stake = float(stake_val)
             pred_str = str(row.get('prediction', '')).strip().upper()
             if pred_str.startswith('OVER'):
                 bet_type = "OVER"
