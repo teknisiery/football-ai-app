@@ -31,7 +31,7 @@ from services.settlement import SettlementEngine
 from services.feature_eng import add_features
 from services.model_evaluator import evaluate_model
 from services.profit_calculator import ProfitCalculator
-from services.match_pnl import build_match_pnl, apply_1x2_odds_floor, ONE_X_TWO_MIN_ODDS, format_pnl_table_html
+from services.match_pnl import apply_1x2_odds_floor, ONE_X_TWO_MIN_ODDS
 from services.btts_filter import evaluate_btts_filter, normalize_btts_record, BTTS_FILTER_VERSION
 from services.nobet_accuracy import x12_nobet, ah_nobet, ou_nobet, btts_nobet
 from services.resource_registry import Resource, ResourceRegistry, OPTIONAL_RESOURCES
@@ -1444,8 +1444,121 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                     st.rerun()
 
 
+def compute_settlement_totals(history_df):
+    """Total akumulasi profit AH + OU dari seluruh match yang sudah settle.
+
+    Dipakai tab Settlement (2026-12-06, permintaan Ery): total gabungan
+    AH + OU — dua pasar yang kini dipertaruhkan — beserta rincian tiap
+    pasar dan jumlah match. Mengembalikan dict: n_matches, n_ah_bets,
+    ah_profit, n_ou_bets, ou_profit, total_profit.
+    """
+    empty = {
+        'n_matches': 0, 'n_ah_bets': 0, 'ah_profit': 0.0,
+        'n_ou_bets': 0, 'ou_profit': 0.0, 'total_profit': 0.0,
+    }
+    if history_df is None or history_df.empty:
+        return empty
+    df = history_df.copy()
+    if 'settlement_time' in df.columns:
+        df['_dt'] = pd.to_datetime(df['settlement_time'], errors='coerce')
+        df = df.dropna(subset=['_dt'])
+    n_matches = len(df)
+    if n_matches == 0:
+        return empty
+
+    # --- AH: profit_ah tersimpan dipakai; bila belum ada, hitung settle_ah.
+    ah_profit = 0.0
+    n_ah_bets = 0
+    if 'prediction_ah' in df.columns:
+        for _, row in df.iterrows():
+            pred = str(row.get('prediction_ah', '')).strip().upper()
+            if pred not in ('HOME', 'AWAY'):
+                continue
+            try:
+                stake = float(row.get('stake_ah', 0) or 0)
+            except (TypeError, ValueError):
+                stake = 0.0
+            if stake <= 0:
+                continue
+            stored = row.get('profit_ah')
+            if stored is not None and not pd.isna(stored):
+                ah_profit += float(stored)
+                n_ah_bets += 1
+                continue
+            try:
+                home_goals = int(row.get('home_goals', 0) or 0)
+                away_goals = int(row.get('away_goals', 0) or 0)
+                line = float(row.get('ah_line', 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            odds_col = 'ah_home_odds' if pred == 'HOME' else 'ah_away_odds'
+            try:
+                odds = float(row.get(odds_col, 0) or 0)
+            except (TypeError, ValueError):
+                odds = 0.0
+            if odds <= 1:
+                continue
+            profit, _result = settle_ah(home_goals, away_goals, line, pred, stake, odds)
+            ah_profit += profit
+            n_ah_bets += 1
+
+    # --- OU: ProfitCalculator (hanya OU; CS dipisah di cs_profit).
+    ou_profit = 0.0
+    n_ou_bets = 0
+    pc = ProfitCalculator()
+    for _, row in df.iterrows():
+        rec = str(row.get('recommendation', '')).strip().upper()
+        if rec == 'NO BET':
+            continue
+        try:
+            stake = float(row.get('stake', 0) or 0)
+        except (TypeError, ValueError):
+            stake = 0.0
+        if stake <= 0:
+            continue
+        profit, _status = pc.calculate(row.to_dict(), 100000)
+        ou_profit += profit
+        n_ou_bets += 1
+
+    return {
+        'n_matches': n_matches, 'n_ah_bets': n_ah_bets, 'ah_profit': ah_profit,
+        'n_ou_bets': n_ou_bets, 'ou_profit': ou_profit,
+        'total_profit': ah_profit + ou_profit,
+    }
+
+
 def render_settlement(session: SessionManager, storage: StorageProvider):
-    st.subheader("📝 Settlement Audit")
+    """Tab Settlement: total akumulasi profit AH + OU (2026-12-06).
+
+    Dua pasar yang kini dipertaruhkan. Rincian per pasar + daftar
+    history ada di tab AH dan OU masing-masing.
+    """
+    st.subheader("📝 Settlement — Total Akumulasi AH + OU")
+    try:
+        raw = storage.load_dataframe(ResourceRegistry.HISTORY)
+    except Exception:
+        raw = pd.DataFrame()
+    if raw.empty:
+        st.info("Belum ada data settlement.")
+        return
+    totals = compute_settlement_totals(raw)
+    if totals['n_matches'] == 0:
+        st.info("Belum ada match yang sudah settle.")
+        return
+    st.metric("Total Profit AH + OU", f"Rp {totals['total_profit']:+,.0f}")
+    st.metric("Profit Akumulasi AH", f"Rp {totals['ah_profit']:+,.0f}")
+    st.metric("Profit Akumulasi OU", f"Rp {totals['ou_profit']:+,.0f}")
+    st.metric("Match yang sudah settle", f"{totals['n_matches']}")
+    st.metric("Taruhan AH", f"{totals['n_ah_bets']}")
+    st.metric("Taruhan OU", f"{totals['n_ou_bets']}")
+    st.caption(
+        "Total dihitung dari seluruh match yang sudah settle di history "
+        "(bukan hanya 7 hari terakhir). Rincian per match ada di tab AH dan OU."
+    )
+
+
+def render_ou_history(session: SessionManager, storage: StorageProvider):
+    st.subheader("📈 OU History")
     db = DatabaseManager(storage)
     try: raw = storage.load_dataframe(ResourceRegistry.HISTORY)
     except: raw = pd.DataFrame()
@@ -1543,113 +1656,6 @@ def render_settlement(session: SessionManager, storage: StorageProvider):
                     f"Skor: {score} | {confidence_text}{status} | {profit_str}"
                     f"</div>", unsafe_allow_html=True
                 )
-
-
-def render_match_pnl(session: SessionManager, storage: StorageProvider):
-    st.subheader("💰 MATCH P&L")
-    try:
-        raw = storage.load_dataframe(ResourceRegistry.HISTORY)
-    except Exception as exc:
-        st.error(f"Gagal memuat history: {exc}")
-        return
-
-    if raw.empty:
-        st.info("Belum ada data settlement untuk dihitung.")
-        return
-
-    required = {"match_uid", "home_team", "away_team", "home_goals", "away_goals"}
-    missing = sorted(required - set(raw.columns))
-    if missing:
-        st.warning(f"History belum memiliki kolom wajib: {', '.join(missing)}")
-        return
-
-    df = raw.copy()
-    if "settlement_time" in df.columns:
-        df["_match_pnl_dt"] = pd.to_datetime(df["settlement_time"], errors="coerce")
-        today = pd.Timestamp.now().normalize()
-        cutoff = today - pd.Timedelta(days=6)
-        df = df[df["_match_pnl_dt"].dt.normalize() >= cutoff]
-        df = df.sort_values("_match_pnl_dt", ascending=False, na_position="last")
-
-    df = df.drop_duplicates(subset=["match_uid"], keep="first")
-    if df.empty:
-        st.info("Belum ada pertandingan settlement dalam 7 hari terakhir.")
-        return
-
-    summaries = []
-    for _, row in df.iterrows():
-        try:
-            result = build_match_pnl(row.to_dict())
-            summaries.append(result)
-        except Exception:
-            continue
-
-    if not summaries:
-        st.info("Belum ada pertandingan yang memiliki settlement dan taruhan aktif.")
-        return
-
-    by_uid = {str(r.get("match_uid")): r for r in summaries}
-    date_by_uid = {}
-    for _, row in df.iterrows():
-        uid = str(row.get("match_uid"))
-        dt = row.get("_match_pnl_dt", pd.NaT)
-        date_by_uid[uid] = dt.date() if not pd.isna(dt) else None
-
-    groups = {}
-    for result in summaries:
-        uid = str(result.get("match_uid"))
-        groups.setdefault(date_by_uid.get(uid), []).append(result)
-
-    today_date = pd.Timestamp.now().date()
-    selected_uid = st.session_state.get("match_pnl_selected_uid")
-
-    for day_key, day_results in groups.items():
-        day_total = sum(float(r.get("net_pnl", 0.0)) for r in day_results)
-        if day_key == today_date:
-            label = "Hari Ini"
-        elif day_key == today_date - timedelta(days=1):
-            label = "Kemarin"
-        elif day_key is None:
-            label = "Tanggal Tidak Diketahui"
-        else:
-            label = pd.Timestamp(day_key).strftime("%A, %d %B %Y")
-
-        day_id = str(day_key) if day_key is not None else "unknown"
-        day_expander = st.expander(
-            f"▼ {label} — Rp {day_total:+,.0f}",
-            expanded=(day_key == today_date),
-            on_change="rerun",
-            key=f"match_pnl_day_{day_id}",
-        )
-        if day_expander.open:
-            with day_expander:
-                for result in day_results:
-                    uid = str(result.get("match_uid"))
-                    home = safe_html(str(result.get("home_team", "")))
-                    away = safe_html(str(result.get("away_team", "")))
-                    score = f"{result['home_goals']}-{result['away_goals']}"
-                    net = float(result.get("net_pnl", 0.0))
-                    icon = "🟢" if net > 0 else "🔴" if net < 0 else "⚪"
-                    if st.button(
-                        f"{icon} {home} vs {away} | {score} | Rp {net:+,.0f}",
-                        key=f"match_pnl_{uid}",
-                        use_container_width=True,
-                    ):
-                        st.session_state["match_pnl_selected_uid"] = uid
-                        selected_uid = uid
-
-    if selected_uid and selected_uid in by_uid:
-        result = by_uid[selected_uid]
-        home = safe_html(str(result.get("home_team", "")))
-        away = safe_html(str(result.get("away_team", "")))
-        score = f"{result['home_goals']}-{result['away_goals']}"
-        net = float(result.get("net_pnl", 0.0))
-        st.markdown(f"### {home} vs {away} | {score} | Rp {net:+,.0f}")
-        st.markdown(f"**Total Modal:** Rp {result['total_stake']:,.0f}  \n**Total Return:** Rp {result['total_return']:,.0f}")
-        if result["legs"]:
-            st.markdown(format_pnl_table_html(result["legs"]), unsafe_allow_html=True)
-        else:
-            st.info("Tidak ada taruhan aktif pada pertandingan ini.")
 
 
 def render_1x2_history(session: SessionManager, storage: StorageProvider):
@@ -2948,10 +2954,10 @@ def main():
                         st.success("Disimpan ke Pending!")
                     st.rerun()
 
-                tab_shadow, tab1, tab2, tab_match_pnl, tab2_5, tab_ah, tab2_6, tab3, tab4, tab5, tab6, tab7, tab8, tab9 = st.tabs([
+                tab_shadow, tab1, tab2, tab2_5, tab_ah, tab_ou, tab2_6, tab3, tab4, tab5, tab6, tab7, tab8, tab9 = st.tabs([
                     "🆕 Prediksi Baru",
-                    "📋 Pending", "📝 Settlement", "💰 MATCH P&L", "🎯 1X2",
-                    "🎯 AH",
+                    "📋 Pending", "📝 Settlement", "🎯 1X2",
+                    "🎯 AH", "📈 OU",
                     "🤝 BTTS", "🎯 Correct Score", "📜 History", "🧠 Learning",
                     "🗄️ Database", "📋 Trans Log", "🐞 Debug", "📊 Perf"
                 ], on_change="rerun", key="main_tabs")
@@ -2963,12 +2969,12 @@ def main():
                     with tab1: render_pending(session, db_storage)
                 if tab2.open:
                     with tab2: render_settlement(session, db_storage)
-                if tab_match_pnl.open:
-                    with tab_match_pnl: render_match_pnl(session, db_storage)
                 if tab2_5.open:
                     with tab2_5: render_1x2_history(session, db_storage)
                 if tab_ah.open:
                     with tab_ah: render_ah_history(session, db_storage)
+                if tab_ou.open:
+                    with tab_ou: render_ou_history(session, db_storage)
                 if tab2_6.open:
                     with tab2_6: render_btts_history(session, db_storage)
                 if tab3.open:
