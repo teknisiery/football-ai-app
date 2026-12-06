@@ -130,3 +130,36 @@ def test_no_match_pnl_tab():
     assert 'MATCH P&L' not in src
     assert 'render_match_pnl' not in src
     assert 'render_ou_history' in src
+
+
+# --- Jam kickoff (WIB) di Pending Manager (2026-12-06) ---
+
+def test_format_kickoff_wib_today():
+    from app import format_kickoff_wib
+    from datetime import datetime, timedelta, timezone
+    now_wib = datetime.now(timezone(timedelta(hours=7)))
+    ko = now_wib.strftime('%Y-%m-%d 20:00')
+    assert format_kickoff_wib(ko) == '20:00 WIB'
+
+
+def test_format_kickoff_wib_other_day():
+    from app import format_kickoff_wib
+    assert format_kickoff_wib('2026-12-07 18:30') == '07 Dec 18:30 WIB'
+
+
+def test_format_kickoff_wib_invalid():
+    from app import format_kickoff_wib
+    assert format_kickoff_wib(None) is None
+    assert format_kickoff_wib('bukan tanggal') is None
+
+
+def test_is_likely_live():
+    from app import is_likely_live
+    from datetime import datetime, timedelta, timezone
+    now_wib = datetime.now(timezone(timedelta(hours=7)))
+    # Kickoff 30 menit lalu -> live.
+    assert is_likely_live((now_wib - timedelta(minutes=30)).strftime('%Y-%m-%d %H:%M')) is True
+    # Kickoff 3 jam lalu -> sudah selesai.
+    assert is_likely_live((now_wib - timedelta(hours=3)).strftime('%Y-%m-%d %H:%M')) is False
+    # Kickoff 1 jam lagi -> belum live.
+    assert is_likely_live((now_wib + timedelta(hours=1)).strftime('%Y-%m-%d %H:%M')) is False

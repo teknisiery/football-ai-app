@@ -6,7 +6,7 @@ import pandas as pd
 import numpy as np
 import json
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from xgboost import XGBRegressor, XGBClassifier
 from scipy.stats import poisson
 from sklearn.metrics import (
@@ -1104,7 +1104,10 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                 unsafe_allow_html=True
             )
         with cols[1]:
-            with st.expander(f"▶ {home_safe} vs {away_safe}"):
+            ko_label = format_kickoff_wib(row.get('kickoff_time'))
+            live_badge = " 🔴 LIVE" if is_likely_live(row.get('kickoff_time')) else ""
+            ko_text = f" • KO {ko_label}" if ko_label else ""
+            with st.expander(f"▶ {home_safe} vs {away_safe}{ko_text}{live_badge}"):
                 lines = []
                 pred_str = str(row.get('prediction', '')).strip()
                 rec_str = str(row.get('recommendation', '')).strip()
@@ -1460,6 +1463,47 @@ def load_settlement_baseline():
         return data
     except (OSError, ValueError):
         return None
+
+
+def format_kickoff_wib(kickoff_raw):
+    """Format jam kickoff (WIB) untuk judul kartu Pending.
+
+    kickoff_time tersimpan sudah dalam WIB (format 'YYYY-MM-DD HH:MM').
+    Bila kickoff hari ini: '18:30 WIB'. Bila hari lain: '06 Des 18:30 WIB'.
+    Mengembalikan None bila tidak bisa diparse.
+    """
+    if kickoff_raw is None or pd.isna(kickoff_raw):
+        return None
+    try:
+        ts = pd.to_datetime(str(kickoff_raw).strip(), errors='coerce')
+    except (TypeError, ValueError):
+        return None
+    if ts is pd.NaT:
+        return None
+    now_wib = datetime.now(timezone(timedelta(hours=7))).replace(tzinfo=None)
+    jam = ts.strftime('%H:%M')
+    if ts.date() == now_wib.date():
+        return f"{jam} WIB"
+    return ts.strftime('%d %b %H:%M WIB')
+
+
+def is_likely_live(kickoff_raw):
+    """True bila match kemungkinan sedang berjalan (WIB).
+
+    Heuristik: sekarang berada di antara kickoff dan kickoff + 2 jam
+    (durasi match + jeda). Bukan status live resmi — hanya penanda
+    supaya Ery tahu mana yang sudah kick-off.
+    """
+    if kickoff_raw is None or pd.isna(kickoff_raw):
+        return False
+    try:
+        ts = pd.to_datetime(str(kickoff_raw).strip(), errors='coerce')
+    except (TypeError, ValueError):
+        return False
+    if ts is pd.NaT:
+        return False
+    now_wib = datetime.now(timezone(timedelta(hours=7))).replace(tzinfo=None)
+    return ts <= now_wib <= ts + timedelta(hours=2)
 
 
 def compute_settlement_totals(history_df, exclude_uids=None):
