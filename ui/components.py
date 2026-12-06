@@ -98,11 +98,15 @@ def render_prediction_card(summary: dict):
         ah_label = rec_ah if rec_ah else "N/A"
     rec_btts = summary.get('recommendation_btts')
     stake_btts = summary.get('stake_btts', 0)
+    prob_btts = summary.get('prob_btts')
 
     if rec_btts:
         btts_value = f"{rec_btts}"
         if rec_btts != 'NO BET' and stake_btts > 0:
             btts_value += f"<br><small>Stake: Rp{stake_btts:,.0f}</small>"
+        elif prob_btts is not None:
+            # BTTS dijeda: tetap tampilkan persentase model Yes/No.
+            btts_value += f"<br><small>Yes {float(prob_btts):.0%} / No {1 - float(prob_btts):.0%}</small>"
     else:
         btts_value = safe_html(str(summary.get('btts_pred', 'N/A')))
         if summary.get('confidence_btts') is not None:
@@ -125,10 +129,15 @@ def render_prediction_card(summary: dict):
     ]
     _render_horizontal_metric_row(cards_row2, allow_html=True)
 
-    # Baris ketiga: Correct Score top 3 (skor top-3 model)
+    # Baris ketiga: Correct Score top 3 (skor top-3 model).
+    # Bila CS dijeda, 2 skor teratas tetap tampil sebagai info
+    # ("2 Top kemungkinan skor") tanpa stake.
     if summary.get('top3_scores'):
         top3 = summary['top3_scores']
         cs_recs = summary.get('cs_recommendations')
+        cs_betting = summary.get('cs_betting_enabled', True)
+        if cs_recs and not cs_betting:
+            st.caption("2 Top kemungkinan skor (info — tanpa taruhan)")
         colors = ["#16a34a", "#2563eb", "#eab308"]
         cards_cs = []
         for i, (h, a, prob) in enumerate(top3):
@@ -141,8 +150,11 @@ def render_prediction_card(summary: dict):
                 rec = cs_recs[i]
                 if rec[0] == h and rec[1] == a:
                     odds = rec[2]
-                    stake_cs = round_stake(200000.0 / (odds - 1)) if odds > 1 else 0
-                    odds_str = f"Odds: {odds:.2f} | Stake: Rp{stake_cs:,.0f}"
+                    if cs_betting:
+                        stake_cs = round_stake(200000.0 / (odds - 1)) if odds > 1 else 0
+                        odds_str = f"Odds: {odds:.2f} | Stake: Rp{stake_cs:,.0f}"
+                    else:
+                        odds_str = f"Odds: {odds:.2f}"
             full_label = f"{label}  {odds_str}" if odds_str else label
             color = colors[i] if i < len(colors) else "#1e293b"
             cards_cs.append(("⚽", full_label, value, color))

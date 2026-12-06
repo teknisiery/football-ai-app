@@ -711,10 +711,10 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
         scores_for_recs = r.get('top3_scores')
         if scores_for_recs:
             cs_recs = get_cs_recommendations(scores_for_recs, odds_dict)
-            # CS DIJEDA (2026-12-06, keputusan Ery): top-3 skor model tetap
-            # ditampilkan sebagai info, tapi tidak ada taruhan CS.
-            if not CS_BETTING_ENABLED:
-                cs_recs = []
+            # CS DIJEDA (2026-12-06, keputusan Ery): top-2 skor model tetap
+            # disimpan sebagai data pembelajaran (tanpa stake) — cs_recs
+            # TIDAK dikosongkan; flag cs_betting_enabled membedakan taruhan
+            # vs info di tampilan & Save Pending.
 
     prob_1x2_model = r.get('prob_1x2_model', {})
     prob_1x2_league = r.get('prob_1x2_league', {})
@@ -955,6 +955,7 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
         "ht0_pred": "N/A", "insights": [],
         "top3_scores": r.get('top3_scores', []),
         "cs_recommendations": cs_recs,
+        "cs_betting_enabled": CS_BETTING_ENABLED,
         "prob_1x2_model": prob_1x2_model,
         "prob_1x2_league": prob_1x2_league,
         "prob_1x2_hybrid": prob_1x2_hybrid,
@@ -1130,7 +1131,18 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                     else:
                         lines.append(f"1X2 (TARUHAN {pred_1x2} - Rp{int(float(stake_1x2)):,})")
                 elif pred_1x2 == 'NO BET':
-                    lines.append("1X2 (NO BET)")
+                    # 1X2 tetap disimpan sebagai data pembelajaran: tampilkan
+                    # pilihan teratas model (prob hybrid) sebagai info.
+                    _picks = []
+                    for _k, _lbl in [('home', 'HOME'), ('draw', 'DRAW'), ('away', 'AWAY')]:
+                        _v = row.get(f'prob_1x2_hybrid_{_k}')
+                        if _v is not None and not pd.isna(_v):
+                            _picks.append((_lbl, float(_v)))
+                    if _picks:
+                        _top = max(_picks, key=lambda t: t[1])
+                        lines.append(f"1X2 (NO BET — model: {_top[0]} {_top[1]:.0%})")
+                    else:
+                        lines.append("1X2 (NO BET)")
 
                 # Asian Handicap — pasar sisi pengganti 1X2.
                 pred_ah = row.get('prediction_ah')
@@ -1160,14 +1172,29 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                     else:
                         lines.append(f"BTTS (TARUHAN {rec_btts} - Rp{int(float(stake_btts)):,})")
                 elif rec_btts == 'NO BET':
-                    lines.append("BTTS (NO BET)")
+                    # BTTS tetap disimpan sebagai data: tampilkan persentase
+                    # model Yes/No sebagai info.
+                    _pb = row.get('prob_btts')
+                    if _pb is not None and not pd.isna(_pb):
+                        _pb = float(_pb)
+                        lines.append(f"BTTS (NO BET — Yes {_pb:.0%} / No {1 - _pb:.0%})")
+                    else:
+                        lines.append("BTTS (NO BET)")
 
+                # Correct Score: taruhan bila stake > 0; bila CS dijeda,
+                # 2 skor teratas tetap tampil sebagai info (tanpa stake).
+                _cs_info = []
                 for i in range(1, 4):
                     score_str = row.get(f'cs_score_{i}')
                     odds_cs = row.get(f'cs_odds_{i}')
                     stake_cs = row.get(f'cs_stake_{i}')
-                    if score_str and odds_cs is not None and not pd.isna(odds_cs) and stake_cs is not None and float(stake_cs) > 0:
-                        lines.append(f"CS{i} (TARUHAN CS {score_str} @{float(odds_cs):.2f} - Rp{int(float(stake_cs)):,})")
+                    if score_str and odds_cs is not None and not pd.isna(odds_cs):
+                        if stake_cs is not None and float(stake_cs) > 0:
+                            lines.append(f"CS{i} (TARUHAN CS {score_str} @{float(odds_cs):.2f} - Rp{int(float(stake_cs)):,})")
+                        else:
+                            _cs_info.append(f"{score_str} @{float(odds_cs):.2f}")
+                if _cs_info:
+                    lines.append(f"2 Top kemungkinan skor: {', '.join(_cs_info)}")
 
                 if lines:
                     for line in lines:
@@ -2775,7 +2802,9 @@ def main():
                             row[f'cs_score_{i+1}'] = f"{rec[0]}:{rec[1]}"
                             row[f'cs_odds_{i+1}'] = rec[2]
                             odds = rec[2]
-                            row[f'cs_stake_{i+1}'] = round_stake(200000.0 / (odds - 1)) if odds > 1 else 0
+                            # CS DIJEDA: skor + odds tetap disimpan sebagai
+                            # data pembelajaran, tapi stake = 0 (tanpa taruhan).
+                            row[f'cs_stake_{i+1}'] = (round_stake(200000.0 / (odds - 1)) if odds > 1 else 0) if CS_BETTING_ENABLED else 0.0
                         # R1 (2026-12-05): CS kini maksimal 2 skor — slot
                         # ke-3 dikosongkan eksplisit supaya tidak ada sisa
                         # dari baris/DataFrame sebelumnya.

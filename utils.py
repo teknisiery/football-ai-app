@@ -375,6 +375,9 @@ def reconstruct_summary_from_row(row) -> Optional[Dict[str, Any]]:
             "ht0_pred": "N/A", "insights": [],
             "top3_scores": top3,
             "cs_recommendations": cs_recs,
+            # CS taruhan bila ada stake tersimpan; bila stake 0, skor CS
+            # adalah info (data pembelajaran, tanpa taruhan).
+            "cs_betting_enabled": any((_num(get(f'cs_stake_{i}')) or 0) > 0 for i in (1, 2, 3)),
             "movement": movement,
             "btts_movement": {
                 "yes": _num(get('btts_movement_yes'), 0.0),
