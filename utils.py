@@ -10,6 +10,23 @@ def safe_html(text: str) -> str:
     return (text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                 .replace('"', "&quot;").replace("'", "&#x27;"))
 
+
+def round_stake(stake: float, step: float = 1000.0) -> float:
+    """Bulatkan nominal taruhan ke kelipatan terdekat (default Rp1.000).
+
+    Stake dihitung dari target profit bersih (mis. 100000/(odds-1))
+    sehingga sering jadi angka panjang seperti Rp111.111 — dibulatkan
+    supaya tampil rapi di kartu & Pending (2026-12-06, permintaan Ery).
+    Pembulatan ke Rp1.000 mengubah profit bersih maksimal ~Rp500.
+    """
+    try:
+        stake = float(stake)
+    except (TypeError, ValueError):
+        return 0.0
+    if stake <= 0 or step <= 0:
+        return 0.0
+    return round(stake / step) * step
+
 def calc_kelly(prob: float, odds: float) -> float:
     if odds <= 1.0 or prob <= 0:
         return 0.0

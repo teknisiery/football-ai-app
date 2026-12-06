@@ -7,6 +7,8 @@ filtered versus unfiltered decisions.
 
 from typing import Any, Dict, Optional
 
+from utils import round_stake
+
 BTTS_FILTER_VERSION = "BTTS_LOW_ODDS_V3_135_OPPOSITE_EV30_NEUTRAL_NO_BET"
 BTTS_LOW_ODDS = 1.35
 BTTS_OPPOSITE_EV_MIN = 0.30
@@ -147,7 +149,7 @@ def normalize_btts_record(row: Dict[str, Any]) -> Dict[str, Any]:
             odds_key = "market_odds_btts_yes" if final_rec == "YES" else "market_odds_btts_no"
             try:
                 odds = float(normalized.get(odds_key))
-                normalized["stake_btts"] = 100000.0 / (odds - 1.0) if odds > 1.0 else 0.0
+                normalized["stake_btts"] = round_stake(100000.0 / (odds - 1.0)) if odds > 1.0 else 0.0
             except (TypeError, ValueError):
                 normalized["stake_btts"] = 0.0
         else:

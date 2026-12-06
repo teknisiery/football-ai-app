@@ -148,3 +148,24 @@ class TestParseCombinedOddsCsv:
     def test_empty_file(self):
         result = parse_combined_odds_csv(b"")
         assert "File kosong" in result["errors"][0]
+
+
+class TestRoundStake:
+    """Stake dibulatkan ke Rp1.000 terdekat (2026-12-06, permintaan Ery)."""
+
+    def test_rounds_111111_to_111000(self):
+        from utils import round_stake
+        assert round_stake(111111.11) == 111000.0
+
+    def test_rounds_116279_to_116000(self):
+        from utils import round_stake
+        assert round_stake(116279.07) == 116000.0
+
+    def test_exact_thousand_unchanged(self):
+        from utils import round_stake
+        assert round_stake(100000.0) == 100000.0
+
+    def test_zero_and_negative(self):
+        from utils import round_stake
+        assert round_stake(0) == 0.0
+        assert round_stake(-5000) == 0.0

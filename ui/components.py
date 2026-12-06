@@ -2,7 +2,7 @@
 """Komponen UI yang dapat digunakan kembali untuk Football AI V2."""
 import streamlit as st
 from services.ah_decision import display_ah_line
-from utils import safe_html
+from utils import safe_html, round_stake
 
 
 def _render_horizontal_metric_row(cards, allow_html=False):
@@ -141,7 +141,7 @@ def render_prediction_card(summary: dict):
                 rec = cs_recs[i]
                 if rec[0] == h and rec[1] == a:
                     odds = rec[2]
-                    stake_cs = 200000.0 / (odds - 1) if odds > 1 else 0
+                    stake_cs = round_stake(200000.0 / (odds - 1)) if odds > 1 else 0
                     odds_str = f"Odds: {odds:.2f} | Stake: Rp{stake_cs:,.0f}"
             full_label = f"{label}  {odds_str}" if odds_str else label
             color = colors[i] if i < len(colors) else "#1e293b"

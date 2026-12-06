@@ -6,7 +6,12 @@ cs_score_3 sengaja None pada baris baru — settlement harus tetap menghitung
 2 leg itu. Baris legacy yang leg pertamanya saja hilang tetap diabaikan.
 """
 import pytest
-from services.settlement import SettlementEngine, CORRECT_SCORE_NET_PROFIT
+from services.settlement import SettlementEngine, CORRECT_SCORE_NET_PROFIT, normalize_correct_score_stake
+
+
+def _stake(odds: float) -> float:
+    """Stake per leg — memakai normalize (sudah dibulatkan ke Rp1.000)."""
+    return normalize_correct_score_stake(odds)
 
 
 def _row(**over):
@@ -24,8 +29,9 @@ def test_two_legs_one_hits():
                cs_score_2='0:1', cs_odds_2=5.22,
                cs_score_3=None, cs_odds_3=None)
     res = SettlementEngine.evaluate(row, 0, 1)
-    # kena: +200rb bersih; kalah: -stake leg 1 = -200000/(4.86-1)
-    expected = CORRECT_SCORE_NET_PROFIT - CORRECT_SCORE_NET_PROFIT / (4.86 - 1.0)
+    # Kena: stake (dibulatkan) x (odds-1); kalah: -stake leg 1 (dibulatkan).
+    # Profit bersih tidak lagi persis 200rb karena pembulatan stake.
+    expected = _stake(5.22) * (5.22 - 1.0) - _stake(4.86)
     assert res['cs_profit'] == pytest.approx(expected, abs=1.0)
 
 
@@ -34,8 +40,7 @@ def test_two_legs_all_miss():
                cs_score_2='1:2', cs_odds_2=6.60,
                cs_score_3=None, cs_odds_3=None)
     res = SettlementEngine.evaluate(row, 2, 2)
-    expected = -(CORRECT_SCORE_NET_PROFIT / (6.00 - 1.0)
-                 + CORRECT_SCORE_NET_PROFIT / (6.60 - 1.0))
+    expected = -(_stake(6.00) + _stake(6.60))
     assert res['cs_profit'] == pytest.approx(expected, abs=1.0)
 
 
@@ -45,9 +50,8 @@ def test_three_legs_still_settle():
                cs_score_2='2:1', cs_odds_2=6.20,
                cs_score_3='1:0', cs_odds_3=6.10)
     res = SettlementEngine.evaluate(row, 1, 1)
-    expected = (CORRECT_SCORE_NET_PROFIT
-                - CORRECT_SCORE_NET_PROFIT / (6.20 - 1.0)
-                - CORRECT_SCORE_NET_PROFIT / (6.10 - 1.0))
+    # Kena: stake (dibulatkan) x (odds-1); kalah: -stake tiap leg (dibulatkan).
+    expected = (_stake(5.60) * (5.60 - 1.0) - _stake(6.20) - _stake(6.10))
     assert res['cs_profit'] == pytest.approx(expected, abs=1.0)
 
 

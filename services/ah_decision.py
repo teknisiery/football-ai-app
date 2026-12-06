@@ -19,7 +19,7 @@ away memberi voor (home menerima). Home cover bila
 """
 from typing import Dict, List, Optional, Tuple
 
-from utils import kelly_from_ev, split_quarter_line
+from utils import kelly_from_ev, split_quarter_line, round_stake
 
 # Threshold EV default — sama seperti OU/1X2 (DEFAULT_EV_OVER).
 DEFAULT_AH_EV_THRESHOLD = 0.02
@@ -200,10 +200,10 @@ def decide_ah(score_probs: List[Tuple[int, int, float]],
     if ev_home is not None and ev_away is not None:
         if ev_home > ev_threshold and ev_home >= ev_away:
             prediction = "HOME"
-            stake = target_net_profit / (home_odds - 1.0) if home_odds > 1.0 else 0.0
+            stake = round_stake(target_net_profit / (home_odds - 1.0)) if home_odds > 1.0 else 0.0
         elif ev_away > ev_threshold and ev_away > ev_home:
             prediction = "AWAY"
-            stake = target_net_profit / (away_odds - 1.0) if away_odds > 1.0 else 0.0
+            stake = round_stake(target_net_profit / (away_odds - 1.0)) if away_odds > 1.0 else 0.0
     return {
         "prediction_ah": prediction, "stake_ah": float(stake),
         "ev_home": ev_home, "ev_away": ev_away,

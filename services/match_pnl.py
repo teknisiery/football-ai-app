@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Tuple
 from html import escape
 
 from services.settlement import SettlementEngine, normalize_correct_score_stake
+from utils import round_stake
 
 ONE_X_TWO_MIN_ODDS = 1.56
 
@@ -63,7 +64,7 @@ def apply_1x2_odds_floor(
     if odds < ONE_X_TWO_MIN_ODDS or odds <= 1.0 or target_net_profit <= 0.0:
         return "NO BET", 0.0
 
-    return prediction, target_net_profit / (odds - 1.0)
+    return prediction, round_stake(target_net_profit / (odds - 1.0))
 
 
 def _add_ou_leg(row: Dict[str, Any], home_goals: int, away_goals: int, legs: List[Dict[str, Any]]) -> None:

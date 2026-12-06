@@ -1,7 +1,7 @@
 # services/settlement.py
 import numpy as np
 from typing import Dict
-from utils import settle_basic, split_quarter_line
+from utils import settle_basic, split_quarter_line, round_stake
 
 def pd_is_na(value):
     return value is None or (isinstance(value, float) and np.isnan(value))
@@ -18,7 +18,7 @@ def normalize_correct_score_stake(odds: float, target_net_profit: float = CORREC
         return 0.0
     if odds <= 1.0 or target_net_profit <= 0.0:
         return 0.0
-    return target_net_profit / (odds - 1.0)
+    return round_stake(target_net_profit / (odds - 1.0))
 
 class SettlementEngine:
     @staticmethod

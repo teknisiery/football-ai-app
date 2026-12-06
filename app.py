@@ -25,7 +25,7 @@ from utils import (
     safe_html, calc_kelly, kelly_from_ev, reorder_columns, get_valid_time, normalize_kickoff,
     parse_odds_csv, get_cs_recommendations, calculate_fair_probs,
     ev_ou_from_total_probs, resolve_match_teams, platt_calibrate,
-    summary_to_json, summary_from_json, reconstruct_summary_from_row,
+    summary_to_json, summary_from_json, reconstruct_summary_from_row, round_stake,
 )
 from services.settlement import SettlementEngine
 from services.feature_eng import add_features
@@ -815,7 +815,7 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
             if recommendation_btts in {'YES', 'NO'}:
                 odds_for_stake = market_odds_btts_yes if recommendation_btts == 'YES' else market_odds_btts_no
                 if odds_for_stake and odds_for_stake > 1:
-                    stake_btts = 100000.0 / (odds_for_stake - 1)
+                    stake_btts = round_stake(100000.0 / (odds_for_stake - 1))
                 else:
                     stake_btts = 0.0
             else:
@@ -1358,7 +1358,7 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                                     _rec = "NO BET"
                                 if _rec in {'YES', 'NO'}:
                                     _odds_stake = _p_yes if _rec == 'YES' else _p_no
-                                    _stake = 100000.0 / (_odds_stake - 1)
+                                    _stake = round_stake(100000.0 / (_odds_stake - 1))
                                 else:
                                     _stake = 0.0
                                 st.markdown(
@@ -2775,7 +2775,7 @@ def main():
                             row[f'cs_score_{i+1}'] = f"{rec[0]}:{rec[1]}"
                             row[f'cs_odds_{i+1}'] = rec[2]
                             odds = rec[2]
-                            row[f'cs_stake_{i+1}'] = 200000.0 / (odds - 1) if odds > 1 else 0
+                            row[f'cs_stake_{i+1}'] = round_stake(200000.0 / (odds - 1)) if odds > 1 else 0
                         # R1 (2026-12-05): CS kini maksimal 2 skor — slot
                         # ke-3 dikosongkan eksplisit supaya tidak ada sisa
                         # dari baris/DataFrame sebelumnya.
