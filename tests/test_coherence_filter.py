@@ -115,20 +115,21 @@ def test_math_impossibility_not_triggered_above_2():
     assert "btts" not in vetoed
 
 
-def test_large_distribution_spread_vetoes_ou_only():
+def test_large_distribution_spread_warns_not_vetoes():
     """
-    Model (home produktif) vs pasar CS (home mandul) berselisih jauh
-    pada P(Home 0) -> data tidak konsisten -> veto OU saja.
-    1X2 dan BTTS tidak ikut dibatalkan.
+    DIUBAH 2026-12-06 (evaluasi R2, Veto 2 dihapus): model (home
+    produktif) vs pasar CS (home mandul) berselisih jauh pada P(Home 0).
+    Dulu ini mem-veto OU; sekarang hanya PERINGATAN — OU tidak dibatalkan.
+    Backtest 105 membuktikan veto ini merugikan di semua ambang.
     """
     vetoed, reason, warnings = _call(
         score_probs=_poisson_score_probs(2.0, 1.0),
         fair_probs_cs=_poisson_cs_probs(0.5, 2.0),
     )
-    assert "ou" in vetoed, f"OU seharusnya di-veto, dapat: {reason}"
+    assert vetoed == set(), f"spread besar tidak boleh mem-veto, dapat: {reason}"
     assert "1x2" not in vetoed
     assert "btts" not in vetoed
-    assert "10%" in reason
+    assert any("ketidakpastian tinggi" in w for w in warnings)
 
 
 def test_model_league_discrepancy_is_warning_not_veto():

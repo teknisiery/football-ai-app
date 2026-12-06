@@ -18,6 +18,15 @@ Prinsip v2:
   (model Poisson, odds CS, odds 1X2) wajar berselisih beberapa persen;
   hanya selisih besar yang menandakan data tidak konsisten.
 
+DIHAPUS 2026-12-06 (evaluasi R2, backtest 105 match): Veto 2 (spread
+distribusi >10%) terbukti MERUGIKAN di semua ambang — tanpa veto OU
++Rp17.000 (impas), dengan veto 10% OU -Rp468.000 karena 50 taruhan
+yang dibuang justru pemenang bersih (+Rp385.000). Selisih 10-20%
+adalah keadaan normal (hanya 2/87 taruhan selisihnya <=5%), bukan
+tanda data tidak konsisten. Veto 2 dihapus; selisih >5% tetap
+ditampilkan sebagai PERINGATAN (bukan veto). Veto 1 (matematis:
+Under <= 2.0 + BTTS YES) tetap dipertahankan.
+
 Tambahan v2.1: veto bila keputusan 1X2 tidak punya satu pun skor
 pendukung di top-3 Correct Score model (Zira vs Sabah: 1X2 HOME padahal
 top-3 adalah 1:1, 0:1, 1:2). Keputusan 1X2 didongkrak rata-rata liga
@@ -35,9 +44,8 @@ from services.distribution_analysis import (
     ou_market_implied_prob,
 )
 
-# Ambang veto: hanya selisih sebesar ini yang membatalkan sebuah pasar.
-DIST_SPREAD_VETO = 0.10
 # Ambang peringatan (ditampilkan, tidak mem-veto).
+# (DIST_SPREAD_VETO dihapus 2026-12-06 — lihat docstring di atas.)
 DIST_SPREAD_WARN = 0.05
 
 
@@ -152,12 +160,10 @@ def evaluate_coherence(
     if enrich_ou.get("market_league_flag"):
         warnings.append("Market‑League Discrepancy pada Over/Under (selisih >15%)")
 
-    # --- Veto 2 / peringatan: selisih distribusi gol 0 atau 1 ---
-    # VETO hanya membandingkan MODEL vs PASAR CS (dua estimasi langsung
-    # distribusi gol). Distribusi turunan 1X2 TIDAK ikut mem-veto: itu
-    # estimasi kasar (λ digeser selisih odds vs liga) dan terbukti mem-veto
-    # match bagus — contoh Bali: Away 0 berselisih 11,5% antar tiga sumber
-    # padahal model vs pasar konsisten.
+    # --- Peringatan (BUKAN veto): selisih distribusi gol 0 atau 1 ---
+    # Dulu ini Veto 2 (spread >10% membatalkan OU). Dihapus 2026-12-06
+    # karena evaluasi R2 membuktikan veto ini merugikan di semua ambang.
+    # Selisih >5% kini hanya peringatan — data tetap dipakai.
     model_home = marginal_distribution(score_probs, 'home')
     model_away = marginal_distribution(score_probs, 'away')
 
@@ -169,13 +175,7 @@ def evaluate_coherence(
         ]:
             for g in (0, 1):
                 spread = abs(dist_model.get(g, 0.0) - dist_market.get(g, 0.0))
-                if spread > DIST_SPREAD_VETO:
-                    vetoed.add("ou")
-                    reasons.append(
-                        f"Perbedaan distribusi gol {side} {g} >10% antara model dan pasar "
-                        f"({spread:.1%}) → data tidak konsisten"
-                    )
-                elif spread > DIST_SPREAD_WARN:
+                if spread > DIST_SPREAD_WARN:
                     warnings.append(
                         f"Perbedaan distribusi gol {side} {g} >5% antara model dan pasar "
                         f"({spread:.1%}) → ketidakpastian tinggi"

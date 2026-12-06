@@ -7,6 +7,14 @@ BASE_DIR = Path(__file__).resolve().parent
 APP_TITLE = "Football AI V2"
 APP_VERSION = "2.3.0"
 
+# Saklar pasar (2026-12-06, keputusan Ery — sederhanakan ke OU + AH):
+# CS dan BTTS DIJEDA karena terbukti rugi di backtest 105 match & data
+# 218 (CS ROI -42% s.d. -53% di semua varian; BTTS menang 36-43%).
+# Top-3 skor model & prob BTTS tetap ditampilkan sebagai info, tapi
+# tidak ada taruhan (stake 0 / NO BET). Set True untuk menghidupkan lagi.
+CS_BETTING_ENABLED = False
+BTTS_BETTING_ENABLED = False
+
 EXPECTED_FEATURES = [
     'league_code', 'home_xg', 'away_xg', 'home_xga', 'away_xga',
     'last5_home_xg', 'last5_away_xg', 'last5_home_xga', 'last5_away_xga',

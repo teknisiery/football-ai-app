@@ -1,0 +1,150 @@
+"""Akurasi NO BET — apakah prediksi model benar meski tidak dipasang.
+
+Dipakai tab History (1X2, AH, OU, BTTS) agar riwayat tetap menilai
+model walau sebuah pasar dijeda (2026-12-06, permintaan Ery).
+Benar/salah dihitung dari PREDIKSI MODEL yang tersimpan vs skor FT,
+bukan dari taruhan — jadi NO BET pun punya jejak benar/salah.
+
+Tiap fungsi menerima satu baris history (dict) dan mengembalikan:
+  "BENAR"  — prediksi model akan menang bila dipasang
+  "SALAH"  — prediksi model akan kalah bila dipasang
+  "PUSH"   — hasil seri/push (AH & OU quarter-line)
+  None     — tidak bisa ditentukan (data tersimpan tidak cukup)
+"""
+from typing import Optional
+
+from services.ah_decision import settle_ah
+from utils import split_quarter_line
+
+
+def _fnum(v):
+    try:
+        if v is None or v == "":
+            return None
+        x = float(str(v).replace(",", "."))
+        return x if x == x else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _actual_1x2(hg: int, ag: int) -> str:
+    if hg > ag:
+        return "HOME"
+    if ag > hg:
+        return "AWAY"
+    return "DRAW"
+
+
+def x12_nobet(row: dict) -> Optional[str]:
+    """Sisi 1X2 dengan probabilitas hybrid tertinggi vs hasil FT."""
+    hg = _fnum(row.get("home_goals"))
+    ag = _fnum(row.get("away_goals"))
+    if hg is None or ag is None:
+        return None
+    probs = {}
+    for side, col in (("HOME", "prob_1x2_hybrid_home"),
+                      ("DRAW", "prob_1x2_hybrid_draw"),
+                      ("AWAY", "prob_1x2_hybrid_away")):
+        v = _fnum(row.get(col))
+        if v is None:  # fallback ke prob model
+            v = _fnum(row.get(f"prob_1x2_model_{side.lower()}"))
+        if v is not None:
+            probs[side] = v
+    if not probs:
+        return None
+    top = max(probs, key=lambda k: probs[k])
+    return "BENAR" if top == _actual_1x2(int(hg), int(ag)) else "SALAH"
+
+
+def ah_nobet(row: dict) -> Optional[str]:
+    """Sisi AH dengan EV tertinggi vs FT (settle tanpa taruhan)."""
+    hg = _fnum(row.get("home_goals"))
+    ag = _fnum(row.get("away_goals"))
+    line = _fnum(row.get("ah_line"))
+    ev_h = _fnum(row.get("ev_ah_home"))
+    ev_a = _fnum(row.get("ev_ah_away"))
+    if hg is None or ag is None or line is None:
+        return None
+    if ev_h is None or ev_a is None:
+        return None
+    side = "HOME" if ev_h >= ev_a else "AWAY"
+    odds = _fnum(row.get("ah_home_odds")) if side == "HOME" else _fnum(row.get("ah_away_odds"))
+    if odds is None or odds <= 1:
+        odds = 1.90  # odds tidak memengaruhi hasil settle, hanya profit
+    _profit, result = settle_ah(int(hg), int(ag), line, side, 100000.0, odds)
+    if result in ("FULL WIN", "HALF WIN"):
+        return "BENAR"
+    if result in ("FULL LOSE", "HALF LOSE"):
+        return "SALAH"
+    if result == "PUSH":
+        return "PUSH"
+    return None
+
+
+def ou_nobet(row: dict) -> Optional[str]:
+    """Arah OU tersimpan (kolom prediction) vs total gol FT."""
+    hg = _fnum(row.get("home_goals"))
+    ag = _fnum(row.get("away_goals"))
+    if hg is None or ag is None:
+        return None
+    pred = str(row.get("prediction", "")).strip().upper()
+    total = int(hg) + int(ag)
+    if pred.startswith("OVER"):
+        side, odds = "OVER", _fnum(row.get("current_over_odds"))
+    elif pred.startswith("UNDER"):
+        side, odds = "UNDER", _fnum(row.get("current_under_odds"))
+    else:
+        return None
+    line = _fnum(row.get("current_ou"))
+    if line is None:
+        return None
+    if odds is None or odds <= 1:
+        odds = 1.90  # hanya untuk hitung tanda profit
+    profit = 0.0
+    for sub_line, weight in split_quarter_line(float(line)):
+        s = 100000.0 * weight
+        if side == "OVER":
+            if total > sub_line:
+                profit += s * (odds - 1)
+            elif total < sub_line:
+                profit -= s
+        else:
+            if total < sub_line:
+                profit += s * (odds - 1)
+            elif total > sub_line:
+                profit -= s
+    if profit > 0:
+        return "BENAR"
+    if profit < 0:
+        return "SALAH"
+    return "PUSH"
+
+
+def btts_nobet(row: dict) -> Optional[str]:
+    """Arah BTTS model (prob_btts) vs BTTS aktual dari FT."""
+    hg = _fnum(row.get("home_goals"))
+    ag = _fnum(row.get("away_goals"))
+    if hg is None or ag is None:
+        return None
+    prob = _fnum(row.get("prob_btts"))
+    if prob is None:
+        # Fallback: summary_json (kartu tersimpan) menyimpan prob_btts.
+        sj = row.get("summary_json")
+        if sj:
+            try:
+                import json
+                data = json.loads(sj) if isinstance(sj, str) else sj
+                prob = _fnum(data.get("prob_btts"))
+            except (ValueError, TypeError, AttributeError):
+                prob = None
+    if prob is None:
+        # Fallback terakhir: turunkan prob dari EV + odds tersimpan.
+        ev_yes = _fnum(row.get("ev_btts_yes"))
+        o_yes = _fnum(row.get("market_odds_btts_yes"))
+        if ev_yes is not None and o_yes and o_yes > 1:
+            prob = (ev_yes + 1.0) / o_yes
+    if prob is None:
+        return None
+    model_yes = prob >= 0.5
+    actual_yes = int(hg) > 0 and int(ag) > 0
+    return "BENAR" if model_yes == actual_yes else "SALAH"

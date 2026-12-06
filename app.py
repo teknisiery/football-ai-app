@@ -20,7 +20,7 @@ from pathlib import Path
 import plotly.express as px
 
 # --- Modular imports ---
-from config import APP_TITLE, APP_VERSION, EXPECTED_FEATURES, load_league_round_config
+from config import APP_TITLE, APP_VERSION, EXPECTED_FEATURES, load_league_round_config, CS_BETTING_ENABLED, BTTS_BETTING_ENABLED
 from utils import (
     safe_html, calc_kelly, kelly_from_ev, reorder_columns, get_valid_time, normalize_kickoff,
     parse_odds_csv, get_cs_recommendations, calculate_fair_probs,
@@ -33,6 +33,7 @@ from services.model_evaluator import evaluate_model
 from services.profit_calculator import ProfitCalculator
 from services.match_pnl import build_match_pnl, apply_1x2_odds_floor, ONE_X_TWO_MIN_ODDS, format_pnl_table_html
 from services.btts_filter import evaluate_btts_filter, normalize_btts_record, BTTS_FILTER_VERSION
+from services.nobet_accuracy import x12_nobet, ah_nobet, ou_nobet, btts_nobet
 from services.resource_registry import Resource, ResourceRegistry, OPTIONAL_RESOURCES
 from services.storage import (
     StorageProvider,
@@ -710,6 +711,10 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
         scores_for_recs = r.get('top3_scores')
         if scores_for_recs:
             cs_recs = get_cs_recommendations(scores_for_recs, odds_dict)
+            # CS DIJEDA (2026-12-06, keputusan Ery): top-3 skor model tetap
+            # ditampilkan sebagai info, tapi tidak ada taruhan CS.
+            if not CS_BETTING_ENABLED:
+                cs_recs = []
 
     prob_1x2_model = r.get('prob_1x2_model', {})
     prob_1x2_league = r.get('prob_1x2_league', {})
@@ -803,6 +808,10 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
             recommendation_btts = btts_decision['recommendation']
             btts_filter_reason = btts_decision['reason']
             btts_filtered = bool(btts_decision['filtered'])
+            # BTTS DIJEDA (2026-12-06, keputusan Ery): prob & EV tetap
+            # dihitung dan ditampilkan, tapi tidak ada taruhan BTTS.
+            if not BTTS_BETTING_ENABLED:
+                recommendation_btts = "NO BET"
             if recommendation_btts in {'YES', 'NO'}:
                 odds_for_stake = market_odds_btts_yes if recommendation_btts == 'YES' else market_odds_btts_no
                 if odds_for_stake and odds_for_stake > 1:
@@ -1343,6 +1352,10 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                                 _ev_no = (1.0 - _pb) * _p_no - 1
                                 _dec = evaluate_btts_filter(_pb, _p_yes, _p_no, _ev_yes, _ev_no)
                                 _rec = _dec['recommendation']
+                                # BTTS DIJEDA (2026-12-06): odds & EV tetap
+                                # disimpan sebagai info, tapi tidak ada taruhan.
+                                if not BTTS_BETTING_ENABLED:
+                                    _rec = "NO BET"
                                 if _rec in {'YES', 'NO'}:
                                     _odds_stake = _p_yes if _rec == 'YES' else _p_no
                                     _stake = 100000.0 / (_odds_stake - 1)
@@ -1480,6 +1493,20 @@ def render_settlement(session: SessionManager, storage: StorageProvider):
                 elif status == "PUSH": bg = "#334155"
                 elif status == "HALF LOSE": bg = "#3b82f6"
                 elif status == "FULL LOSE": bg = "#ef4444"
+                elif status == "NO BET":
+                    # NO BET tetap dinilai benar/salah (arah OU vs total gol).
+                    verdict = ou_nobet(row.to_dict())
+                    if verdict == "BENAR":
+                        bg = "#16a34a"
+                        status = "NO BET ✓ BENAR"
+                    elif verdict == "SALAH":
+                        bg = "#ef4444"
+                        status = "NO BET ✗ SALAH"
+                    elif verdict == "PUSH":
+                        bg = "#eab308"
+                        status = "NO BET — PUSH"
+                    else:
+                        bg = "#334155"
                 else: bg = "#334155"
                 profit_str = f"Rp {profit:+,.0f}"
                 st.markdown(
@@ -1738,9 +1765,18 @@ def render_1x2_history(session: SessionManager, storage: StorageProvider):
                     stake_1x2 = 0.0
 
                 if pred == 'NO BET' or stake_1x2 <= 0:
-                    bg = "#334155"
                     pred_str = str(pred)
-                    status_str = "NO BET"
+                    # NO BET tetap dinilai benar/salah (prediksi model vs FT).
+                    verdict = x12_nobet(row.to_dict())
+                    if verdict == "BENAR":
+                        bg = "#16a34a"
+                        status_str = "NO BET ✓ BENAR"
+                    elif verdict == "SALAH":
+                        bg = "#ef4444"
+                        status_str = "NO BET ✗ SALAH"
+                    else:
+                        bg = "#334155"
+                        status_str = "NO BET"
                 else:
                     pred_str = str(pred)
                     try:
@@ -1902,9 +1938,21 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                     stake_ah = 0.0
 
                 if pred == 'NO BET' or stake_ah <= 0:
-                    bg = "#334155"
                     pred_str = "NO BET"
-                    status_str = "NO BET"
+                    # NO BET tetap dinilai benar/salah (sisi favorit EV vs FT).
+                    verdict = ah_nobet(row.to_dict())
+                    if verdict == "BENAR":
+                        bg = "#16a34a"
+                        status_str = "NO BET ✓ BENAR"
+                    elif verdict == "SALAH":
+                        bg = "#ef4444"
+                        status_str = "NO BET ✗ SALAH"
+                    elif verdict == "PUSH":
+                        bg = "#eab308"
+                        status_str = "NO BET — PUSH"
+                    else:
+                        bg = "#334155"
+                        status_str = "NO BET"
                 else:
                     try:
                         line = float(row.get('ah_line', 0) or 0)
@@ -2077,9 +2125,18 @@ def render_btts_history(session: SessionManager, storage: StorageProvider):
                     stake_btts = 0.0
 
                 if pred == 'NO BET' or stake_btts <= 0:
-                    bg = "#334155"
                     pred_str = str(pred)
-                    status_str = "NO BET"
+                    # NO BET tetap dinilai benar/salah (arah model vs BTTS aktual).
+                    verdict = btts_nobet(row.to_dict())
+                    if verdict == "BENAR":
+                        bg = "#16a34a"
+                        status_str = "NO BET ✓ BENAR"
+                    elif verdict == "SALAH":
+                        bg = "#ef4444"
+                        status_str = "NO BET ✗ SALAH"
+                    else:
+                        bg = "#334155"
+                        status_str = "NO BET"
                 else:
                     pred_str = str(pred)
                     if pred == 'YES':
@@ -2781,6 +2838,7 @@ def main():
                     row['summary_json'] = summary_to_json(summary)
 
                     # Simpan data BTTS
+                    row['prob_btts'] = summary.get('prob_btts')
                     row['recommendation_btts'] = summary.get('recommendation_btts')
                     row['stake_btts'] = summary.get('stake_btts', 0)
                     row['market_odds_btts_yes'] = summary.get('market_odds_btts_yes')
