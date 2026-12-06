@@ -446,5 +446,12 @@
     "country": "Denmark",
     "league_name": "Superliga",
     "profile_name": "Superliga"
+  },
+  "175": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/australia/a-league-men/1356",
+    "makeyourstats_id": 1356,
+    "country": "Australia",
+    "league_name": "A-League Men",
+    "profile_name": "A-League Men"
   }
 }

@@ -359,5 +359,11 @@
     "season": "2026-2027",
     "goaloo_name": "DEN SASL",
     "league_name": "Superliga"
+  },
+  "175": {
+    "goaloo_id": 273,
+    "season": "2026-2027",
+    "goaloo_name": "AUS D1",
+    "league_name": "A-League Men"
   }
 }

@@ -291,6 +291,11 @@ def test_mapping_files_load():
     assert f24["39"]["futbol24_id"] == 86648
     assert g["39"]["goaloo_id"] == 7
     assert g["39"]["season"] == "2026-2027"
+    # A-League Men (175)
+    assert f24["175"]["futbol24_slug"] == "national/Australia/A-League/2026-2027"
+    assert f24["175"]["futbol24_id"] == 87795
+    assert g["175"]["goaloo_id"] == 273
+    assert g["175"]["season"] == "2026-2027"
     # Ettan South punya sub_league_name
     assert g["68"].get("sub_league_name") == "South"
     # tidak ada duplikat id di masing-masing pemetaan
