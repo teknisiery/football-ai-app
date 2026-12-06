@@ -33,7 +33,7 @@ from services.model_evaluator import evaluate_model
 from services.profit_calculator import ProfitCalculator
 from services.match_pnl import apply_1x2_odds_floor, ONE_X_TWO_MIN_ODDS
 from services.btts_filter import evaluate_btts_filter, normalize_btts_record, BTTS_FILTER_VERSION
-from services.nobet_accuracy import x12_nobet, ah_nobet, ou_nobet, btts_nobet
+from services.nobet_accuracy import x12_nobet, ah_nobet, ou_nobet, btts_nobet, x12_top_pick, ah_top_pick, btts_top_pick, count_verdicts
 from services.resource_registry import Resource, ResourceRegistry, OPTIONAL_RESOURCES
 from services.storage import (
     StorageProvider,
@@ -1725,13 +1725,13 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
                     verdict = ou_nobet(row.to_dict())
                     if verdict == "BENAR":
                         bg = "#16a34a"
-                        status = "NO BET ✓ BENAR"
+                        status = "✓ BENAR"
                     elif verdict == "SALAH":
                         bg = "#ef4444"
-                        status = "NO BET ✗ SALAH"
+                        status = "✗ SALAH"
                     elif verdict == "PUSH":
                         bg = "#eab308"
-                        status = "NO BET — PUSH"
+                        status = "— PUSH"
                     else:
                         bg = "#334155"
                 else: bg = "#334155"
@@ -1764,6 +1764,24 @@ def render_1x2_history(session: SessionManager, storage: StorageProvider):
     # Pisahkan taruhan aktif dan NO BET untuk metrik
     bets_df = df[df['prediction_1x2'] != 'NO BET'].copy()
     nobet_df = df[df['prediction_1x2'] == 'NO BET'].copy()
+
+    # ===== METRIK AKURASI PREDIKSI (pasar dijeda) =====
+    # Akumulasi bukan nominal Rp, tapi hitungan prediksi benar/salah.
+    if not nobet_df.empty:
+        nobet_df['settlement_dt'] = pd.to_datetime(nobet_df.get('settlement_time'), errors='coerce')
+        nobet_df = nobet_df.dropna(subset=['settlement_dt'])
+        nobet_df['tanggal'] = nobet_df['settlement_dt'].dt.date
+        counts_all = count_verdicts(nobet_df.to_dict('records'), x12_nobet)
+        hari_ini = datetime.now().date()
+        start_date = hari_ini - timedelta(days=6)
+        nobet_7d = nobet_df[(nobet_df['tanggal'] >= start_date) & (nobet_df['tanggal'] <= hari_ini)]
+        counts_7d = count_verdicts(nobet_7d.to_dict('records'), x12_nobet)
+        total_all = counts_all['BENAR'] + counts_all['SALAH']
+        total_7d = counts_7d['BENAR'] + counts_7d['SALAH']
+        acc_all = counts_all['BENAR'] / total_all * 100 if total_all > 0 else 0.0
+        acc_7d = counts_7d['BENAR'] / total_7d * 100 if total_7d > 0 else 0.0
+        st.metric("Prediksi 1X2 (Semua)", f"{counts_all['BENAR']} Benar / {counts_all['SALAH']} Salah ({acc_all:.0f}%)")
+        st.metric("Prediksi 1X2 (7 Hari)", f"{counts_7d['BENAR']} Benar / {counts_7d['SALAH']} Salah ({acc_7d:.0f}%)")
 
     # ===== METRIK TARUHAN AKTIF =====
     if not bets_df.empty:
@@ -1805,8 +1823,6 @@ def render_1x2_history(session: SessionManager, storage: StorageProvider):
             st.info("Data profit 1X2 belum tersedia di history.")
         else:
             bets_df['profit_1x2'] = pd.to_numeric(bets_df['profit_1x2'], errors='coerce').fillna(0.0)
-            accumulated_profit_1x2 = bets_df['profit_1x2'].sum()
-            st.metric("Profit Akumulasi 1X2", f"Rp {accumulated_profit_1x2:+,.0f}")
 
             hari_ini = datetime.now().date()
             start_date = hari_ini - timedelta(days=6)
@@ -1819,7 +1835,6 @@ def render_1x2_history(session: SessionManager, storage: StorageProvider):
                 win_count = (bets_df_7d['result_1x2'].astype(str).str.upper() == 'WIN').sum()
                 total_stake = pd.to_numeric(bets_df_7d.get('stake_1x2', 0), errors='coerce').fillna(0).sum()
 
-                st.metric("Total Profit 1X2 (7 Hari)", f"Rp {total_profit:+,.0f}")
                 if total_bets > 0:
                     win_rate = win_count / total_bets * 100
                     roi = total_profit / total_stake * 100 if total_stake > 0 else 0.0
@@ -1885,18 +1900,21 @@ def render_1x2_history(session: SessionManager, storage: StorageProvider):
                     stake_1x2 = 0.0
 
                 if pred == 'NO BET' or stake_1x2 <= 0:
-                    pred_str = str(pred)
+                    # Tampilkan pilihan model (HOME/DRAW/AWAY) saja —
+                    # tanpa tulisan NO BET, verdict cukup ✓ BENAR / ✗ SALAH.
+                    top_pick = x12_top_pick(row.to_dict())
+                    pred_str = top_pick if top_pick else str(pred)
                     # NO BET tetap dinilai benar/salah (prediksi model vs FT).
                     verdict = x12_nobet(row.to_dict())
                     if verdict == "BENAR":
                         bg = "#16a34a"
-                        status_str = "NO BET ✓ BENAR"
+                        status_str = "✓ BENAR"
                     elif verdict == "SALAH":
                         bg = "#ef4444"
-                        status_str = "NO BET ✗ SALAH"
+                        status_str = "✗ SALAH"
                     else:
                         bg = "#334155"
-                        status_str = "NO BET"
+                        status_str = ""
                 else:
                     pred_str = str(pred)
                     try:
@@ -2058,21 +2076,31 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                     stake_ah = 0.0
 
                 if pred == 'NO BET' or stake_ah <= 0:
-                    pred_str = "NO BET"
+                    # Tampilkan pilihan model (sisi + line) saja —
+                    # tanpa tulisan NO BET, verdict cukup ✓ BENAR / ✗ SALAH.
+                    top_pick = ah_top_pick(row.to_dict())
+                    try:
+                        line_nb = float(row.get('ah_line', 0) or 0)
+                    except (TypeError, ValueError):
+                        line_nb = 0.0
+                    if top_pick:
+                        pred_str = f"{top_pick} {display_ah_line(line_nb, top_pick):+.2f}"
+                    else:
+                        pred_str = "NO BET"
                     # NO BET tetap dinilai benar/salah (sisi favorit EV vs FT).
                     verdict = ah_nobet(row.to_dict())
                     if verdict == "BENAR":
                         bg = "#16a34a"
-                        status_str = "NO BET ✓ BENAR"
+                        status_str = "✓ BENAR"
                     elif verdict == "SALAH":
                         bg = "#ef4444"
-                        status_str = "NO BET ✗ SALAH"
+                        status_str = "✗ SALAH"
                     elif verdict == "PUSH":
                         bg = "#eab308"
-                        status_str = "NO BET — PUSH"
+                        status_str = "— PUSH"
                     else:
                         bg = "#334155"
-                        status_str = "NO BET"
+                        status_str = ""
                 else:
                     try:
                         line = float(row.get('ah_line', 0) or 0)
@@ -2132,6 +2160,24 @@ def render_btts_history(session: SessionManager, storage: StorageProvider):
     bets_df = df[df['recommendation_btts'] != 'NO BET'].copy()
     nobet_df = df[df['recommendation_btts'] == 'NO BET'].copy()
 
+    # ===== METRIK AKURASI PREDIKSI (pasar dijeda) =====
+    # Akumulasi bukan nominal Rp, tapi hitungan prediksi benar/salah.
+    if not nobet_df.empty:
+        nobet_df['settlement_dt'] = pd.to_datetime(nobet_df.get('settlement_time'), errors='coerce')
+        nobet_df = nobet_df.dropna(subset=['settlement_dt'])
+        nobet_df['tanggal'] = nobet_df['settlement_dt'].dt.date
+        counts_all = count_verdicts(nobet_df.to_dict('records'), btts_nobet)
+        hari_ini = datetime.now().date()
+        start_date = hari_ini - timedelta(days=6)
+        nobet_7d = nobet_df[(nobet_df['tanggal'] >= start_date) & (nobet_df['tanggal'] <= hari_ini)]
+        counts_7d = count_verdicts(nobet_7d.to_dict('records'), btts_nobet)
+        total_all = counts_all['BENAR'] + counts_all['SALAH']
+        total_7d = counts_7d['BENAR'] + counts_7d['SALAH']
+        acc_all = counts_all['BENAR'] / total_all * 100 if total_all > 0 else 0.0
+        acc_7d = counts_7d['BENAR'] / total_7d * 100 if total_7d > 0 else 0.0
+        st.metric("Prediksi BTTS (Semua)", f"{counts_all['BENAR']} Benar / {counts_all['SALAH']} Salah ({acc_all:.0f}%)")
+        st.metric("Prediksi BTTS (7 Hari)", f"{counts_7d['BENAR']} Benar / {counts_7d['SALAH']} Salah ({acc_7d:.0f}%)")
+
     # ===== METRIK TARUHAN AKTIF =====
     if not bets_df.empty:
         bets_df['settlement_dt'] = pd.to_datetime(bets_df.get('settlement_time'), errors='coerce')
@@ -2172,8 +2218,6 @@ def render_btts_history(session: SessionManager, storage: StorageProvider):
             st.info("Data profit BTTS belum tersedia di history.")
         else:
             bets_df['profit_btts'] = pd.to_numeric(bets_df['profit_btts'], errors='coerce').fillna(0.0)
-            accumulated_profit_btts = bets_df['profit_btts'].sum()
-            st.metric("Profit Akumulasi BTTS", f"Rp {accumulated_profit_btts:+,.0f}")
 
             hari_ini = datetime.now().date()
             start_date = hari_ini - timedelta(days=6)
@@ -2186,7 +2230,6 @@ def render_btts_history(session: SessionManager, storage: StorageProvider):
                 win_count = (bets_df_7d['result_btts'].astype(str).str.upper() == 'WIN').sum()
                 total_stake = pd.to_numeric(bets_df_7d.get('stake_btts', 0), errors='coerce').fillna(0).sum()
 
-                st.metric("Total Profit BTTS (7 Hari)", f"Rp {total_profit:+,.0f}")
                 if total_bets > 0:
                     win_rate = win_count / total_bets * 100
                     roi = total_profit / total_stake * 100 if total_stake > 0 else 0.0
@@ -2245,18 +2288,21 @@ def render_btts_history(session: SessionManager, storage: StorageProvider):
                     stake_btts = 0.0
 
                 if pred == 'NO BET' or stake_btts <= 0:
-                    pred_str = str(pred)
+                    # Tampilkan pilihan model (YES/NO) saja — tanpa
+                    # tulisan NO BET, verdict cukup ✓ BENAR / ✗ SALAH.
+                    top_pick = btts_top_pick(row.to_dict())
+                    pred_str = top_pick if top_pick else "NO BET"
                     # NO BET tetap dinilai benar/salah (arah model vs BTTS aktual).
                     verdict = btts_nobet(row.to_dict())
                     if verdict == "BENAR":
                         bg = "#16a34a"
-                        status_str = "NO BET ✓ BENAR"
+                        status_str = "✓ BENAR"
                     elif verdict == "SALAH":
                         bg = "#ef4444"
-                        status_str = "NO BET ✗ SALAH"
+                        status_str = "✗ SALAH"
                     else:
                         bg = "#334155"
-                        status_str = "NO BET"
+                        status_str = ""
                 else:
                     pred_str = str(pred)
                     if pred == 'YES':

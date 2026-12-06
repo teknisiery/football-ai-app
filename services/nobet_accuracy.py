@@ -35,12 +35,8 @@ def _actual_1x2(hg: int, ag: int) -> str:
     return "DRAW"
 
 
-def x12_nobet(row: dict) -> Optional[str]:
-    """Sisi 1X2 dengan probabilitas hybrid tertinggi vs hasil FT."""
-    hg = _fnum(row.get("home_goals"))
-    ag = _fnum(row.get("away_goals"))
-    if hg is None or ag is None:
-        return None
+def x12_top_pick(row: dict) -> Optional[str]:
+    """Sisi 1X2 pilihan model (prob hybrid tertinggi, fallback prob model)."""
     probs = {}
     for side, col in (("HOME", "prob_1x2_hybrid_home"),
                       ("DRAW", "prob_1x2_hybrid_draw"),
@@ -52,8 +48,28 @@ def x12_nobet(row: dict) -> Optional[str]:
             probs[side] = v
     if not probs:
         return None
-    top = max(probs, key=lambda k: probs[k])
+    return max(probs, key=lambda k: probs[k])
+
+
+def x12_nobet(row: dict) -> Optional[str]:
+    """Sisi 1X2 dengan probabilitas hybrid tertinggi vs hasil FT."""
+    hg = _fnum(row.get("home_goals"))
+    ag = _fnum(row.get("away_goals"))
+    if hg is None or ag is None:
+        return None
+    top = x12_top_pick(row)
+    if top is None:
+        return None
     return "BENAR" if top == _actual_1x2(int(hg), int(ag)) else "SALAH"
+
+
+def ah_top_pick(row: dict) -> Optional[str]:
+    """Sisi AH pilihan model (EV tertinggi)."""
+    ev_h = _fnum(row.get("ev_ah_home"))
+    ev_a = _fnum(row.get("ev_ah_away"))
+    if ev_h is None or ev_a is None:
+        return None
+    return "HOME" if ev_h >= ev_a else "AWAY"
 
 
 def ah_nobet(row: dict) -> Optional[str]:
@@ -61,13 +77,11 @@ def ah_nobet(row: dict) -> Optional[str]:
     hg = _fnum(row.get("home_goals"))
     ag = _fnum(row.get("away_goals"))
     line = _fnum(row.get("ah_line"))
-    ev_h = _fnum(row.get("ev_ah_home"))
-    ev_a = _fnum(row.get("ev_ah_away"))
     if hg is None or ag is None or line is None:
         return None
-    if ev_h is None or ev_a is None:
+    side = ah_top_pick(row)
+    if side is None:
         return None
-    side = "HOME" if ev_h >= ev_a else "AWAY"
     odds = _fnum(row.get("ah_home_odds")) if side == "HOME" else _fnum(row.get("ah_away_odds"))
     if odds is None or odds <= 1:
         odds = 1.90  # odds tidak memengaruhi hasil settle, hanya profit
@@ -120,12 +134,25 @@ def ou_nobet(row: dict) -> Optional[str]:
     return "PUSH"
 
 
-def btts_nobet(row: dict) -> Optional[str]:
-    """Arah BTTS model (prob_btts) vs BTTS aktual dari FT."""
-    hg = _fnum(row.get("home_goals"))
-    ag = _fnum(row.get("away_goals"))
-    if hg is None or ag is None:
-        return None
+def count_verdicts(rows, verdict_fn) -> dict:
+    """Hitung jumlah BENAR/SALAH/PUSH dari verdict tiap baris history.
+
+    Dipakai metrik akumulasi prediksi pasar yang dijeda (1X2, BTTS):
+    akumulasi bukan nominal Rp, tapi hitungan benar/salah.
+    Mengembalikan dict {'BENAR': n, 'SALAH': n, 'PUSH': n, 'UNKNOWN': n}.
+    """
+    counts = {"BENAR": 0, "SALAH": 0, "PUSH": 0, "UNKNOWN": 0}
+    for row in rows:
+        v = verdict_fn(row if isinstance(row, dict) else row.to_dict())
+        if v in counts:
+            counts[v] += 1
+        else:
+            counts["UNKNOWN"] += 1
+    return counts
+
+
+def _prob_btts(row: dict) -> Optional[float]:
+    """Probabilitas BTTS model dari baris history (dengan fallback)."""
     prob = _fnum(row.get("prob_btts"))
     if prob is None:
         # Fallback: summary_json (kartu tersimpan) menyimpan prob_btts.
@@ -143,6 +170,24 @@ def btts_nobet(row: dict) -> Optional[str]:
         o_yes = _fnum(row.get("market_odds_btts_yes"))
         if ev_yes is not None and o_yes and o_yes > 1:
             prob = (ev_yes + 1.0) / o_yes
+    return prob
+
+
+def btts_top_pick(row: dict) -> Optional[str]:
+    """Arah BTTS pilihan model (YES bila prob_btts >= 0.5, else NO)."""
+    prob = _prob_btts(row)
+    if prob is None:
+        return None
+    return "YES" if prob >= 0.5 else "NO"
+
+
+def btts_nobet(row: dict) -> Optional[str]:
+    """Arah BTTS model (prob_btts) vs BTTS aktual dari FT."""
+    hg = _fnum(row.get("home_goals"))
+    ag = _fnum(row.get("away_goals"))
+    if hg is None or ag is None:
+        return None
+    prob = _prob_btts(row)
     if prob is None:
         return None
     model_yes = prob >= 0.5

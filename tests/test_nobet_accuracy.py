@@ -86,3 +86,42 @@ def test_btts_nobet_dari_summary_json():
 
 def test_btts_nobet_tanpa_data():
     assert btts_nobet({"home_goals": 1, "away_goals": 1}) is None
+
+
+# --- Pilihan model untuk kartu history NO BET (2026-12-06) ---
+
+def test_x12_top_pick():
+    from services.nobet_accuracy import x12_top_pick
+    row = {'prob_1x2_hybrid_home': 0.25, 'prob_1x2_hybrid_draw': 0.30,
+           'prob_1x2_hybrid_away': 0.45}
+    assert x12_top_pick(row) == 'AWAY'
+    # Fallback ke prob model bila hybrid kosong.
+    row2 = {'prob_1x2_model_home': 0.50, 'prob_1x2_model_draw': 0.25,
+            'prob_1x2_model_away': 0.25}
+    assert x12_top_pick(row2) == 'HOME'
+    assert x12_top_pick({}) is None
+
+
+def test_ah_top_pick():
+    from services.nobet_accuracy import ah_top_pick
+    assert ah_top_pick({'ev_ah_home': 0.10, 'ev_ah_away': -0.05}) == 'HOME'
+    assert ah_top_pick({'ev_ah_home': -0.02, 'ev_ah_away': 0.08}) == 'AWAY'
+    assert ah_top_pick({'ev_ah_home': 0.05}) is None
+
+
+def test_btts_top_pick():
+    from services.nobet_accuracy import btts_top_pick
+    assert btts_top_pick({'prob_btts': 0.59}) == 'YES'
+    assert btts_top_pick({'prob_btts': 0.41}) == 'NO'
+    assert btts_top_pick({}) is None
+
+
+def test_count_verdicts():
+    from services.nobet_accuracy import count_verdicts, x12_nobet
+    rows = [
+        {'home_goals': 2, 'away_goals': 1, 'prob_1x2_hybrid_home': 0.5, 'prob_1x2_hybrid_draw': 0.25, 'prob_1x2_hybrid_away': 0.25},
+        {'home_goals': 1, 'away_goals': 1, 'prob_1x2_hybrid_home': 0.5, 'prob_1x2_hybrid_draw': 0.25, 'prob_1x2_hybrid_away': 0.25},
+        {'home_goals': 0, 'away_goals': 0},  # tanpa prob -> UNKNOWN
+    ]
+    c = count_verdicts(rows, x12_nobet)
+    assert c == {'BENAR': 1, 'SALAH': 1, 'PUSH': 0, 'UNKNOWN': 1}
