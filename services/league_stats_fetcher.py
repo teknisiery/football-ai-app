@@ -46,6 +46,11 @@ MYS_HEADERS = {
 }
 MAPPING_FILE = BASE_DIR / "league_sources.json"
 MYS_API_BASE = "https://api.makeyourstats.com/api/v2"
+# Negara liga kode sementara (belum terpetakan) untuk nama tampil saja.
+TEMP_LEAGUE_COUNTRIES = {
+    90001: "Bulgaria", 90002: "Germany", 90003: "Poland",
+    90004: "Cyprus", 90005: "Hungary", 90006: "Israel", 90007: "Malta",
+}
 
 # Kunci statistik mentah makeyourstats -> kolom profil_league.csv.
 FIELD_MAP = {
@@ -255,6 +260,12 @@ def league_display_name(league_code, fallback: Optional[str] = None,
     entry = sources.get(str(league_code)) or {}
     country = (entry.get("country") or "").strip()
     name = (entry.get("league_name") or "").strip()
+    if not country:
+        # Liga kode sementara 9000x belum terpetakan, tapi negaranya
+        # diketahui — hanya untuk nama tampil/urutan, bukan pemetaan.
+        country = TEMP_LEAGUE_COUNTRIES.get(int(league_code), "") \
+            if str(league_code).isdigit() else ""
+        name = name or (fallback or "").strip()
     if country and name:
         if name.lower().startswith(country.lower()):
             return name
