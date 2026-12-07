@@ -7,7 +7,7 @@ import re
 
 from services.resource_registry import ResourceRegistry
 from services.league_profile import update_league_profile
-from services.league_stats_fetcher import refresh_league_profile
+from services.league_stats_fetcher import refresh_league_profile, league_display_name
 
 # Kunci session_state form editor. Wajib dibersihkan saat ganti liga /
 # setelah refresh: number_input ber-key tetap akan menampilkan nilai
@@ -26,6 +26,16 @@ def clear_editor_state(state) -> None:
     for key in list(state.keys()):
         if key in EDITOR_STATE_KEYS or key.startswith("edit_comb_"):
             state.pop(key, None)
+
+
+def build_league_options(profil_league) -> list:
+    """Opsi dropdown liga urut abjad otomatis: negara, lalu nama liga."""
+    options = [
+        f"[{int(row['league_code'])}] "
+        f"{league_display_name(int(row['league_code']), row.get('league_name'))}"
+        for _, row in profil_league.iterrows()
+    ]
+    return sorted(options, key=lambda s: s.split('] ', 1)[-1].lower())
 
 
 def format_refresh_report(result: dict) -> list:
@@ -131,8 +141,7 @@ def render_league_editor(db_storage, session):
             st.info("File profil liga tidak tersedia.")
             return
 
-        profil_league = profil_league.sort_values('league_name', ascending=True)
-        league_options = [f"[{int(row['league_code'])}] {row['league_name']}" for _, row in profil_league.iterrows()]
+        league_options = build_league_options(profil_league)
         selected_league_str = st.selectbox("Pilih Liga", league_options, key="edit_league_select")
         dropdown_code = int(selected_league_str.split(']')[0].replace('[', ''))
 

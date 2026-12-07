@@ -54,10 +54,13 @@ from services.league_profile import (
 )
 # Auto-refresh statistik liga dari makeyourstats saat upload match.
 try:
-    from services.league_stats_fetcher import refresh_league_profile, refresh_all_league_profiles
+    from services.league_stats_fetcher import refresh_league_profile, refresh_all_league_profiles, league_display_name
 except ImportError:  # redeploy sebagian: modul lama belum punya fungsi baru
     from services.league_stats_fetcher import refresh_league_profile
     refresh_all_league_profiles = None
+
+    def league_display_name(code, fallback=None, sources=None):
+        return (fallback or f"liga {code}").strip()
 from services.pending_service import PendingService
 from services.threshold_service import ThresholdService
 from services.coherence_filter import evaluate_coherence
@@ -2657,22 +2660,28 @@ def main():
         st.subheader("🎯 Threshold BTTS")
         try:
             profil_league = db_storage.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
-            league_list = profil_league['league_name'].tolist()
+            # Urut abjad otomatis: negara, lalu nama liga.
+            league_list = sorted(
+                (f"[{int(r['league_code'])}] "
+                 f"{league_display_name(int(r['league_code']), r.get('league_name'))}"
+                 for _, r in profil_league.iterrows()),
+                key=lambda s: s.split('] ', 1)[-1].lower())
             selected_league = st.selectbox("Liga", league_list)
-            current_btts_thr = profil_league.loc[profil_league['league_name'] == selected_league, 'btts_threshold'].values
+            selected_code = int(selected_league.split(']')[0].replace('[', ''))
+            current_btts_thr = profil_league.loc[profil_league['league_code'] == selected_code, 'btts_threshold'].values
             if len(current_btts_thr) > 0:
                 current_btts_thr = current_btts_thr[0]
             else:
                 current_btts_thr = 0.22
             new_btts_thr = st.number_input("Threshold BTTS", min_value=0.1, max_value=0.6, value=float(current_btts_thr), step=0.01)
             if st.button("Simpan Threshold BTTS"):
-                profil_league.loc[profil_league['league_name'] == selected_league, 'btts_threshold'] = new_btts_thr
+                profil_league.loc[profil_league['league_code'] == selected_code, 'btts_threshold'] = new_btts_thr
                 db_storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profil_league)
                 st.cache_resource.clear()
                 st.success("Threshold BTTS disimpan.")
                 st.rerun()
             if st.button("Reset ke 0.22"):
-                profil_league.loc[profil_league['league_name'] == selected_league, 'btts_threshold'] = 0.22
+                profil_league.loc[profil_league['league_code'] == selected_code, 'btts_threshold'] = 0.22
                 db_storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profil_league)
                 st.cache_resource.clear()
                 st.success("Threshold direset ke 0.22.")

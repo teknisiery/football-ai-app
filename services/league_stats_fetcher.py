@@ -245,6 +245,23 @@ def load_league_sources(mapping_file: Path = MAPPING_FILE) -> Dict[str, Dict[str
         return {}
 
 
+def league_display_name(league_code, fallback: Optional[str] = None,
+                        sources: Optional[Dict[str, Dict[str, Any]]] = None) -> str:
+    """Nama tampil liga: negara dulu, baru nama liga (aturan Ery
+    2026-12-07) agar daftar liga urut abjad per negara. Liga tanpa
+    pemetaan memakai nama profil apa adanya."""
+    if sources is None:
+        sources = load_league_sources()
+    entry = sources.get(str(league_code)) or {}
+    country = (entry.get("country") or "").strip()
+    name = (entry.get("league_name") or "").strip()
+    if country and name:
+        if name.lower().startswith(country.lower()):
+            return name
+        return f"{country} {name}"
+    return (fallback or name or f"liga {league_code}").strip()
+
+
 def find_league_in_directory(country: str, name: str,
                              session: Optional[requests.Session] = None) -> Optional[Tuple[str, int]]:
     """Cari liga di direktori /leagues berdasarkan negara + nama liga.
@@ -501,8 +518,10 @@ def refresh_all_league_profiles(storage, session=None, progress_callback=None,
     for done, code in enumerate(codes, start=1):
         entry = sources.get(str(code)) or {}
         mask = profile_df["league_code"] == code
-        name = (str(profile_df[mask].iloc[0].get("league_name"))
-                if mask.any() else entry.get("league_name") or f"liga {code}")
+        name = league_display_name(
+            code,
+            str(profile_df[mask].iloc[0].get("league_name")) if mask.any() else None,
+            sources)
         res: Dict[str, Any] = {
             "league_code": code, "league_name": name,
             "main": "no_mapping", "correct_score": "no_mapping",

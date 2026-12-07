@@ -44,3 +44,21 @@ def test_format_refresh_report_failures_reported():
     assert "belum terpetakan" in lines[1]
     assert "gagal fetch" in lines[2]
     assert "Detail kendala" in lines[3] and "HTTP 403" in lines[3]
+
+
+def test_build_league_options_sorted_country_then_league():
+    import pandas as pd
+    from ui.league_editor import build_league_options
+    df = pd.DataFrame([
+        {"league_code": 17, "league_name": "Premier League"},
+        {"league_code": 198, "league_name": "Lithuania ALyga"},
+        {"league_code": 8, "league_name": "La Liga"},
+        {"league_code": 90001, "league_name": "Parva Liga"},
+    ])
+    options = build_league_options(df)
+    assert options == [
+        "[17] England Premier League",
+        "[198] Lithuania A Lyga",
+        "[90001] Parva Liga",
+        "[8] Spain La Liga",
+    ]
