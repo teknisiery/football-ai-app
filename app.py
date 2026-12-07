@@ -53,7 +53,11 @@ from services.league_profile import (
     add_new_league,
 )
 # Auto-refresh statistik liga dari makeyourstats saat upload match.
-from services.league_stats_fetcher import refresh_league_profile, refresh_all_league_profiles
+try:
+    from services.league_stats_fetcher import refresh_league_profile, refresh_all_league_profiles
+except ImportError:  # redeploy sebagian: modul lama belum punya fungsi baru
+    from services.league_stats_fetcher import refresh_league_profile
+    refresh_all_league_profiles = None
 from services.pending_service import PendingService
 from services.threshold_service import ThresholdService
 from services.coherence_filter import evaluate_coherence
@@ -2687,18 +2691,23 @@ def main():
                 "SEMUA liga sekaligus. Prosesnya beberapa menit; satu liga "
                 "gagal tidak menghentikan liga lain.")
             if st.button("🔄 Update Semua Statistik Liga Sekarang"):
-                _progress = st.progress(0.0, text="Memulai update semua liga...")
+                if refresh_all_league_profiles is None:
+                    st.warning(
+                        "Fitur update massal belum tersedia di deployment ini "
+                        "(modul lama) — tunggu redeploy selesai lalu muat ulang.")
+                else:
+                    _progress = st.progress(0.0, text="Memulai update semua liga...")
 
-                def _on_progress(done, total, name):
-                    _progress.progress(
-                        done / total if total else 1.0,
-                        text=f"Mengupdate liga {done}/{total}: {name}")
+                    def _on_progress(done, total, name):
+                        _progress.progress(
+                            done / total if total else 1.0,
+                            text=f"Mengupdate liga {done}/{total}: {name}")
 
-                with st.spinner("Mengupdate semua statistik liga..."):
-                    _report = refresh_all_league_profiles(
-                        db_storage, session, progress_callback=_on_progress)
-                _progress.empty()
-                st.session_state["bulk_league_refresh_report"] = _report
+                    with st.spinner("Mengupdate semua statistik liga..."):
+                        _report = refresh_all_league_profiles(
+                            db_storage, session, progress_callback=_on_progress)
+                    _progress.empty()
+                    st.session_state["bulk_league_refresh_report"] = _report
             _report = st.session_state.get("bulk_league_refresh_report")
             if _report:
                 if _report.get("status") != "done":
