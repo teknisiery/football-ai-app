@@ -1202,9 +1202,16 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                         if stake_cs is not None and float(stake_cs) > 0:
                             lines.append(f"CS{i} (TARUHAN CS {score_str} @{float(odds_cs):.2f} - Rp{int(float(stake_cs)):,})")
                         else:
-                            _cs_info.append(f"{score_str} @{float(odds_cs):.2f}")
+                            _prob_cs = row.get(f'cs_prob_{i}')
+                            if _prob_cs is not None and not pd.isna(_prob_cs):
+                                _p = float(_prob_cs)
+                                _cs_info.append(
+                                    f"{score_str} ({_p:.0%}, @{float(odds_cs):.2f}, "
+                                    f"EV {_p * float(odds_cs) - 1:+.0%})")
+                            else:
+                                _cs_info.append(f"{score_str} @{float(odds_cs):.2f}")
                 if _cs_info:
-                    lines.append(f"2 Top kemungkinan skor: {', '.join(_cs_info)}")
+                    lines.append(f"2 Top skor model (info — CS dijeda): {', '.join(_cs_info)}")
 
                 if lines:
                     for line in lines:
@@ -3022,10 +3029,17 @@ def main():
                         if col not in row: row[col] = np.nan
 
                     cs_recs = summary.get('cs_recommendations')
+                    _top3_prob = {(int(s[0]), int(s[1])): s[2]
+                                  for s in (summary.get('top3_scores') or [])
+                                  if len(s) >= 3 and s[2] is not None}
                     if cs_recs:
                         for i, rec in enumerate(cs_recs):
                             row[f'cs_score_{i+1}'] = f"{rec[0]}:{rec[1]}"
                             row[f'cs_odds_{i+1}'] = rec[2]
+                            # Probabilitas model skor ini — ditampilkan
+                            # sebagai persentase + EV di kartu Pending.
+                            row[f'cs_prob_{i+1}'] = _top3_prob.get(
+                                (int(rec[0]), int(rec[1])))
                             odds = rec[2]
                             # CS DIJEDA: skor + odds tetap disimpan sebagai
                             # data pembelajaran, tapi stake = 0 (tanpa taruhan).
@@ -3037,11 +3051,13 @@ def main():
                             row[f'cs_score_{i}'] = None
                             row[f'cs_odds_{i}'] = None
                             row[f'cs_stake_{i}'] = None
+                            row[f'cs_prob_{i}'] = None
                     else:
                         for i in range(1, 4):
                             row[f'cs_score_{i}'] = None
                             row[f'cs_odds_{i}'] = None
                             row[f'cs_stake_{i}'] = None
+                            row[f'cs_prob_{i}'] = None
 
                     # Simpan data 1X2
                     if summary.get('prob_1x2_model'):

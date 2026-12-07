@@ -153,6 +153,8 @@ def render_prediction_card(summary: dict):
                     if cs_betting:
                         stake_cs = round_stake(200000.0 / (odds - 1)) if odds > 1 else 0
                         odds_str = f"Odds: {odds:.2f} | Stake: Rp{stake_cs:,.0f}"
+                    elif prob is not None:
+                        odds_str = f"Odds: {odds:.2f} | EV: {prob * odds - 1:+.0%}"
                     else:
                         odds_str = f"Odds: {odds:.2f}"
             full_label = f"{label}  {odds_str}" if odds_str else label

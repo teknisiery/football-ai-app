@@ -300,14 +300,14 @@ def reconstruct_summary_from_row(row) -> Optional[Dict[str, Any]]:
                             top3.append((int(item[0]), int(item[1]), float(item[2])))
             except (TypeError, ValueError):
                 pass
-        # Fallback: skor CS dari kolom cs_score_1/2/3 (tanpa probabilitas).
+        # Fallback: skor CS dari kolom cs_score_1/2/3 (+ cs_prob bila ada).
         if not top3:
             for i in (1, 2, 3):
                 score = _str(get(f'cs_score_{i}'))
                 if score and ':' in score:
                     h, a = score.split(':', 1)
                     try:
-                        top3.append((int(h), int(a), None))
+                        top3.append((int(h), int(a), _num(get(f'cs_prob_{i}'))))
                     except (TypeError, ValueError):
                         pass
 
