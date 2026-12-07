@@ -86,12 +86,15 @@ def _save_cs_odds_history(
     else:
         cs_hist = pd.DataFrame()
 
-    # Update atau tambahkan baris
+    # Update atau tambahkan baris. Re-upload match yang sama menimpa
+    # SEMUA kolom termasuk odds CS — jangan ada odds yang dibuang/
+    # basi untuk data pembelajaran (permintaan Ery 2026-12-07).
     if 'match_uid' in cs_hist.columns and match_uid in cs_hist['match_uid'].values:
         idx_cs = cs_hist[cs_hist['match_uid'] == match_uid].index[0]
         for col in row_data:
-            if col.startswith('open_1x2_') or col.startswith('current_1x2_') or col.startswith('movement_1x2_'):
-                cs_hist.at[idx_cs, col] = row_data[col]
+            if col not in cs_hist.columns:
+                cs_hist[col] = None
+            cs_hist.at[idx_cs, col] = row_data[col]
     else:
         cs_hist = pd.concat([cs_hist, pd.DataFrame([row_data])], ignore_index=True)
 
