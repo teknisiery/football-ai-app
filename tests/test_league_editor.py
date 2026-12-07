@@ -37,8 +37,10 @@ def test_format_refresh_report_failures_reported():
     lines = format_refresh_report({
         "status": "fetch_failed", "detail": "ConnectionError: 403",
         "extra_stats": {"correct_score": "no_mapping",
-                        "round_avg": "fetch_failed"},
+                        "round_avg": "fetch_failed",
+                        "detail": "Round avg goal: gagal (goaloo: HTTP 403)"},
     })
     assert "gagal" in lines[0] and "403" in lines[0]
     assert "belum terpetakan" in lines[1]
     assert "gagal fetch" in lines[2]
+    assert "Detail kendala" in lines[3] and "HTTP 403" in lines[3]

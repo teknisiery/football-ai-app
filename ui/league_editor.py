@@ -61,6 +61,11 @@ def format_refresh_report(result: dict) -> list:
         lines.append("Round avg goal: belum terpetakan di goaloo")
     elif ra:
         lines.append("Round avg goal: gagal fetch — memakai nilai tersimpan")
+    # Kendala wajib dilaporkan apa adanya, termasuk alasan gagalnya
+    # (mis. goaloo HTTP 403), bukan hanya status gagalnya.
+    detail = (extra.get("detail") or "").strip()
+    if detail and (cs not in (None, "updated") or ra not in (None, "updated")):
+        lines.append(f"Detail kendala: {detail}")
     return lines
 
 
@@ -147,7 +152,26 @@ def render_league_editor(db_storage, session):
                 st.session_state['league_refresh_report'] = (dropdown_code, _result)
                 clear_editor_state(st.session_state)
                 st.session_state['edit_league_code'] = dropdown_code
-                st.rerun()
+                # JANGAN rerun di sini: terverifikasi di produksi
+                # 2026-12-07 laporan refresh + form editor hilang setelah
+                # rerun (session ke-reset, kemungkinan redeploy akibat
+                # simpan profil ke GitHub), sehingga Ery harus Load ulang
+                # dan tidak melihat laporan per sumber. Muat ulang profil
+                # lalu lanjut render laporan + form di run yang sama.
+                try:
+                    _fresh = db_storage.load_dataframe(
+                        ResourceRegistry.LEAGUE_PROFILE)
+                    if _fresh is not None and not _fresh.empty:
+                        for _col, _default in [
+                                ('home_win_pct', 0.40),
+                                ('away_win_pct', 0.30),
+                                ('draw_pct', 0.30)]:
+                            if _col not in _fresh.columns:
+                                _fresh[_col] = _default
+                        profil_league = _fresh.sort_values(
+                            'league_name', ascending=True)
+                except Exception:
+                    pass  # pakai profil yang sudah dimuat
 
         _report = st.session_state.get('league_refresh_report')
         if _report and _report[0] == dropdown_code:
