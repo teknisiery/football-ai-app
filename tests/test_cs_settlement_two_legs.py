@@ -70,3 +70,23 @@ def test_first_leg_missing_is_ignored():
                cs_score_3='1:2', cs_odds_3=6.00)
     res = SettlementEngine.evaluate(row, 0, 1)
     assert res['cs_profit'] == 0.0
+
+
+def test_paused_cs_stake_zero_profit_zero():
+    # CS dijeda: skor tersimpan sebagai data, stake 0 -> profit 0,
+    # menang maupun kalah (bug 2026-12-07: settlement mengabaikan
+    # cs_stake dan menghitung stake ternormalisasi sehingga kerugian
+    # palsu terus bertambah di tab Correct Score).
+    row = _row(cs_score_1='1:1', cs_odds_1=5.60, cs_stake_1=0.0,
+               cs_score_2='1:2', cs_odds_2=9.00, cs_stake_2=0.0,
+               cs_score_3=None, cs_odds_3=None, cs_stake_3=None)
+    assert SettlementEngine.evaluate(row, 2, 0)['cs_profit'] == 0.0
+    assert SettlementEngine.evaluate(row, 1, 1)['cs_profit'] == 0.0
+
+
+def test_stored_stake_is_used():
+    row = _row(cs_score_1='1:1', cs_odds_1=5.60, cs_stake_1=10000.0,
+               cs_score_2='1:2', cs_odds_2=9.00, cs_stake_2=5000.0,
+               cs_score_3=None, cs_odds_3=None, cs_stake_3=None)
+    res = SettlementEngine.evaluate(row, 1, 1)
+    assert res['cs_profit'] == pytest.approx(10000.0 * 4.60 - 5000.0)

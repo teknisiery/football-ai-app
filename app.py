@@ -2363,7 +2363,8 @@ def render_cs_history(session: SessionManager, storage: StorageProvider):
         return
 
     base_cols = ['settlement_time','home_team','away_team','home_goals','away_goals']
-    cs_cols = ['cs_score_1','cs_score_2','cs_score_3','cs_profit']
+    cs_cols = ['cs_score_1','cs_score_2','cs_score_3','cs_profit',
+               'cs_stake_1','cs_stake_2','cs_stake_3']
     available_cs = [c for c in cs_cols if c in raw.columns]
     available_cols = base_cols + available_cs
     if 'cs_profit' not in available_cols:
@@ -2381,8 +2382,19 @@ def render_cs_history(session: SessionManager, storage: StorageProvider):
         st.info("Data profit Correct Score belum tersedia di history.")
         return
 
-    accumulated_profit_cs = df['cs_profit'].sum()
-    st.metric("Profit Akumulasi Correct Score", f"Rp {accumulated_profit_cs:+,.0f}")
+    # Nominal profit hanya dari taruhan CS nyata (stake > 0, atau baris
+    # legacy tanpa kolom stake). Baris CS dijeda (stake 0) profit-nya
+    # palsu bila dihitung — baris itu dinilai benar/salah saja.
+    for _c in ('cs_stake_1', 'cs_stake_2', 'cs_stake_3'):
+        if _c not in df.columns:
+            df[_c] = np.nan
+        df[_c] = pd.to_numeric(df[_c], errors='coerce')
+    df['_cs_active'] = (
+        (df[['cs_stake_1', 'cs_stake_2', 'cs_stake_3']] > 0).any(axis=1)
+        | df[['cs_stake_1', 'cs_stake_2', 'cs_stake_3']].isna().all(axis=1))
+    accumulated_profit_cs = df.loc[df['_cs_active'], 'cs_profit'].sum()
+    st.metric("Profit Akumulasi Correct Score (taruhan aktif)",
+              f"Rp {accumulated_profit_cs:+,.0f}")
 
     hari_ini = datetime.now().date()
     start_date = hari_ini - timedelta(days=6)
@@ -2392,8 +2404,9 @@ def render_cs_history(session: SessionManager, storage: StorageProvider):
         return
     df = df.sort_values('settlement_time', ascending=False)
 
-    total_cs_profit = df['cs_profit'].sum()
-    st.metric("Total Profit Correct Score (7 Hari)", f"Rp {total_cs_profit:+,.0f}")
+    total_cs_profit = df.loc[df['_cs_active'], 'cs_profit'].sum()
+    st.metric("Total Profit Correct Score (7 Hari, taruhan aktif)",
+              f"Rp {total_cs_profit:+,.0f}")
 
     wins = 0
     total_bets = len(df)
@@ -2411,9 +2424,13 @@ def render_cs_history(session: SessionManager, storage: StorageProvider):
                 except:
                     pass
     win_rate = (wins / total_bets * 100) if total_bets > 0 else 0
-    st.metric("Win Rate (salah satu dari 3 tepat)", f"{win_rate:.1f}%")
+    st.metric("Prediksi CS tepat (7 Hari)",
+              f"{wins} Benar / {total_bets - wins} Salah ({win_rate:.1f}%)")
 
-    display_cols = [c for c in available_cols if c in df.columns]
+    df.loc[~df['_cs_active'], 'cs_profit'] = 0.0
+    display_cols = [c for c in base_cols + ['cs_score_1', 'cs_score_2',
+                                            'cs_score_3', 'cs_profit']
+                    if c in df.columns]
     st.dataframe(df[display_cols])
 
 

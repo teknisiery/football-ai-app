@@ -136,15 +136,26 @@ class SettlementEngine:
                 break
             if not np.isfinite(odds) or odds <= 1.0:
                 break
-            cs_legs.append((h, a, odds))
+            # Stake tersimpan menentukan taruhan nyata. CS dijeda =
+            # stake 0 -> profit 0, skor hanya data pembelajaran.
+            # Baris legacy tanpa stake memakai stake ternormalisasi lama.
+            stake_raw = row.get(f'cs_stake_{i}')
+            if stake_raw is None or pd_is_na(stake_raw):
+                stake = normalize_correct_score_stake(odds)
+            else:
+                try:
+                    stake = float(stake_raw)
+                except (TypeError, ValueError):
+                    stake = 0.0
+            cs_legs.append((h, a, odds, stake))
 
-        if len(cs_legs) >= 1:
-            for h, a, odds in cs_legs:
-                normalized_stake = normalize_correct_score_stake(odds)
-                if h == home_goals and a == away_goals:
-                    cs_profit += normalized_stake * (odds - 1.0)
-                else:
-                    cs_profit -= normalized_stake
+        for h, a, odds, stake in cs_legs:
+            if stake <= 0:
+                continue
+            if h == home_goals and a == away_goals:
+                cs_profit += stake * (odds - 1.0)
+            else:
+                cs_profit -= stake
 
         return {
             'profit': profit_ou,
