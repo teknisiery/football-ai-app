@@ -10,6 +10,7 @@ import pytest
 from services.league_stats_fetcher import (
     extract_stats_from_html, to_profile_row, refresh_league_profile,
     load_league_sources, fetch_league_stats, fetch_league_stats_api,
+    refresh_all_league_profiles,
 )
 from services.storage import LocalStorageProvider
 from services.resource_registry import ResourceRegistry
@@ -372,3 +373,71 @@ class TestExtraStatsDecoupled:
         assert res["status"] == "no_mapping"
         assert calls == [11539]
         assert res["extra_stats"]["correct_score"] == "updated"
+
+
+class TestRefreshAll:
+    """Update semua statistik liga sekaligus (tugas harian Ery)."""
+
+    def _stub_sources(self, monkeypatch, fail_codes=()):
+        def _main(url):
+            if any(str(c) in url for c in fail_codes):
+                raise ConnectionError("403 Forbidden")
+            return dict(PARAGUAY_STATS)
+
+        monkeypatch.setattr(
+            "services.league_stats_fetcher.fetch_league_stats", _main)
+        monkeypatch.setattr(
+            "services.league_extra_stats_fetcher.fetch_correct_score_distribution",
+            lambda slug: ({"1:1": 0.5, "1:0": 0.5}, 200, 123))
+        monkeypatch.setattr(
+            "services.league_extra_stats_fetcher.fetch_round_avg_goals",
+            lambda gid, season, sub_league_name=None: {
+                "sub_league": "League",
+                "last_round": {"round": 10, "avg_goals": 2.9,
+                               "matches": 10, "total_goals": 29},
+                "prev_round": {"round": 9, "avg_goals": 2.4,
+                               "matches": 10, "total_goals": 24}})
+
+    def test_iterates_all_and_is_fail_safe(self, tmp_path, monkeypatch):
+        prov = _provider_with_profile(tmp_path)
+        self._stub_sources(monkeypatch, fail_codes=(777003,))
+        sources = {
+            "11539": {"makeyourstats_url": "https://example.invalid/11539",
+                      "league_name": "Liga BetPlay"},
+            "777002": {"makeyourstats_url": "https://example.invalid/777002",
+                       "league_name": "Liga Baru Uji"},
+            "777003": {"makeyourstats_url": "https://example.invalid/777003",
+                       "league_name": "Liga Gagal Uji"},
+        }
+        f24 = {"11539": {"futbol24_slug": "x/y"}}
+        goaloo = {"11539": {"goaloo_id": 1, "season": "2026-2027"}}
+        progress = []
+        res = refresh_all_league_profiles(
+            prov, FakeSession(),
+            progress_callback=lambda d, t, n: progress.append((d, t)),
+            sources=sources, futbol24_sources=f24, goaloo_sources=goaloo)
+        assert res["status"] == "done"
+        by_code = {r["league_code"]: r for r in res["results"]}
+        # Liga terpetakan lengkap: ketiganya terupdate.
+        assert by_code[11539]["main"] == "updated"
+        assert by_code[11539]["correct_score"] == "updated"
+        assert by_code[11539]["round_avg"] == "updated"
+        # Liga baru dari pemetaan ditambahkan ke profil.
+        assert by_code[777002]["main"] == "updated"
+        df = prov.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
+        assert (df["league_code"] == 777002).any()
+        row = df[df["league_code"] == 11539].iloc[0]
+        assert int(row["total_matches"]) == 251
+        assert float(row["last_round_avg_goals"]) == pytest.approx(2.9)
+        # Liga yang fetch utamanya gagal tidak menghentikan yang lain.
+        assert by_code[777003]["main"] == "fetch_failed"
+        assert any(r["league_code"] == 777003 for r in res["failed"])
+        # Liga profil tanpa pemetaan dilaporkan apa adanya.
+        unmapped = [r for r in res["results"]
+                    if r["league_code"] not in (11539, 777002, 777003)]
+        assert unmapped and all(r["main"] == "no_mapping" for r in unmapped)
+        # Progres dilaporkan sampai selesai.
+        assert progress and progress[-1][0] == progress[-1][1] == res["total"]
+        assert res["main_updated"] >= 2
+        assert res["cs_updated"] == 1
+        assert res["round_updated"] == 1

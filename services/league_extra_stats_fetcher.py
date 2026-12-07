@@ -205,7 +205,11 @@ def fetch_round_avg_goals(
     data = json.loads(r.content.decode("utf-8-sig"))
 
     sched = data.get("ScheduleList", {}) or {}
-    subs = {f"sub_{row[0]}": row[1] for row in data.get("SubLeagueInfo", [])}
+    # Liga satu stage (mis. La Liga, Ligue 1, Bundesliga): ScheduleList
+    # langsung {R_<n>: [...]} tanpa bungkus sub_<id>/SubLeagueInfo.
+    if sched and all(str(k).startswith("R_") for k in sched):
+        sched = {"sub_0": sched}
+    subs = {f"sub_{row[0]}": row[1] for row in data.get("SubLeagueInfo", []) or []}
     if not sched:
         raise ValueError(f"goaloo: ScheduleList kosong (id={goaloo_id}, musim={season})")
 

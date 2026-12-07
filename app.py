@@ -53,7 +53,7 @@ from services.league_profile import (
     add_new_league,
 )
 # Auto-refresh statistik liga dari makeyourstats saat upload match.
-from services.league_stats_fetcher import refresh_league_profile
+from services.league_stats_fetcher import refresh_league_profile, refresh_all_league_profiles
 from services.pending_service import PendingService
 from services.threshold_service import ThresholdService
 from services.coherence_filter import evaluate_coherence
@@ -2678,6 +2678,57 @@ def main():
 
         # ---- Edit Statistik Liga (pindah ke ui/league_editor.py) ----
         render_league_editor(db_storage, session)
+
+        # ---- Update Semua Statistik Liga (tugas harian 10:00-14:00 WIB) ----
+        with st.expander("🔄 Update Semua Statistik Liga"):
+            st.caption(
+                "Memperbarui statistik utama (makeyourstats), Correct Score "
+                "(futbol24), dan prev/last round avg goal (goaloo) untuk "
+                "SEMUA liga sekaligus. Prosesnya beberapa menit; satu liga "
+                "gagal tidak menghentikan liga lain.")
+            if st.button("🔄 Update Semua Statistik Liga Sekarang"):
+                _progress = st.progress(0.0, text="Memulai update semua liga...")
+
+                def _on_progress(done, total, name):
+                    _progress.progress(
+                        done / total if total else 1.0,
+                        text=f"Mengupdate liga {done}/{total}: {name}")
+
+                with st.spinner("Mengupdate semua statistik liga..."):
+                    _report = refresh_all_league_profiles(
+                        db_storage, session, progress_callback=_on_progress)
+                _progress.empty()
+                st.session_state["bulk_league_refresh_report"] = _report
+            _report = st.session_state.get("bulk_league_refresh_report")
+            if _report:
+                if _report.get("status") != "done":
+                    st.error(f"Update semua liga gagal: {_report.get('detail')}")
+                else:
+                    st.success(
+                        f"✅ Selesai: {_report['total']} liga diproses — "
+                        f"statistik utama terupdate {_report['main_updated']} "
+                        f"(sudah terbaru {_report['main_unchanged']}), "
+                        f"Correct Score terupdate {_report['cs_updated']}, "
+                        f"round avg terupdate {_report['round_updated']}.")
+                    if _report.get("failed"):
+                        st.warning(
+                            f"⚠️ {len(_report['failed'])} liga bermasalah / "
+                            "belum terpetakan:")
+                        for _r in _report["failed"]:
+                            st.caption(
+                                f"- {_r['league_name']} ({_r['league_code']}): "
+                                f"utama={_r['main']}, CS={_r['correct_score']}, "
+                                f"round={_r['round_avg']}"
+                                + (f" — {_r['detail']}" if _r.get("detail") else ""))
+                    with st.expander("📋 Laporan per liga"):
+                        for _r in _report.get("results", []):
+                            st.caption(
+                                f"{_r['league_name']} ({_r['league_code']}): "
+                                f"utama={_r['main']}"
+                                + (f" {_r['total_matches']} match"
+                                   if _r.get("total_matches") else "")
+                                + f", CS={_r['correct_score']}, "
+                                f"round={_r['round_avg']}")
 
         with st.expander("➕ Tambah Liga Baru"):
             with st.form("form_add_league"):

@@ -136,6 +136,25 @@ def test_goaloo_last_prev_round():
     assert res["prev_round"]["avg_goals"] == 2.5
 
 
+def test_goaloo_single_stage_schedule():
+    """Liga satu stage (La Liga dll): ScheduleList langsung {R_n: [...]}
+    tanpa sub_<id> — dulu gagal 'list' object has no attribute 'items'."""
+    def m(mid, dt, ft):
+        return [mid, "SPA D1", -1, dt, 1, 2, ft, "1-0", "", "", ""]
+    data = {
+        "LeagueInfo": [31, "La Liga", "2026-2027"],
+        "ScheduleList": {
+            "R_1": [m(i, "2026-08-15 20:00", "2-1") for i in range(10)],
+            "R_2": [m(10 + i, "2026-08-22 20:00", "1-0") for i in range(10)],
+        },
+    }
+    res = fetch_round_avg_goals(31, "2026-2027", session=_goaloo_session(data))
+    assert res["last_round"]["round"] == 2
+    assert res["last_round"]["avg_goals"] == 1.0
+    assert res["prev_round"]["round"] == 1
+    assert res["prev_round"]["avg_goals"] == 3.0
+
+
 def test_goaloo_sub_league_name_override():
     """Ettan South: pilih sub-liga 'South', bukan yang match-nya terbaru."""
     data = _goaloo_json()
