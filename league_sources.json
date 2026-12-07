@@ -370,6 +370,13 @@
     "league_name": "Serie B",
     "profile_name": "Serie B"
   },
+  "17": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/england/premier-league/8",
+    "makeyourstats_id": 8,
+    "country": "England",
+    "league_name": "Premier League",
+    "profile_name": "Premier League"
+  },
   "18": {
     "makeyourstats_url": "https://makeyourstats.com/football/league/england/championship/9",
     "makeyourstats_id": 9,

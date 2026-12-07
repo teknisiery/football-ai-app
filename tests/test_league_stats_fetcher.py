@@ -187,7 +187,7 @@ class TestRefresh:
 
     def test_mapping_file_loads(self):
         sources = load_league_sources()
-        assert len(sources) == 65  # 40 liga lama + Paraguay (11541) + Liga 1 (1015) + Azerbaijan (709) + Saudi (955) + Qatar (825) + UAE (971) + 2. Bundesliga (44) + 9 liga Eropa (8, 18, 23, 34, 35, 37, 53, 182, 238) + Peru Liga 1 (406) + J1 (196) + J2 (402) + Scotland Premiership (29) + Segunda Division (54) + Turkey Süper Lig (52) + Australian Championship (29010) + Denmark Superliga (39) + A-League Men (175)
+        assert len(sources) == 66  # 40 liga lama + Paraguay (11541) + Liga 1 (1015) + Azerbaijan (709) + Saudi (955) + Qatar (825) + UAE (971) + 2. Bundesliga (44) + 9 liga Eropa (8, 18, 23, 34, 35, 37, 53, 182, 238) + Peru Liga 1 (406) + J1 (196) + J2 (402) + Scotland Premiership (29) + Segunda Division (54) + Turkey Süper Lig (52) + Australian Championship (29010) + Denmark Superliga (39) + A-League Men (175) + Premier League (17)
         assert sources["11539"]["makeyourstats_id"] == 672
         assert sources["278"]["makeyourstats_id"] == 770
         assert sources["11541"]["makeyourstats_id"] == 755
@@ -234,6 +234,9 @@ class TestRefresh:
         # A-League Men (175)
         assert sources["175"]["makeyourstats_id"] == 1356
         assert sources["175"]["country"] == "Australia"
+        # Premier League Inggris (17) — jangan tertukar dengan Championship (18)
+        assert sources["17"]["makeyourstats_id"] == 8
+        assert sources["17"]["country"] == "England"
 
 
 class _FakeResponse:

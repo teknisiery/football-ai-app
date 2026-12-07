@@ -315,6 +315,12 @@ def test_mapping_files_load():
     assert f24["175"]["futbol24_id"] == 87795
     assert g["175"]["goaloo_id"] == 273
     assert g["175"]["season"] == "2026-2027"
+    # Premier League Inggris (17) — jangan tertukar dengan Championship (18)
+    assert f24["17"]["futbol24_slug"] == "national/England/Premier-League/2026-2027"
+    assert f24["17"]["futbol24_id"] == 86959
+    assert g["17"]["goaloo_id"] == 36
+    assert g["17"]["season"] == "2026-2027"
+    assert g["17"]["goaloo_name"] == "ENG PR"
     # Ettan South punya sub_league_name
     assert g["68"].get("sub_league_name") == "South"
     # tidak ada duplikat id di masing-masing pemetaan

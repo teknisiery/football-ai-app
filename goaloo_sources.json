@@ -300,6 +300,12 @@
     "goaloo_name": "ITA D2",
     "league_name": "Serie B"
   },
+  "17": {
+    "goaloo_id": 36,
+    "season": "2026-2027",
+    "goaloo_name": "ENG PR",
+    "league_name": "Premier League"
+  },
   "18": {
     "goaloo_id": 37,
     "season": "2026-2027",
