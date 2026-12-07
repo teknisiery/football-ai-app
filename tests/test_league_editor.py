@@ -1,0 +1,44 @@
+"""Test helper editor liga: bersihkan state + laporan refresh per liga."""
+from ui.league_editor import clear_editor_state, format_refresh_report
+
+
+def test_clear_editor_state():
+    state = {
+        "edit_avg": 9.9, "edit_over25": 0.9, "edit_total_matches": 999,
+        "edit_comb_1_1": 50, "edit_comb_Other": 3,
+        "parsed_score_counts": {"1:1": 50}, "paste_score_dist": "teks",
+        "edit_league_code": 11539, "edit_league_select": "[11539] Liga",
+        "lainnya": "tetap",
+    }
+    clear_editor_state(state)
+    assert state == {
+        "edit_league_code": 11539,
+        "edit_league_select": "[11539] Liga",
+        "lainnya": "tetap",
+    }
+
+
+def test_format_refresh_report_updated():
+    lines = format_refresh_report({
+        "status": "refreshed", "total_matches": 411,
+        "league_avg_goals": 2.55,
+        "extra_stats": {
+            "correct_score": "updated", "cs_total": 413,
+            "cs_top": "1:0 18.6%", "round_avg": "updated",
+            "last_round_avg_goals": 1.7, "prev_round_avg_goals": 3.1,
+        },
+    })
+    assert lines[0] == "Utama: statistik utama terupdate (411 match, avg gol 2.55)"
+    assert "Correct Score: terupdate" in lines[1]
+    assert "Round avg goal: terupdate" in lines[2]
+
+
+def test_format_refresh_report_failures_reported():
+    lines = format_refresh_report({
+        "status": "fetch_failed", "detail": "ConnectionError: 403",
+        "extra_stats": {"correct_score": "no_mapping",
+                        "round_avg": "fetch_failed"},
+    })
+    assert "gagal" in lines[0] and "403" in lines[0]
+    assert "belum terpetakan" in lines[1]
+    assert "gagal fetch" in lines[2]

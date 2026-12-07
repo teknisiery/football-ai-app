@@ -7,6 +7,61 @@ import re
 
 from services.resource_registry import ResourceRegistry
 from services.league_profile import update_league_profile
+from services.league_stats_fetcher import refresh_league_profile
+
+# Kunci session_state form editor. Wajib dibersihkan saat ganti liga /
+# setelah refresh: number_input ber-key tetap akan menampilkan nilai
+# session lama dan menimpa nilai profil terbaru bila tidak dibersihkan.
+EDITOR_STATE_KEYS = [
+    "edit_avg", "edit_over25", "edit_btts", "edit_under35",
+    "edit_home_win", "edit_draw", "edit_away_win",
+    "edit_home_avg_goals", "edit_away_avg_goals",
+    "edit_prev_round_avg_goals", "edit_last_round_avg_goals",
+    "edit_total_matches", "parsed_score_counts", "paste_score_dist",
+]
+
+
+def clear_editor_state(state) -> None:
+    """Bersihkan nilai form editor liga dari session_state."""
+    for key in list(state.keys()):
+        if key in EDITOR_STATE_KEYS or key.startswith("edit_comb_"):
+            state.pop(key, None)
+
+
+def format_refresh_report(result: dict) -> list:
+    """Baris laporan hasil refresh satu liga, apa adanya per sumber."""
+    status = result.get("status")
+    if status in ("refreshed", "added"):
+        main = (f"statistik utama terupdate ({result.get('total_matches')} "
+                f"match, avg gol {result.get('league_avg_goals')})")
+    elif status == "unchanged":
+        main = f"statistik utama sudah terbaru ({result.get('total_matches')} match)"
+    elif status == "no_mapping":
+        main = "statistik utama belum terpetakan di makeyourstats"
+    else:
+        main = f"statistik utama gagal ({result.get('detail', 'error')})"
+    lines = [f"Utama: {main}"]
+    extra = result.get("extra_stats") or {}
+    cs = extra.get("correct_score")
+    if cs == "updated":
+        lines.append(
+            f"Correct Score: terupdate dari futbol24 "
+            f"({extra.get('cs_total')} match, teratas {extra.get('cs_top')})")
+    elif cs == "no_mapping":
+        lines.append("Correct Score: belum terpetakan di futbol24")
+    elif cs:
+        lines.append("Correct Score: gagal fetch — memakai nilai tersimpan")
+    ra = extra.get("round_avg")
+    if ra == "updated":
+        lines.append(
+            f"Round avg goal: terupdate dari goaloo "
+            f"(last {extra.get('last_round_avg_goals')}, "
+            f"prev {extra.get('prev_round_avg_goals')})")
+    elif ra == "no_mapping":
+        lines.append("Round avg goal: belum terpetakan di goaloo")
+    elif ra:
+        lines.append("Round avg goal: gagal fetch — memakai nilai tersimpan")
+    return lines
 
 
 def parse_score_distribution_text(raw_text: str, total_matches: int = 0) -> dict:
@@ -74,11 +129,30 @@ def render_league_editor(db_storage, session):
         profil_league = profil_league.sort_values('league_name', ascending=True)
         league_options = [f"[{int(row['league_code'])}] {row['league_name']}" for _, row in profil_league.iterrows()]
         selected_league_str = st.selectbox("Pilih Liga", league_options, key="edit_league_select")
+        dropdown_code = int(selected_league_str.split(']')[0].replace('[', ''))
 
-        if st.button("📂 Load Data Liga"):
-            selected_code = int(selected_league_str.split(']')[0].replace('[', ''))
-            st.session_state['edit_league_code'] = selected_code
-            st.rerun()
+        col_load, col_refresh = st.columns(2)
+        with col_load:
+            if st.button("📂 Load Data Liga"):
+                clear_editor_state(st.session_state)
+                st.session_state['edit_league_code'] = dropdown_code
+                st.rerun()
+        with col_refresh:
+            if st.button("🔄 Refresh Liga Ini"):
+                # Refresh satu liga terpilih kapan pun, tanpa upload match:
+                # statistik utama + Correct Score + prev/last round.
+                with st.spinner("Me-refresh statistik liga ini..."):
+                    _result = refresh_league_profile(
+                        db_storage, dropdown_code, session)
+                st.session_state['league_refresh_report'] = (dropdown_code, _result)
+                clear_editor_state(st.session_state)
+                st.session_state['edit_league_code'] = dropdown_code
+                st.rerun()
+
+        _report = st.session_state.get('league_refresh_report')
+        if _report and _report[0] == dropdown_code:
+            for _line in format_refresh_report(_report[1]):
+                st.caption(f"🔄 {_line}")
 
         if 'edit_league_code' not in st.session_state or st.session_state['edit_league_code'] is None:
             st.info("Pilih liga dari dropdown, lalu klik 'Load Data Liga' untuk mengedit.")
@@ -262,6 +336,7 @@ def render_league_editor(db_storage, session):
                         'totalgol_ht': int(ht_total),
                     }
                     update_league_profile(db_storage, selected_code, match_data, session)
+                    clear_editor_state(st.session_state)
                     st.success("Statistik liga berhasil diperbarui.")
                     st.rerun()
 
