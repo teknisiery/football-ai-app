@@ -9,7 +9,7 @@ import pytest
 
 from services.league_stats_fetcher import (
     extract_stats_from_html, to_profile_row, refresh_league_profile,
-    load_league_sources,
+    load_league_sources, fetch_league_stats, fetch_league_stats_api,
 )
 from services.storage import LocalStorageProvider
 from services.resource_registry import ResourceRegistry
@@ -58,6 +58,19 @@ class FakeSession:
 
     def invalidate_league_profile_cache(self):
         self.invalidated = True
+
+
+@pytest.fixture(autouse=True)
+def _stub_extra_stats(monkeypatch):
+    """Extra-stats (futbol24/goaloo) di-stub agar test tidak menyentuh
+    jaringan; test khusus extra-stats menimpanya dengan pencatat panggilan."""
+    monkeypatch.setattr(
+        "services.league_extra_stats_fetcher.refresh_league_extra_stats",
+        lambda storage, league_code, session=None: {
+            "correct_score": "updated", "round_avg": "updated",
+            "cs_total": 100, "cs_top": "1-1 12.0%",
+            "last_round_avg_goals": 2.5, "prev_round_avg_goals": 2.4,
+            "detail": "stub"})
 
 
 def _provider_with_profile(tmp: Path):
@@ -220,3 +233,142 @@ class TestRefresh:
         # A-League Men (175)
         assert sources["175"]["makeyourstats_id"] == 1356
         assert sources["175"]["country"] == "Australia"
+
+
+class _FakeResponse:
+    def __init__(self, payload=None, text="", status=200):
+        self._payload = payload
+        self.text = text
+        self.status_code = status
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
+
+    def json(self):
+        return self._payload
+
+
+class _FakeHttpSession:
+    """Sesi HTTP palsu: respons ditentukan dari URL (api vs halaman)."""
+
+    def __init__(self, api_response=None, page_response=None):
+        self.headers = {}
+        self.api_response = api_response
+        self.page_response = page_response
+        self.calls = []
+
+    def get(self, url, headers=None, timeout=None):
+        self.calls.append((url, headers or {}))
+        if "api.makeyourstats.com" in url:
+            if isinstance(self.api_response, Exception):
+                raise self.api_response
+            return self.api_response
+        if isinstance(self.page_response, Exception):
+            raise self.page_response
+        return self.page_response
+
+
+API_PAYLOAD = {
+    "id": 743, "name": "Liga MX", "season_name": "2026/2027",
+    "country": {"name": "Mexico"},
+    "stats": {"total_games": 161, "avg_goals": 2.93,
+              "home_avg_goals": 1.52, "away_avg_goals": 1.40,
+              "home_win": 38, "draw": 27, "away_win": 35,
+              "btts": 58, "o25": 52, "o35": 33},
+}
+
+
+class TestApiFetch:
+    def test_api_stats_mapping(self):
+        sess = _FakeHttpSession(api_response=_FakeResponse(API_PAYLOAD))
+        st = fetch_league_stats_api(743, session=sess)
+        assert st["total_games"] == 161
+        assert st["_league_name"] == "Liga MX"
+        assert st["_source"] == "api"
+        url, headers = sess.calls[0]
+        assert url.endswith("/api/v2/leagues/743")
+        assert headers.get("accesstoken")
+        assert headers.get("referer") == "https://makeyourstats.com/"
+        row = to_profile_row(st)
+        assert row["total_matches"] == 161
+        assert row["league_avg_goals"] == 2.93
+        assert row["league_over25_pct"] == pytest.approx(0.52)
+        assert row["league_under35_pct"] == pytest.approx(0.67)
+
+    def test_fetch_prefers_api_over_scrape(self):
+        sess = _FakeHttpSession(
+            api_response=_FakeResponse(API_PAYLOAD),
+            page_response=_FakeResponse(text=FALLBACK_HTML))
+        st = fetch_league_stats(
+            "https://makeyourstats.com/football/league/mexico/liga-mx/743",
+            session=sess)
+        assert st["total_games"] == 161  # dari API, bukan scrape (251)
+        assert len(sess.calls) == 1
+
+    def test_fetch_falls_back_to_scrape_when_api_fails(self):
+        sess = _FakeHttpSession(
+            api_response=_FakeResponse(status=403),
+            page_response=_FakeResponse(text=FALLBACK_HTML))
+        st = fetch_league_stats(
+            "https://makeyourstats.com/football/league/paraguay/division-1/755",
+            session=sess)
+        assert st["total_games"] == 251
+
+    def test_fetch_raises_with_both_errors(self):
+        sess = _FakeHttpSession(
+            api_response=_FakeResponse(status=500),
+            page_response=_FakeResponse(status=403))
+        with pytest.raises(RuntimeError, match="API makeyourstats gagal"):
+            fetch_league_stats(
+                "https://makeyourstats.com/football/league/mexico/liga-mx/743",
+                session=sess)
+
+
+class TestExtraStatsDecoupled:
+    """Perbaikan 2026-12-07: extra-stats tetap jalan meski statistik
+    utama gagal / liga belum terpetakan di makeyourstats."""
+
+    def _recorder(self, monkeypatch):
+        calls = []
+
+        def _fake(storage, league_code, session=None):
+            calls.append(league_code)
+            return {"correct_score": "updated", "round_avg": "updated",
+                    "cs_total": 100, "cs_top": "1-1 12.0%",
+                    "last_round_avg_goals": 2.5,
+                    "prev_round_avg_goals": 2.4, "detail": "ok"}
+
+        monkeypatch.setattr(
+            "services.league_extra_stats_fetcher.refresh_league_extra_stats",
+            _fake)
+        return calls
+
+    def test_extra_runs_when_main_fetch_fails(self, tmp_path, monkeypatch):
+        prov = _provider_with_profile(tmp_path)
+        calls = self._recorder(monkeypatch)
+
+        def _boom(url):
+            raise ConnectionError("403 Forbidden")
+
+        monkeypatch.setattr(
+            "services.league_stats_fetcher.fetch_league_stats", _boom)
+        mapping = {"11539": {"makeyourstats_url": "https://example.invalid/x",
+                             "league_name": "Liga BetPlay"}}
+        mp = tmp_path / "map.json"
+        mp.write_text(json.dumps(mapping))
+        res = refresh_league_profile(prov, 11539, FakeSession(), mapping_file=mp)
+        assert res["status"] == "fetch_failed"
+        assert calls == [11539]
+        assert res["extra_stats"]["correct_score"] == "updated"
+        assert res["extra_stats"]["round_avg"] == "updated"
+
+    def test_extra_runs_when_no_mapping(self, tmp_path, monkeypatch):
+        prov = _provider_with_profile(tmp_path)
+        calls = self._recorder(monkeypatch)
+        mp = tmp_path / "map.json"
+        mp.write_text(json.dumps({}))
+        res = refresh_league_profile(prov, 11539, FakeSession(), mapping_file=mp)
+        assert res["status"] == "no_mapping"
+        assert calls == [11539]
+        assert res["extra_stats"]["correct_score"] == "updated"

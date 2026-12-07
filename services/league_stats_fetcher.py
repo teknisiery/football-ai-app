@@ -6,15 +6,19 @@ match. Fitur ini mengambil Overall Stats liga dari makeyourstats saat
 upload match, lalu memperbarui profil liga — jadi editor manual tidak lagi
 wajib disentuh.
 
-Cara kerja (terverifikasi 2026-12-04):
+Cara kerja (diperbarui 2026-12-07):
+- Jalur utama: API makeyourstats — GET https://api.makeyourstats.com/
+  api/v2/leagues/<id-numerik> dengan header accesstoken (UUID acak) +
+  referer. Respons JSON memuat dict "stats" dengan kunci yang sama
+  seperti Overall Stats halaman liga (total_games, avg_goals, o25, o35,
+  btts, home_win, draw, away_win, home_avg_goals, away_avg_goals).
+- Scrape halaman liga (Nuxt SSR __NUXT_DATA__) kini membalas 403
+  Forbidden (terverifikasi 2026-12-07 dari VM dan dari Streamlit),
+  jadi scrape hanya fallback bila API gagal.
 - URL liga: https://makeyourstats.com/football/league/<negara>/<slug>/<id-numerik>
-- Halaman di-render server-side (Nuxt SSR); data ada di __NUXT_DATA__
-  (format devalue) — bisa di-parse dengan requests + json, tanpa JavaScript.
-  Fallback: regex pada HTML yang di-render.
 - Pemetaan kode liga Sofascore -> URL makeyourstats ada di
   league_sources.json (dibangun sekali dari direktori /leagues, 2234 liga).
-- Tidak ada API publik (401/404), jadi scraping HTML adalah jalurnya.
-  robots.txt tidak melarang halaman liga.
+- robots.txt tidak melarang halaman liga.
 
 Keamanan/gagal-aman (non-blocking):
 - Timeout 30 detik (konsisten P0-5). Kegagalan apa pun (tidak ada pemetaan,
@@ -24,6 +28,7 @@ Keamanan/gagal-aman (non-blocking):
 import json
 import re
 import unicodedata
+import uuid
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -40,6 +45,7 @@ MYS_HEADERS = {
                   "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"
 }
 MAPPING_FILE = BASE_DIR / "league_sources.json"
+MYS_API_BASE = "https://api.makeyourstats.com/api/v2"
 
 # Kunci statistik mentah makeyourstats -> kolom profil_league.csv.
 FIELD_MAP = {
@@ -171,12 +177,59 @@ def to_profile_row(stats: Dict[str, Any]) -> Dict[str, Any]:
     return row
 
 
-def fetch_league_stats(url: str, session: Optional[requests.Session] = None) -> Dict[str, Any]:
-    """Fetch + parse Overall Stats satu liga dari URL makeyourstats."""
+def fetch_league_stats_api(league_id: int,
+                           session: Optional[requests.Session] = None) -> Dict[str, Any]:
+    """Fetch Overall Stats liga dari API makeyourstats.
+
+    GET /api/v2/leagues/<id> butuh header accesstoken (UUID acak) +
+    referer makeyourstats. Dict "stats" pada respons memakai kunci yang
+    sama dengan Overall Stats halaman liga, jadi to_profile_row berlaku
+    apa adanya. Melempar exception bila HTTP gagal atau stats kosong."""
     s = session or requests.Session()
-    s.headers.update(MYS_HEADERS)
-    r = s.get(url, timeout=REQUEST_TIMEOUT)
+    headers = dict(MYS_HEADERS)
+    headers["accesstoken"] = str(uuid.uuid4())
+    headers["referer"] = MYS_BASE + "/"
+    r = s.get(f"{MYS_API_BASE}/leagues/{int(league_id)}",
+              headers=headers, timeout=REQUEST_TIMEOUT)
     r.raise_for_status()
+    data = r.json()
+    stats = data.get("stats") if isinstance(data, dict) else None
+    if not isinstance(stats, dict) or not stats:
+        raise ValueError("respons API makeyourstats tanpa stats liga")
+    st = dict(stats)
+    st["_league_name"] = data.get("name")
+    st["_league_id"] = data.get("id", league_id)
+    st["_season"] = data.get("season_name")
+    country = data.get("country")
+    st["_country"] = country.get("name") if isinstance(country, dict) else None
+    st["_source"] = "api"
+    return st
+
+
+def fetch_league_stats(url: str, session: Optional[requests.Session] = None) -> Dict[str, Any]:
+    """Fetch + parse Overall Stats satu liga dari URL makeyourstats.
+
+    Jalur utama API (id numerik diambil dari ujung URL); scrape halaman
+    liga hanya fallback karena kini membalas 403. Bila keduanya gagal,
+    exception scrape yang diteruskan ke pemanggil."""
+    s = session or requests.Session()
+    m = re.search(r"/(\d+)/?$", url or "")
+    api_error = None
+    if m:
+        try:
+            return fetch_league_stats_api(int(m.group(1)), session=s)
+        except Exception as exc:
+            api_error = exc  # lanjut ke fallback scrape di bawah
+    s.headers.update(MYS_HEADERS)
+    try:
+        r = s.get(url, timeout=REQUEST_TIMEOUT)
+        r.raise_for_status()
+    except Exception as exc:
+        if api_error is not None:
+            raise RuntimeError(
+                f"API makeyourstats gagal ({api_error}); "
+                f"scrape halaman liga gagal ({exc})") from exc
+        raise
     return extract_stats_from_html(r.text)
 
 
@@ -232,6 +285,9 @@ def refresh_league_profile(storage, league_code, session=None,
     Setelah statistik utama, Correct Score (futbol24) dan round avg goal
     (goaloo) ikut di-refresh lewat refresh_league_extra_stats; hasilnya
     ada di kunci 'extra_stats' (gagal-aman, tidak memblokir prediksi).
+    Extra-stats TETAP dicoba meski statistik utama gagal / liga belum
+    terpetakan di makeyourstats — kegagalan satu sumber tidak boleh
+    membatalkan sumber lain (perbaikan 2026-12-07).
 
     Mengembalikan dict status: 'refreshed' | 'added' | 'unchanged' |
     'no_league_code' | 'no_mapping' | 'fetch_failed' (+ 'detail' bila ada).
@@ -243,34 +299,43 @@ def refresh_league_profile(storage, league_code, session=None,
     except (TypeError, ValueError):
         return {"status": "no_league_code"}
 
+    def _with_extra(result: Dict[str, Any]) -> Dict[str, Any]:
+        # Statistik tambahan (Correct Score futbol24 + round avg goal
+        # goaloo) — selalu dicoba, apa pun hasil statistik utama.
+        # Gagal-aman: refresh_league_extra_stats tidak pernah raise.
+        from services.league_extra_stats_fetcher import refresh_league_extra_stats
+        result["extra_stats"] = refresh_league_extra_stats(
+            storage, league_code, session)
+        return result
+
     sources = load_league_sources(mapping_file)
     entry = sources.get(str(league_code))
     if not entry or not entry.get("makeyourstats_url"):
-        return {"status": "no_mapping", "league_code": league_code}
+        return _with_extra({"status": "no_mapping", "league_code": league_code})
 
     try:
         stats = fetch_league_stats(entry["makeyourstats_url"])
         row = to_profile_row(stats)
     except Exception as exc:  # network / HTTP / parse — jangan blokir prediksi
-        return {"status": "fetch_failed", "league_code": league_code,
-                "detail": f"{type(exc).__name__}: {exc}"}
+        return _with_extra({"status": "fetch_failed", "league_code": league_code,
+                            "detail": f"{type(exc).__name__}: {exc}"})
 
     # Hanya kolom yang berhasil di-fetch yang di-update.
     row = {k: v for k, v in row.items() if v is not None}
     if not row:
-        return {"status": "fetch_failed", "league_code": league_code,
-                "detail": "tidak ada statistik yang berhasil di-parse"}
+        return _with_extra({"status": "fetch_failed", "league_code": league_code,
+                            "detail": "tidak ada statistik yang berhasil di-parse"})
 
     from services.resource_registry import ResourceRegistry
     from services.threshold_service import DEFAULT_EV_OVER, DEFAULT_EV_UNDER
 
     if not storage.exists(ResourceRegistry.LEAGUE_PROFILE):
-        return {"status": "fetch_failed", "league_code": league_code,
-                "detail": "profil liga tidak ditemukan di storage"}
+        return _with_extra({"status": "fetch_failed", "league_code": league_code,
+                            "detail": "profil liga tidak ditemukan di storage"})
     profile_df = storage.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
     if profile_df is None or profile_df.empty or "league_code" not in profile_df.columns:
-        return {"status": "fetch_failed", "league_code": league_code,
-                "detail": "profil liga kosong/rusak"}
+        return _with_extra({"status": "fetch_failed", "league_code": league_code,
+                            "detail": "profil liga kosong/rusak"})
 
     mask = profile_df["league_code"] == league_code
     if mask.any():
@@ -332,9 +397,4 @@ def refresh_league_profile(storage, league_code, session=None,
                   "total_matches": new_row["total_matches"],
                   "league_avg_goals": new_row["league_avg_goals"]}
 
-    # Statistik tambahan (Correct Score futbol24 + round avg goal goaloo).
-    # Gagal-aman: bila sumber ini gagal, profil utama tetap tersimpan dan
-    # prediksi jalan dengan kolom lama + peringatan di UI.
-    from services.league_extra_stats_fetcher import refresh_league_extra_stats
-    result["extra_stats"] = refresh_league_extra_stats(storage, league_code, session)
-    return result
+    return _with_extra(result)
