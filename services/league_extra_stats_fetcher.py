@@ -161,8 +161,15 @@ def _round_avg_goals(matches) -> Tuple[Optional[float], int, int, int]:
     """
     goals = 0
     done = 0
+    countable = 0
     for m in matches:
         ft = m[6] if len(m) > 6 else ""
+        # Match dibatalkan (mis. tim mundur, Lithuania A Lyga 2026: 35
+        # match Cancel) tidak dihitung sebagai match round — kalau
+        # dihitung, tidak ada round yang pernah "lengkap".
+        if "cancel" in str(ft).lower() or (len(m) > 2 and m[2] == -10):
+            continue
+        countable += 1
         if ft and "-" in ft:
             try:
                 h, a = ft.split("-")
@@ -171,8 +178,8 @@ def _round_avg_goals(matches) -> Tuple[Optional[float], int, int, int]:
             except ValueError:
                 pass
     if done == 0:
-        return None, 0, len(matches), 0
-    return goals / done, done, len(matches), goals
+        return None, 0, countable, 0
+    return goals / done, done, countable, goals
 
 
 def fetch_round_avg_goals(

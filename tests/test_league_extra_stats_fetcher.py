@@ -155,6 +155,28 @@ def test_goaloo_single_stage_schedule():
     assert res["prev_round"]["avg_goals"] == 3.0
 
 
+def test_goaloo_cancelled_matches_do_not_block_round():
+    """Tim mundur (Lithuania A Lyga): match Cancel tiap round tidak boleh
+    membuat round tidak pernah lengkap."""
+    def m(mid, dt, ft, status=-1):
+        return [mid, "LTU D1", status, dt, 1, 2, ft, "1-0", "", "", ""]
+    data = {
+        "LeagueInfo": [217, "Lithuania A Lyga", "2026"],
+        "SubLeagueInfo": [[1684, "League", 1, 36, 36, 0, 1, 36, 1, 0, 0]],
+        "ScheduleList": {"sub_1684": {
+            "R_35": [m(i, "2026-11-01 20:00", "3-0") for i in range(4)]
+                    + [m(99, "2026-11-01 20:00", "取消|取消|Cancel", -10)],
+            "R_36": [m(10 + i, "2026-11-08 20:00", "2-1") for i in range(4)]
+                    + [m(98, "2026-11-08 20:00", "取消|取消|Cancel", -10)],
+        }},
+    }
+    res = fetch_round_avg_goals(217, "2026", session=_goaloo_session(data))
+    assert res["last_round"]["round"] == 36
+    assert res["last_round"]["avg_goals"] == 3.0
+    assert res["last_round"]["matches"] == 4
+    assert res["prev_round"]["round"] == 35
+
+
 def test_goaloo_sub_league_name_override():
     """Ettan South: pilih sub-liga 'South', bukan yang match-nya terbaru."""
     data = _goaloo_json()
