@@ -1689,6 +1689,11 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
     today_mask = df_recent['tanggal'] == hari_ini
     total_profit_hari_ini = df_recent.loc[today_mask, 'profit'].sum() if today_mask.any() else 0.0
     st.metric("Total Profit Hari Ini", f"Rp {total_profit_hari_ini:+,.0f}")
+    _ou_bets = df_recent[df_recent['status'] != 'NO BET']
+    _ou_wins = (_ou_bets['status'].astype(str).str.upper()
+                .isin(['FULL WIN', 'HALF WIN'])).sum()
+    st.metric("Taruhan OU (7 Hari)", f"{len(_ou_bets)} (menang {_ou_wins})")
+    st.metric("Total Pertandingan (7 Hari)", f"{len(df_recent)}")
 
     grouped = df_recent.groupby('tanggal')
     tanggal_list = sorted(grouped.groups.keys(), reverse=True)
@@ -1705,7 +1710,7 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
             nama_hari = hari_map[tgl.weekday()]
             label = f"{nama_hari}, {tgl.day} {bulan_map[tgl.month]} {tgl.year}"
 
-        with st.expander(f"{label} - Rp {total_profit_tgl:+,.0f}"):
+        with st.expander(f"{label} - Rp {total_profit_tgl:+,.0f} ({len(group)} pertandingan)"):
             group_sorted = group.sort_values('settlement_dt', ascending=False)
             for _, row in group_sorted.iterrows():
                 home = safe_html(str(row['home_team']))
@@ -2033,6 +2038,12 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                 win_count = (bets_df_7d['result_ah'].astype(str).str.upper().isin(['FULL WIN', 'HALF WIN'])).sum()
                 total_stake = pd.to_numeric(bets_df_7d.get('stake_ah', 0), errors='coerce').fillna(0).sum()
                 st.metric("Total Profit AH (7 Hari)", f"Rp {total_profit:+,.0f}")
+                _today = bets_df_7d[bets_df_7d['tanggal'] == hari_ini]
+                _yday = bets_df_7d[bets_df_7d['tanggal'] == hari_ini - timedelta(days=1)]
+                st.metric("Total Profit Hari Ini",
+                          f"Rp {_today['profit_ah'].sum() if not _today.empty else 0:+,.0f}")
+                st.metric("Total Profit Kemarin",
+                          f"Rp {_yday['profit_ah'].sum() if not _yday.empty else 0:+,.0f}")
                 st.metric("Taruhan AH (7 Hari)", f"{total_bets} (menang {win_count})")
                 if total_stake > 0:
                     st.metric("ROI AH (7 Hari)", f"{total_profit / total_stake * 100:+.1f}%")
@@ -2072,7 +2083,9 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
         else:
             label = pd.Timestamp(tgl).strftime("%A, %d %B %Y")
 
-        with st.expander(f"▼ {label} ({len(group)} pertandingan)"):
+        _day_profit = sum(float(profit_map.get(uid, 0.0))
+                          for uid in group.get('match_uid', []))
+        with st.expander(f"▼ {label} - Rp {_day_profit:+,.0f} ({len(group)} pertandingan)"):
             group_sorted = group.sort_values('settlement_dt', ascending=False)
             for _, row in group_sorted.iterrows():
                 home = safe_html(str(row.get('home_team', '')))
