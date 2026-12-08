@@ -1065,7 +1065,7 @@ def render_pending(session: SessionManager, storage: StorageProvider):
         _hist = storage.load_dataframe(ResourceRegistry.HISTORY)
     except Exception:
         _hist = pd.DataFrame()
-    if not _hist.empty and 'result_ah' in _hist.columns:
+    if not _hist.empty and 'prediction_ah' in _hist.columns:
         for _, _r in _hist.iterrows():
             _pred = str(_r.get('prediction_ah', '')).strip().upper()
             _res = str(_r.get('result_ah', '')).strip().upper()
@@ -1076,6 +1076,18 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                 continue
             if _pred not in ('HOME', 'AWAY') or _stake <= 0:
                 continue
+            if _res not in ('FULL WIN', 'HALF WIN', 'PUSH',
+                            'FULL LOSE', 'HALF LOSE'):
+                # result_ah tidak selalu tersimpan — hitung dari skor FT.
+                try:
+                    _hg = int(_r.get('home_goals'))
+                    _ag = int(_r.get('away_goals'))
+                    _odds = float(_r.get('ah_home_odds' if _pred == 'HOME'
+                                         else 'ah_away_odds'))
+                    _res = settle_ah(_hg, _ag, float(_r.get('ah_line')),
+                                     _pred, _stake, _odds)[1].upper()
+                except (TypeError, ValueError):
+                    continue
             _key = (_pred, round(_line, 2))
             _c = ah_wpl.setdefault(_key, [0, 0, 0])
             if _res in ('FULL WIN', 'HALF WIN'):
