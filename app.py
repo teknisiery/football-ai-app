@@ -1196,7 +1196,7 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                         _dl = round(display_ah_line(ah_line, pred_ah), 2)
                         if _dl in ah_wpl:
                             _w, _p, _l = ah_wpl[_dl]
-                            _wpl_txt = f" | history {_dl:+.2f}: W{_w}/P{_p}/L{_l}"
+                            _wpl_txt = f"(W{_w}/P{_p}/L{_l})"
                     if odds_ah is not None and not pd.isna(odds_ah) and float(odds_ah) > 0:
                         lines.append(f"AH (TARUHAN {pred_ah}{line_txt} @{float(odds_ah):.2f} - Rp{int(float(stake_ah)):,}){_wpl_txt}")
                     else:
