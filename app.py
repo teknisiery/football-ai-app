@@ -1055,6 +1055,32 @@ def render_pending(session: SessionManager, storage: StorageProvider):
     df = db.load_pending()
     if df.empty: st.info("Belum ada data."); return
 
+    # Rekor W/P/L history per display line AH (info segmen di kartu).
+    ah_wpl = {}
+    try:
+        _hist = storage.load_dataframe(ResourceRegistry.HISTORY)
+    except Exception:
+        _hist = pd.DataFrame()
+    if not _hist.empty and 'result_ah' in _hist.columns:
+        for _, _r in _hist.iterrows():
+            _pred = str(_r.get('prediction_ah', '')).strip().upper()
+            _res = str(_r.get('result_ah', '')).strip().upper()
+            try:
+                _stake = float(_r.get('stake_ah', 0) or 0)
+                _line = display_ah_line(float(_r.get('ah_line')), _pred)
+            except (TypeError, ValueError):
+                continue
+            if _pred not in ('HOME', 'AWAY') or _stake <= 0:
+                continue
+            _key = round(_line, 2)
+            _c = ah_wpl.setdefault(_key, [0, 0, 0])
+            if _res in ('FULL WIN', 'HALF WIN'):
+                _c[0] += 1
+            elif _res == 'PUSH':
+                _c[1] += 1
+            elif _res in ('FULL LOSE', 'HALF LOSE'):
+                _c[2] += 1
+
     filter_col = "btts_filter_version"
     legacy_mask = ~df.get(filter_col, pd.Series(index=df.index, dtype=object)).fillna("").astype(str).eq(BTTS_FILTER_VERSION)
     if legacy_mask.any():
@@ -1165,10 +1191,16 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                     # bukan line internal (positif = home memberi voor).
                     # Mis. Broadmeadow menerima +1,25 tampil "+1,25", bukan "-1,25".
                     line_txt = f" {display_ah_line(ah_line, pred_ah):+.2f}" if ah_line is not None and not pd.isna(ah_line) else ""
+                    _wpl_txt = ""
+                    if ah_line is not None and not pd.isna(ah_line):
+                        _dl = round(display_ah_line(ah_line, pred_ah), 2)
+                        if _dl in ah_wpl:
+                            _w, _p, _l = ah_wpl[_dl]
+                            _wpl_txt = f" | history {_dl:+.2f}: W{_w}/P{_p}/L{_l}"
                     if odds_ah is not None and not pd.isna(odds_ah) and float(odds_ah) > 0:
-                        lines.append(f"AH (TARUHAN {pred_ah}{line_txt} @{float(odds_ah):.2f} - Rp{int(float(stake_ah)):,})")
+                        lines.append(f"AH (TARUHAN {pred_ah}{line_txt} @{float(odds_ah):.2f} - Rp{int(float(stake_ah)):,}){_wpl_txt}")
                     else:
-                        lines.append(f"AH (TARUHAN {pred_ah}{line_txt} - Rp{int(float(stake_ah)):,})")
+                        lines.append(f"AH (TARUHAN {pred_ah}{line_txt} - Rp{int(float(stake_ah)):,}){_wpl_txt}")
                 elif pred_ah == 'NO BET':
                     lines.append("AH (NO BET)")
 
