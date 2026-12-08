@@ -65,6 +65,10 @@ from services.pending_service import PendingService
 from services.threshold_service import ThresholdService
 from services.coherence_filter import evaluate_coherence
 from services.ah_decision import decide_ah, settle_ah, display_ah_line
+try:
+    from services.segment_confidence import shadow_confidence
+except ImportError:  # redeploy sebagian
+    shadow_confidence = None
 from services.shadow_predictor import compute_shadow_prediction
 
 # ============================================================
@@ -1186,6 +1190,10 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                     if _okey in ou_wpl:
                         _w, _p, _l = ou_wpl[_okey]
                         _ou_wpl_txt = f"(W{_w}/P{_p}/L{_l})"
+                        _mc = row.get('confidence_ou')
+                        if shadow_confidence and _mc is not None and not pd.isna(_mc):
+                            _sc = shadow_confidence(float(_mc), _w, _p, _l)
+                            _ou_wpl_txt += f" conf segmen {_sc:.0%}"
                     if odds is not None and not pd.isna(odds):
                         lines.append(f"{pred_str} ({rec_str} @{float(odds):.2f} - Rp{int(float(stake_val)):,}){_ou_wpl_txt}")
                     else:
@@ -1233,6 +1241,13 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                         if _dl in ah_wpl:
                             _w, _p, _l = ah_wpl[_dl]
                             _wpl_txt = f"(W{_w}/P{_p}/L{_l})"
+                            _ev = row.get('ev_ah_home' if str(pred_ah).upper() == 'HOME' else 'ev_ah_away')
+                            if (shadow_confidence and _ev is not None and not pd.isna(_ev)
+                                    and odds_ah is not None and not pd.isna(odds_ah)
+                                    and float(odds_ah) > 1):
+                                _mp = min(max((float(_ev) + 1) / float(odds_ah), 0.01), 0.99)
+                                _sc = shadow_confidence(_mp, _w, _p, _l)
+                                _wpl_txt += f" conf segmen {_sc:.0%}"
                     if odds_ah is not None and not pd.isna(odds_ah) and float(odds_ah) > 0:
                         lines.append(f"AH (TARUHAN {pred_ah}{line_txt} @{float(odds_ah):.2f} - Rp{int(float(stake_ah)):,}){_wpl_txt}")
                     else:
