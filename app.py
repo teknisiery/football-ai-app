@@ -1686,6 +1686,7 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
         st.info("Tidak ada data settlement dalam 7 hari terakhir.")
         return
 
+    st.metric("Total Profit OU (7 Hari)", f"Rp {df_recent['profit'].sum():+,.0f}")
     today_mask = df_recent['tanggal'] == hari_ini
     total_profit_hari_ini = df_recent.loc[today_mask, 'profit'].sum() if today_mask.any() else 0.0
     st.metric("Total Profit Hari Ini", f"Rp {total_profit_hari_ini:+,.0f}")
@@ -1694,6 +1695,10 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
                 .isin(['FULL WIN', 'HALF WIN'])).sum()
     st.metric("Taruhan OU (7 Hari)", f"{len(_ou_bets)} (menang {_ou_wins})")
     st.metric("Total Pertandingan (7 Hari)", f"{len(df_recent)}")
+    _ou_stake = pd.to_numeric(_ou_bets.get('stake', 0), errors='coerce').fillna(0).sum()
+    if _ou_stake > 0:
+        st.metric("ROI OU (7 Hari)",
+                  f"{_ou_bets['profit'].sum() / _ou_stake * 100:+.1f}%")
 
     grouped = df_recent.groupby('tanggal')
     tanggal_list = sorted(grouped.groups.keys(), reverse=True)
@@ -2045,6 +2050,9 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                 st.metric("Total Profit Kemarin",
                           f"Rp {_yday['profit_ah'].sum() if not _yday.empty else 0:+,.0f}")
                 st.metric("Taruhan AH (7 Hari)", f"{total_bets} (menang {win_count})")
+                _ah_all_7d = df[(pd.to_datetime(df.get('settlement_time'), errors='coerce').dt.date >= start_date)
+                                & (pd.to_datetime(df.get('settlement_time'), errors='coerce').dt.date <= hari_ini)]
+                st.metric("Total Pertandingan (7 Hari)", f"{len(_ah_all_7d)}")
                 if total_stake > 0:
                     st.metric("ROI AH (7 Hari)", f"{total_profit / total_stake * 100:+.1f}%")
     else:
