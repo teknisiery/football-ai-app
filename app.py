@@ -66,9 +66,10 @@ from services.threshold_service import ThresholdService
 from services.coherence_filter import evaluate_coherence
 from services.ah_decision import decide_ah, settle_ah, display_ah_line
 try:
-    from services.segment_confidence import shadow_confidence
+    from services.segment_confidence import shadow_confidence, segment_rate
 except ImportError:  # redeploy sebagian
     shadow_confidence = None
+    segment_rate = None
 from services.shadow_predictor import compute_shadow_prediction
 
 # ============================================================
@@ -1288,6 +1289,28 @@ def render_pending(session: SessionManager, storage: StorageProvider):
 
                 # Correct Score: taruhan bila stake > 0; bila CS dijeda,
                 # 2 skor teratas tetap tampil sebagai info (tanpa stake).
+                # Bobot tambahan (Ery 2026-12-08): hasil history segmen
+                # AH & OU sejenis match ini menimbang probabilitas CS.
+                _cs_factor = 1.0
+                if segment_rate:
+                    _rates = []
+                    try:
+                        _akey = (str(pred_ah).upper(),
+                                 round(display_ah_line(float(row.get('ah_line')), pred_ah), 2))
+                        if _akey in ah_wpl:
+                            _rates.append(segment_rate(*ah_wpl[_akey]))
+                    except (TypeError, ValueError):
+                        pass
+                    try:
+                        _odir = 'OVER' if pred_str.upper().startswith('OVER') else 'UNDER'
+                        _okey2 = (_odir, round(float(row.get('current_ou')), 2))
+                        if _okey2 in ou_wpl:
+                            _rates.append(segment_rate(*ou_wpl[_okey2]))
+                    except (TypeError, ValueError):
+                        pass
+                    if _rates:
+                        _cs_factor = min(max((sum(_rates) / len(_rates)) / 0.5,
+                                             0.5), 1.5)
                 _cs_info = []
                 for i in range(1, 4):
                     score_str = row.get(f'cs_score_{i}')
@@ -1300,9 +1323,11 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                             _prob_cs = row.get(f'cs_prob_{i}')
                             if _prob_cs is not None and not pd.isna(_prob_cs):
                                 _p = float(_prob_cs)
+                                _pw = min(_p * _cs_factor, 0.99)
                                 _cs_info.append(
-                                    f"{score_str} ({_p:.0%}, @{float(odds_cs):.2f}, "
-                                    f"EV {_p * float(odds_cs) - 1:+.0%})")
+                                    f"{score_str} ({_p:.0%}→{_pw:.0%} bobot AH/OU, "
+                                    f"@{float(odds_cs):.2f}, "
+                                    f"EV {_pw * float(odds_cs) - 1:+.0%})")
                             else:
                                 _cs_info.append(f"{score_str} @{float(odds_cs):.2f}")
                 if _cs_info:
