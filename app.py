@@ -4,6 +4,7 @@
 import streamlit as st
 import pandas as pd
 import numpy as np
+import ast
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -66,10 +67,25 @@ from services.threshold_service import ThresholdService
 from services.coherence_filter import evaluate_coherence
 from services.ah_decision import decide_ah, settle_ah, display_ah_line
 try:
-    from services.segment_confidence import shadow_confidence, segment_rate
+    from services.segment_confidence import (
+        add_result,
+        format_wpl,
+        ou_outcome_score,
+        renormalize_selected_probabilities,
+        segment_rate,
+        shadow_confidence,
+        status_outcome_score,
+        weighted_score_probabilities,
+    )
 except ImportError:  # redeploy sebagian
-    shadow_confidence = None
+    add_result = None
+    format_wpl = None
+    ou_outcome_score = None
+    renormalize_selected_probabilities = None
     segment_rate = None
+    shadow_confidence = None
+    status_outcome_score = None
+    weighted_score_probabilities = None
 from services.shadow_predictor import compute_shadow_prediction
 
 # ============================================================
@@ -111,10 +127,20 @@ class PendingContract:
         # Kartu prediksi lengkap (JSON summary) — agar Pending Manager bisa
         # menampilkan kartu yang sama seperti saat upload (tombol Lihat Kartu).
         "summary_json",
-        "cs_score_1", "cs_odds_1", "cs_stake_1",
-        "cs_score_2", "cs_odds_2", "cs_stake_2",
-        "cs_score_3", "cs_odds_3", "cs_stake_3",
+        "cs_score_1", "cs_odds_1", "cs_stake_1", "cs_prob_1",
+        "cs_score_2", "cs_odds_2", "cs_stake_2", "cs_prob_2",
+        "cs_score_3", "cs_odds_3", "cs_stake_3", "cs_prob_3",
         "cs_profit",
+        # Snapshot shadow segmen saat match disimpan (W/P/L, conf segmen,
+        # probabilitas CS berbobot) — untuk evaluasi prospektif.
+        "segment_snapshot_version", "segment_snapshot_at",
+        "segment_snapshot_source",
+        "ah_segment_key", "ah_segment_w", "ah_segment_p", "ah_segment_l",
+        "ah_segment_rate", "ah_segment_model_prob", "ah_conf_segment",
+        "ou_segment_key", "ou_segment_w", "ou_segment_p", "ou_segment_l",
+        "ou_segment_rate", "ou_segment_model_prob", "ou_conf_segment",
+        "cs_segment_ah_rate", "cs_segment_ou_rate", "cs_segment_factor",
+        "cs_prob_weighted_1", "cs_prob_weighted_2", "cs_prob_weighted_3",
         "prob_1x2_model_home", "prob_1x2_model_draw", "prob_1x2_model_away",
         "prob_1x2_league_home", "prob_1x2_league_draw", "prob_1x2_league_away",
         "prob_1x2_hybrid_home", "prob_1x2_hybrid_draw", "prob_1x2_hybrid_away",
@@ -1054,76 +1080,271 @@ def render_shadow_prediction(summary: dict):
         st.caption("Selisih gol 0 = Draw. Nilai ini adalah fondasi untuk Handicap.")
 
 
+SEGMENT_SNAPSHOT_VERSION = 1
+
+
+def _safe_float(value):
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return None
+    return None if pd.isna(result) else result
+
+
+def compute_segment_wpl(history_df):
+    """Rekor W/P/L history per segmen AH (sisi+garis) dan OU (arah+garis).
+
+    HALF WIN/LOSE dihitung setengah (W0,5+P0,5 / P0,5+L0,5).
+    """
+    ah_wpl = {}
+    ou_wpl = {}
+    if history_df is None or history_df.empty or add_result is None:
+        return ah_wpl, ou_wpl
+
+    if 'prediction_ah' in history_df.columns:
+        for _, hist_row in history_df.iterrows():
+            side = str(hist_row.get('prediction_ah', '')).strip().upper()
+            result = str(hist_row.get('result_ah', '')).strip().upper()
+            stake = _safe_float(hist_row.get('stake_ah')) or 0.0
+            ah_line = _safe_float(hist_row.get('ah_line'))
+            if side not in ('HOME', 'AWAY') or stake <= 0 or ah_line is None:
+                continue
+            if result not in ('FULL WIN', 'HALF WIN', 'PUSH',
+                              'HALF LOSE', 'FULL LOSE'):
+                # result_ah tidak selalu tersimpan — hitung dari skor FT.
+                try:
+                    home_goals = int(hist_row.get('home_goals'))
+                    away_goals = int(hist_row.get('away_goals'))
+                    odds = float(hist_row.get(
+                        'ah_home_odds' if side == 'HOME' else 'ah_away_odds'))
+                    result = settle_ah(
+                        home_goals, away_goals, ah_line, side, stake, odds
+                    )[1].upper()
+                except (TypeError, ValueError):
+                    continue
+            key = (side, round(display_ah_line(ah_line, side), 2))
+            add_result(ah_wpl.setdefault(key, [0.0, 0.0, 0.0]), result)
+
+    if 'prediction' in history_df.columns:
+        profit_calculator = ProfitCalculator()
+        for _, hist_row in history_df.iterrows():
+            prediction = str(hist_row.get('prediction', '')).strip().upper()
+            stake = _safe_float(hist_row.get('stake')) or 0.0
+            ou_line = _safe_float(hist_row.get('current_ou'))
+            direction = ('OVER' if prediction.startswith('OVER') else
+                         'UNDER' if prediction.startswith('UNDER') else None)
+            if direction is None or stake <= 0 or ou_line is None:
+                continue
+            try:
+                status = str(
+                    profit_calculator.calculate(hist_row.to_dict(), 100000)[1]
+                ).upper()
+            except Exception:
+                continue
+            key = (direction, round(ou_line, 2))
+            add_result(ou_wpl.setdefault(key, [0.0, 0.0, 0.0]), status)
+    return ah_wpl, ou_wpl
+
+
+def _parse_score_probs(value):
+    """Parse distribusi skor dari list/tuple atau representasi CSV-nya."""
+    if value is None:
+        return []
+    parsed = value
+    if isinstance(value, str):
+        text = value.strip()
+        if not text or text.lower() == 'nan':
+            return []
+        try:
+            parsed = ast.literal_eval(text)
+        except (SyntaxError, ValueError):
+            return []
+    scores = []
+    try:
+        for item in parsed:
+            home, away, prob = item[:3]
+            scores.append((int(home), int(away), float(prob)))
+    except (TypeError, ValueError):
+        return []
+    return scores
+
+
+def build_segment_snapshot(row, ah_wpl, ou_wpl, score_probs=None,
+                           ah_model_prob=None, source='save'):
+    """Snapshot shadow segmen untuk satu match.
+
+    Nilai dibekukan saat match disimpan (atau saat backfill pertama
+    untuk Pending lama) supaya conf segmen dan probabilitas CS
+    berbobot bisa dievaluasi prospektif setelah settlement. Snapshot
+    tidak mengubah keputusan taruhan apa pun.
+    """
+    if segment_rate is None or shadow_confidence is None:
+        return {}
+
+    snapshot = {
+        'segment_snapshot_version': SEGMENT_SNAPSHOT_VERSION,
+        'segment_snapshot_at': datetime.now(timezone.utc).isoformat(),
+        'segment_snapshot_source': source,
+    }
+
+    # --- Segmen AH: sisi + display line ---
+    ah_side = str(row.get('prediction_ah', '')).strip().upper()
+    ah_line = _safe_float(row.get('ah_line'))
+    ah_rate = None
+    if ah_side in ('HOME', 'AWAY') and ah_line is not None:
+        display_line = round(display_ah_line(ah_line, ah_side), 2)
+        counts = list(ah_wpl.get((ah_side, display_line), [0.0, 0.0, 0.0]))
+        ah_rate = segment_rate(*counts)
+        model_prob = _safe_float(ah_model_prob)
+        if model_prob is None:
+            model_prob = _safe_float(row.get(
+                'p_home_cover' if ah_side == 'HOME' else 'p_away_cover'))
+        if model_prob is None:
+            ev = _safe_float(row.get(
+                'ev_ah_home' if ah_side == 'HOME' else 'ev_ah_away'))
+            odds = _safe_float(row.get(
+                'ah_home_odds' if ah_side == 'HOME' else 'ah_away_odds'))
+            if ev is not None and odds is not None and odds > 1:
+                model_prob = min(max((ev + 1) / odds, 0.01), 0.99)
+        snapshot.update({
+            'ah_segment_key': f"{ah_side} {display_line:+.2f}",
+            'ah_segment_w': counts[0],
+            'ah_segment_p': counts[1],
+            'ah_segment_l': counts[2],
+            'ah_segment_rate': ah_rate,
+            'ah_segment_model_prob': model_prob,
+            'ah_conf_segment': (
+                shadow_confidence(model_prob, *counts)
+                if model_prob is not None else None),
+        })
+
+    # --- Segmen OU: arah + garis ---
+    prediction = str(row.get('prediction', '')).strip().upper()
+    ou_direction = ('OVER' if prediction.startswith('OVER') else
+                    'UNDER' if prediction.startswith('UNDER') else None)
+    ou_line = _safe_float(row.get('current_ou'))
+    ou_rate = None
+    if ou_direction is not None and ou_line is not None:
+        counts = list(ou_wpl.get(
+            (ou_direction, round(ou_line, 2)), [0.0, 0.0, 0.0]))
+        ou_rate = segment_rate(*counts)
+        model_prob = _safe_float(row.get('confidence_ou'))
+        snapshot.update({
+            'ou_segment_key': f"{ou_direction} {ou_line:.2f}",
+            'ou_segment_w': counts[0],
+            'ou_segment_p': counts[1],
+            'ou_segment_l': counts[2],
+            'ou_segment_rate': ou_rate,
+            'ou_segment_model_prob': model_prob,
+            'ou_conf_segment': (
+                shadow_confidence(model_prob, *counts)
+                if model_prob is not None else None),
+        })
+
+    # --- Correct Score berbobot segmen AH/OU, renormalisasi 100% ---
+    rates = [rate for rate in (ah_rate, ou_rate) if rate is not None]
+    base_factor = (
+        min(max((sum(rates) / len(rates)) / 0.5, 0.5), 1.5)
+        if rates else 1.0)
+    snapshot.update({
+        'cs_segment_ah_rate': ah_rate,
+        'cs_segment_ou_rate': ou_rate,
+        'cs_segment_factor': base_factor,
+    })
+
+    scores = _parse_score_probs(
+        score_probs if score_probs is not None else row.get('score_probs'))
+    weighted_by_score = {}
+    if scores and weighted_score_probabilities is not None:
+        ah_outcomes = []
+        ou_outcomes = []
+        ah_odds = _safe_float(row.get(
+            'ah_home_odds' if ah_side == 'HOME' else 'ah_away_odds'))
+        for home_goals, away_goals, _prob in scores:
+            if ah_side in ('HOME', 'AWAY') and ah_line is not None:
+                status = settle_ah(
+                    home_goals, away_goals, ah_line, ah_side, 100.0,
+                    ah_odds if ah_odds and ah_odds > 1 else 2.0)[1]
+                ah_outcomes.append(
+                    status_outcome_score(status)
+                    if status_outcome_score else None)
+            else:
+                ah_outcomes.append(None)
+            ou_outcomes.append(
+                ou_outcome_score(home_goals + away_goals, ou_line, ou_direction)
+                if ou_outcome_score and ou_line is not None else None)
+        weighted = weighted_score_probabilities(
+            scores, ah_rate=ah_rate, ah_outcome_scores=ah_outcomes,
+            ou_rate=ou_rate, ou_outcome_scores=ou_outcomes)
+        weighted_by_score = {(h, a): p for h, a, p in weighted}
+
+    selected_probs = []
+    selected_slots = []
+    for i in range(1, 4):
+        score_text = str(row.get(f'cs_score_{i}', '')).strip()
+        weighted_prob = None
+        if ':' in score_text:
+            try:
+                home_text, away_text = score_text.split(':', 1)
+                weighted_prob = weighted_by_score.get(
+                    (int(home_text), int(away_text)))
+            except ValueError:
+                weighted_prob = None
+        if weighted_prob is not None:
+            snapshot[f'cs_prob_weighted_{i}'] = weighted_prob
+        else:
+            prob = _safe_float(row.get(f'cs_prob_{i}'))
+            if prob is not None:
+                selected_slots.append(i)
+                selected_probs.append(prob)
+            snapshot[f'cs_prob_weighted_{i}'] = None
+    if selected_probs and renormalize_selected_probabilities is not None:
+        # Distribusi lengkap tidak tersedia: renormalisasi skor terpilih
+        # terhadap sisa probabilitas skor lain.
+        renormalized = renormalize_selected_probabilities(
+            selected_probs, base_factor)
+        for slot, prob in zip(selected_slots, renormalized):
+            snapshot[f'cs_prob_weighted_{slot}'] = prob
+    return snapshot
+
+
 def render_pending(session: SessionManager, storage: StorageProvider):
     st.subheader("📋 Pending Manager")
     db = DatabaseManager(storage)
     df = db.load_pending()
     if df.empty: st.info("Belum ada data."); return
 
-    # Rekor W/P/L history per display line AH (info segmen di kartu).
-    ah_wpl = {}
+    # Rekor W/P/L history per segmen spesifik (AH sisi+garis,
+    # OU arah+garis), hasil setengah dihitung setengah.
     try:
         _hist = storage.load_dataframe(ResourceRegistry.HISTORY)
     except Exception:
         _hist = pd.DataFrame()
-    if not _hist.empty and 'prediction_ah' in _hist.columns:
-        for _, _r in _hist.iterrows():
-            _pred = str(_r.get('prediction_ah', '')).strip().upper()
-            _res = str(_r.get('result_ah', '')).strip().upper()
-            try:
-                _stake = float(_r.get('stake_ah', 0) or 0)
-                _line = display_ah_line(float(_r.get('ah_line')), _pred)
-            except (TypeError, ValueError):
-                continue
-            if _pred not in ('HOME', 'AWAY') or _stake <= 0:
-                continue
-            if _res not in ('FULL WIN', 'HALF WIN', 'PUSH',
-                            'FULL LOSE', 'HALF LOSE'):
-                # result_ah tidak selalu tersimpan — hitung dari skor FT.
-                try:
-                    _hg = int(_r.get('home_goals'))
-                    _ag = int(_r.get('away_goals'))
-                    _odds = float(_r.get('ah_home_odds' if _pred == 'HOME'
-                                         else 'ah_away_odds'))
-                    _res = settle_ah(_hg, _ag, float(_r.get('ah_line')),
-                                     _pred, _stake, _odds)[1].upper()
-                except (TypeError, ValueError):
-                    continue
-            _key = (_pred, round(_line, 2))
-            _c = ah_wpl.setdefault(_key, [0, 0, 0])
-            if _res in ('FULL WIN', 'HALF WIN'):
-                _c[0] += 1
-            elif _res == 'PUSH':
-                _c[1] += 1
-            elif _res in ('FULL LOSE', 'HALF LOSE'):
-                _c[2] += 1
+    ah_wpl, ou_wpl = compute_segment_wpl(_hist)
 
-    # Rekor W/P/L history per arah+garis OU.
-    ou_wpl = {}
-    if not _hist.empty and 'prediction' in _hist.columns:
-        _pc = ProfitCalculator()
-        for _, _r in _hist.iterrows():
-            _pred = str(_r.get('prediction', '')).strip().upper()
-            try:
-                _stake = float(_r.get('stake', 0) or 0)
-                _line = float(_r.get('current_ou'))
-            except (TypeError, ValueError):
-                continue
-            _dir = 'OVER' if _pred.startswith('OVER') else (
-                'UNDER' if _pred.startswith('UNDER') else None)
-            if _dir is None or _stake <= 0:
-                continue
-            try:
-                _status = str(_pc.calculate(_r.to_dict(), 100000)[1]).upper()
-            except Exception:
-                continue
-            _c = ou_wpl.setdefault((_dir, round(_line, 2)), [0, 0, 0])
-            if _status in ('FULL WIN', 'HALF WIN'):
-                _c[0] += 1
-            elif _status == 'PUSH':
-                _c[1] += 1
-            elif _status in ('FULL LOSE', 'HALF LOSE'):
-                _c[2] += 1
+    # Snapshot shadow segmen: match baru menyimpannya saat Save Pending.
+    # Pending lama yang belum punya snapshot dibekukan sekali di sini
+    # (source=backfill) agar nilainya tidak berubah mengikuti history.
+    _snapshot_changed = False
+    for _idx in df.index:
+        _version = _safe_float(df.at[_idx, 'segment_snapshot_version']) \
+            if 'segment_snapshot_version' in df.columns else None
+        if _version is not None and _version >= SEGMENT_SNAPSHOT_VERSION:
+            continue
+        _snapshot = build_segment_snapshot(
+            df.loc[_idx].to_dict(), ah_wpl, ou_wpl, source='backfill')
+        if not _snapshot:
+            continue
+        for _col, _value in _snapshot.items():
+            df.at[_idx, _col] = _value
+        _snapshot_changed = True
+    if _snapshot_changed:
+        try:
+            db.save_pending(prioritize_columns(df))
+        except Exception:
+            st.warning(
+                "Snapshot conf segmen belum berhasil disimpan; "
+                "nilai yang tampil dihitung dari history saat ini.")
 
     filter_col = "btts_filter_version"
     legacy_mask = ~df.get(filter_col, pd.Series(index=df.index, dtype=object)).fillna("").astype(str).eq(BTTS_FILTER_VERSION)
@@ -1195,18 +1416,28 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                     else:
                         odds = row.get('current_under_odds')
                     _ou_wpl_txt = ""
-                    _dir = 'OVER' if pred_str.upper().startswith('OVER') else 'UNDER'
-                    try:
-                        _okey = (_dir, round(float(row.get('current_ou')), 2))
-                    except (TypeError, ValueError):
-                        _okey = None
-                    if _okey in ou_wpl:
-                        _w, _p, _l = ou_wpl[_okey]
-                        _ou_wpl_txt = f"(W{_w}/P{_p}/L{_l})"
-                        _mc = row.get('confidence_ou')
-                        if shadow_confidence and _mc is not None and not pd.isna(_mc):
-                            _sc = shadow_confidence(float(_mc), _w, _p, _l)
-                            _ou_wpl_txt += f" conf segmen {_sc:.0%}"
+                    _ou_counts = [
+                        _safe_float(row.get('ou_segment_w')),
+                        _safe_float(row.get('ou_segment_p')),
+                        _safe_float(row.get('ou_segment_l')),
+                    ]
+                    _ou_conf = _safe_float(row.get('ou_conf_segment'))
+                    if any(value is None for value in _ou_counts):
+                        _dir = 'OVER' if pred_str.upper().startswith('OVER') else 'UNDER'
+                        try:
+                            _okey = (_dir, round(float(row.get('current_ou')), 2))
+                        except (TypeError, ValueError):
+                            _okey = None
+                        _ou_counts = list(ou_wpl.get(_okey, [])) if _okey else []
+                        _mc = _safe_float(row.get('confidence_ou'))
+                        _ou_conf = (
+                            shadow_confidence(_mc, *_ou_counts)
+                            if shadow_confidence and _mc is not None
+                            and len(_ou_counts) == 3 else None)
+                    if len(_ou_counts) == 3 and format_wpl:
+                        _ou_wpl_txt = f"({format_wpl(*_ou_counts)})"
+                        if _ou_conf is not None:
+                            _ou_wpl_txt += f" conf segmen {_ou_conf:.0%}"
                     if odds is not None and not pd.isna(odds):
                         lines.append(f"{pred_str} ({rec_str} @{float(odds):.2f} - Rp{int(float(stake_val)):,}){_ou_wpl_txt}")
                     else:
@@ -1249,18 +1480,28 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                     # Mis. Broadmeadow menerima +1,25 tampil "+1,25", bukan "-1,25".
                     line_txt = f" {display_ah_line(ah_line, pred_ah):+.2f}" if ah_line is not None and not pd.isna(ah_line) else ""
                     _wpl_txt = ""
-                    if ah_line is not None and not pd.isna(ah_line):
-                        _dl = (str(pred_ah).upper(), round(display_ah_line(ah_line, pred_ah), 2))
-                        if _dl in ah_wpl:
-                            _w, _p, _l = ah_wpl[_dl]
-                            _wpl_txt = f"(W{_w}/P{_p}/L{_l})"
-                            _ev = row.get('ev_ah_home' if str(pred_ah).upper() == 'HOME' else 'ev_ah_away')
-                            if (shadow_confidence and _ev is not None and not pd.isna(_ev)
-                                    and odds_ah is not None and not pd.isna(odds_ah)
-                                    and float(odds_ah) > 1):
-                                _mp = min(max((float(_ev) + 1) / float(odds_ah), 0.01), 0.99)
-                                _sc = shadow_confidence(_mp, _w, _p, _l)
-                                _wpl_txt += f" conf segmen {_sc:.0%}"
+                    _ah_counts = [
+                        _safe_float(row.get('ah_segment_w')),
+                        _safe_float(row.get('ah_segment_p')),
+                        _safe_float(row.get('ah_segment_l')),
+                    ]
+                    _ah_conf = _safe_float(row.get('ah_conf_segment'))
+                    if any(value is None for value in _ah_counts):
+                        _ah_counts = []
+                        if ah_line is not None and not pd.isna(ah_line):
+                            _dl = (str(pred_ah).upper(), round(display_ah_line(ah_line, pred_ah), 2))
+                            _ah_counts = list(ah_wpl.get(_dl, []))
+                            _ev = _safe_float(row.get('ev_ah_home' if str(pred_ah).upper() == 'HOME' else 'ev_ah_away'))
+                            _odds = _safe_float(odds_ah)
+                            if (shadow_confidence and _ev is not None
+                                    and _odds is not None and _odds > 1
+                                    and len(_ah_counts) == 3):
+                                _mp = min(max((_ev + 1) / _odds, 0.01), 0.99)
+                                _ah_conf = shadow_confidence(_mp, *_ah_counts)
+                    if len(_ah_counts) == 3 and format_wpl:
+                        _wpl_txt = f"({format_wpl(*_ah_counts)})"
+                        if _ah_conf is not None:
+                            _wpl_txt += f" conf segmen {_ah_conf:.0%}"
                     if odds_ah is not None and not pd.isna(odds_ah) and float(odds_ah) > 0:
                         lines.append(f"AH (TARUHAN {pred_ah}{line_txt} @{float(odds_ah):.2f} - Rp{int(float(stake_ah)):,}){_wpl_txt}")
                     else:
@@ -1289,28 +1530,9 @@ def render_pending(session: SessionManager, storage: StorageProvider):
 
                 # Correct Score: taruhan bila stake > 0; bila CS dijeda,
                 # 2 skor teratas tetap tampil sebagai info (tanpa stake).
-                # Bobot tambahan (Ery 2026-12-08): hasil history segmen
-                # AH & OU sejenis match ini menimbang probabilitas CS.
-                _cs_factor = 1.0
-                if segment_rate:
-                    _rates = []
-                    try:
-                        _akey = (str(pred_ah).upper(),
-                                 round(display_ah_line(float(row.get('ah_line')), pred_ah), 2))
-                        if _akey in ah_wpl:
-                            _rates.append(segment_rate(*ah_wpl[_akey]))
-                    except (TypeError, ValueError):
-                        pass
-                    try:
-                        _odir = 'OVER' if pred_str.upper().startswith('OVER') else 'UNDER'
-                        _okey2 = (_odir, round(float(row.get('current_ou')), 2))
-                        if _okey2 in ou_wpl:
-                            _rates.append(segment_rate(*ou_wpl[_okey2]))
-                    except (TypeError, ValueError):
-                        pass
-                    if _rates:
-                        _cs_factor = min(max((sum(_rates) / len(_rates)) / 0.5,
-                                             0.5), 1.5)
+                # Probabilitas berbobot diambil dari snapshot segmen
+                # AH/OU yang dibekukan saat match disimpan/backfill dan
+                # sudah direnormalisasi ke total distribusi 100%.
                 _cs_info = []
                 for i in range(1, 4):
                     score_str = row.get(f'cs_score_{i}')
@@ -1320,12 +1542,14 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                         if stake_cs is not None and float(stake_cs) > 0:
                             lines.append(f"CS{i} (TARUHAN CS {score_str} @{float(odds_cs):.2f} - Rp{int(float(stake_cs)):,})")
                         else:
-                            _prob_cs = row.get(f'cs_prob_{i}')
-                            if _prob_cs is not None and not pd.isna(_prob_cs):
-                                _p = float(_prob_cs)
-                                _pw = min(_p * _cs_factor, 0.99)
+                            _prob_cs = _safe_float(row.get(f'cs_prob_{i}'))
+                            if _prob_cs is not None:
+                                _pw = _safe_float(
+                                    row.get(f'cs_prob_weighted_{i}'))
+                                if _pw is None:
+                                    _pw = _prob_cs
                                 _cs_info.append(
-                                    f"{score_str} ({_p:.0%}→{_pw:.0%} bobot AH/OU, "
+                                    f"{score_str} ({_prob_cs:.0%}→{_pw:.0%} bobot AH/OU, "
                                     f"@{float(odds_cs):.2f}, "
                                     f"EV {_pw * float(odds_cs) - 1:+.0%})")
                             else:
@@ -3315,6 +3539,21 @@ def main():
 
                     db = DatabaseManager(db_storage)
                     existing_hist = db.load_history()
+                    # Snapshot shadow segmen dibekukan dari history saat
+                    # match disimpan, sebelum match ini masuk Pending.
+                    _ah_wpl, _ou_wpl = compute_segment_wpl(existing_hist)
+                    _ah_model_prob = summary.get(
+                        'p_home_cover'
+                        if str(row.get('prediction_ah', '')).upper() == 'HOME'
+                        else 'p_away_cover')
+                    row.update(build_segment_snapshot(
+                        row, _ah_wpl, _ou_wpl,
+                        score_probs=(
+                            prediction_payload.get('score_probs')
+                            if isinstance(prediction_payload, dict)
+                            else getattr(prediction_payload, 'score_probs', None)),
+                        ah_model_prob=_ah_model_prob,
+                        source='save'))
                     if not existing_hist.empty and 'match_uid' in existing_hist.columns:
                         if row['match_uid'] in existing_hist['match_uid'].values:
                             st.warning("Pertandingan ini sudah ada di History.")

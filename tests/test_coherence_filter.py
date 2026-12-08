@@ -93,7 +93,10 @@ def test_strong_market_bias_is_warning_not_veto():
     )
     assert vetoed == set(), f"seharusnya tidak ada veto, dapat: {reason}"
     assert any("Strong Market Bias toward HOME" in w for w in warnings)
-    assert any("Strong Market Bias toward AWAY" in w for w in warnings)
+    # Away pasar 0,17 vs liga 0,30: selisihnya negatif, jadi pasar
+    # menjauhi away — tidak boleh dilabeli bias KE away.
+    assert not any("Strong Market Bias toward AWAY" in w for w in warnings)
+    assert not any("Strong Market Bias toward DRAW" in w for w in warnings)
 
 
 def test_math_impossibility_vetoes_ou_and_btts_only():

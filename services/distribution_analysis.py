@@ -256,7 +256,10 @@ def enrich_1x2_analysis(
     diff = {k: round(market[k] - league[k], 4) for k in ['home', 'draw', 'away']}
     flags = []
     for k in ['home', 'draw', 'away']:
-        if abs(diff[k]) > 0.10:
+        # Hanya selisih positif yang berarti pasar condong KE sisi itu.
+        # Selisih negatif besar berarti pasar menjauhi sisi tersebut,
+        # bukan "bias toward" sisi itu.
+        if diff[k] > 0.10:
             flags.append(f"Strong Market Bias toward {k.upper()}")
 
     return {
