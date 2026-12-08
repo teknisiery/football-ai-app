@@ -1072,7 +1072,7 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                 continue
             if _pred not in ('HOME', 'AWAY') or _stake <= 0:
                 continue
-            _key = round(_line, 2)
+            _key = (_pred, round(_line, 2))
             _c = ah_wpl.setdefault(_key, [0, 0, 0])
             if _res in ('FULL WIN', 'HALF WIN'):
                 _c[0] += 1
@@ -1229,7 +1229,7 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                     line_txt = f" {display_ah_line(ah_line, pred_ah):+.2f}" if ah_line is not None and not pd.isna(ah_line) else ""
                     _wpl_txt = ""
                     if ah_line is not None and not pd.isna(ah_line):
-                        _dl = round(display_ah_line(ah_line, pred_ah), 2)
+                        _dl = (str(pred_ah).upper(), round(display_ah_line(ah_line, pred_ah), 2))
                         if _dl in ah_wpl:
                             _w, _p, _l = ah_wpl[_dl]
                             _wpl_txt = f"(W{_w}/P{_p}/L{_l})"
