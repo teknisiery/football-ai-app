@@ -1081,6 +1081,33 @@ def render_pending(session: SessionManager, storage: StorageProvider):
             elif _res in ('FULL LOSE', 'HALF LOSE'):
                 _c[2] += 1
 
+    # Rekor W/P/L history per arah+garis OU.
+    ou_wpl = {}
+    if not _hist.empty and 'prediction' in _hist.columns:
+        _pc = ProfitCalculator()
+        for _, _r in _hist.iterrows():
+            _pred = str(_r.get('prediction', '')).strip().upper()
+            try:
+                _stake = float(_r.get('stake', 0) or 0)
+                _line = float(_r.get('current_ou'))
+            except (TypeError, ValueError):
+                continue
+            _dir = 'OVER' if _pred.startswith('OVER') else (
+                'UNDER' if _pred.startswith('UNDER') else None)
+            if _dir is None or _stake <= 0:
+                continue
+            try:
+                _status = str(_pc.calculate(_r.to_dict(), 100000)[1]).upper()
+            except Exception:
+                continue
+            _c = ou_wpl.setdefault((_dir, round(_line, 2)), [0, 0, 0])
+            if _status in ('FULL WIN', 'HALF WIN'):
+                _c[0] += 1
+            elif _status == 'PUSH':
+                _c[1] += 1
+            elif _status in ('FULL LOSE', 'HALF LOSE'):
+                _c[2] += 1
+
     filter_col = "btts_filter_version"
     legacy_mask = ~df.get(filter_col, pd.Series(index=df.index, dtype=object)).fillna("").astype(str).eq(BTTS_FILTER_VERSION)
     if legacy_mask.any():
@@ -1150,10 +1177,19 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                         odds = row.get('current_over_odds')
                     else:
                         odds = row.get('current_under_odds')
+                    _ou_wpl_txt = ""
+                    _dir = 'OVER' if pred_str.upper().startswith('OVER') else 'UNDER'
+                    try:
+                        _okey = (_dir, round(float(row.get('current_ou')), 2))
+                    except (TypeError, ValueError):
+                        _okey = None
+                    if _okey in ou_wpl:
+                        _w, _p, _l = ou_wpl[_okey]
+                        _ou_wpl_txt = f"(W{_w}/P{_p}/L{_l})"
                     if odds is not None and not pd.isna(odds):
-                        lines.append(f"{pred_str} ({rec_str} @{float(odds):.2f} - Rp{int(float(stake_val)):,})")
+                        lines.append(f"{pred_str} ({rec_str} @{float(odds):.2f} - Rp{int(float(stake_val)):,}){_ou_wpl_txt}")
                     else:
-                        lines.append(f"{pred_str} ({rec_str} - Rp{int(float(stake_val)):,})")
+                        lines.append(f"{pred_str} ({rec_str} - Rp{int(float(stake_val)):,}){_ou_wpl_txt}")
                 elif pred_str:
                     lines.append(f"{pred_str} (NO BET)")
 
