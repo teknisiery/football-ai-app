@@ -646,6 +646,7 @@ def run_analysis(session: SessionManager, storage: StorageProvider, predictor: P
     try:
         st.session_state.pop("_manual_btts_yes", None)
         st.session_state.pop("_manual_btts_no", None)
+        st.session_state.pop("_manual_btts_odds", None)
     except Exception:
         pass
     df = session.uploaded_df.copy()
@@ -3178,434 +3179,450 @@ def main():
 
     st.title(f"⚽ {APP_TITLE}")
 
-    if session.uploaded_file is None:
-        render_upload_section(session)
-    else:
-        st.markdown(f"**📤 {safe_html(session.uploaded_file.name)}**")
-        if st.button("🔄 Ganti File"):
-            session.reset_upload_and_prediction()
-            st.rerun()
+    # Home lengkap sejak aplikasi dibuka: semua tab langsung tersedia
+    # tanpa upload CSV. Upload dan prediksi baru ada di tab pertama.
+    summary = None
+    tab_shadow, tab1, tab2, tab2_5, tab_ah, tab_ou, tab2_6, tab3, tab4, tab5, tab6, tab7, tab8, tab9 = st.tabs([
+        "🆕 Prediksi Baru",
+        "📋 Pending", "📝 Settlement", "🎯 1X2",
+        "🎯 AH", "📈 OU",
+        "🤝 BTTS", "🎯 Correct Score", "📜 History", "🧠 Learning",
+        "🗄️ Database", "📋 Trans Log", "🐞 Debug", "📊 Perf"
+    ], on_change="rerun", key="main_tabs")
 
-        if predictor is None:
-            st.warning("Model tidak ditemukan. Silakan latih model di tab Learning atau pastikan model.pkl tersedia.")
-        else:
-            if session.analysis_needed:
-                session.analysis_needed = False
-                with st.spinner("Menganalisis..."):
-                    run_analysis(session, db_storage, predictor)
-                st.rerun()
-
-            if not session.get_prediction_state().processed:
-                if st.button("🚀 ANALYZE MATCH", type="primary"):
-                    run_analysis(session, db_storage, predictor)
-                    st.rerun()
-
-        if session.get_prediction_state().processed:
-            st.markdown("---")
-            combined_file = st.file_uploader("📊 Upload Odds 1X2 & Correct Score (CSV)", type=["csv"], key="combined_odds")
-            if combined_file:
-                try:
-                    combined_bytes = combined_file.getvalue()
-                    combined_sig = (combined_file.name, len(combined_bytes), hash(combined_bytes))
-                    combined_changed = st.session_state.get("_combined_odds_sig") != combined_sig
-
-                    if combined_changed:
-                        ps = session.get_prediction_state()
-                        match_uid = (
-                            ps.prediction_dataframe.iloc[0]['match_uid']
-                            if ps.prediction_dataframe is not None and not ps.prediction_dataframe.empty
-                            else None
-                        )
-                        combined = process_combined_odds(combined_bytes, match_uid, db_storage)
-                        st.session_state["_combined_odds_cache"] = combined
-                        st.session_state["_combined_odds_sig"] = combined_sig
-                    else:
-                        combined = st.session_state.get("_combined_odds_cache", {})
-
-                    if combined.get('open_1x2'):
-                        session.uploaded_open_1x2 = combined['open_1x2']
-                    else:
-                        session.uploaded_open_1x2 = None
-                    if combined.get('1x2'):
-                        session.uploaded_odds_1x2 = combined['1x2']
-                        if combined_changed:
-                            st.success("Odds 1X2 berhasil diunggah.")
-                    if combined.get('cs'):
-                        session.uploaded_odds = combined['cs']
-                        if combined_changed:
-                            st.success("Odds Correct Score berhasil diunggah.")
-                    if combined.get('ah'):
-                        session.ah_odds = combined['ah']
-                    else:
-                        session.ah_odds = None
-                    if combined.get('btts'):
-                        session.btts_odds = combined['btts']
-                    else:
-                        session.btts_odds = None
-                except Exception as e:
-                    st.error(f"Gagal membaca file odds: {e}")
-                    session.uploaded_odds = None
-                    session.uploaded_odds_1x2 = None
-                    session.uploaded_open_1x2 = None
-                    session.ah_odds = None
-                    session.btts_odds = None
+    if tab_shadow.open:
+        with tab_shadow:
+            if session.uploaded_file is None:
+                render_upload_section(session)
             else:
-                session.uploaded_odds = None
-                session.uploaded_odds_1x2 = None
-                session.uploaded_open_1x2 = None
-                session.ah_odds = None
-                session.btts_odds = None
-
-            # Input manual odds BTTS (bila file CS tidak punya BTTS): user
-            # memasukkan odds Yes/No dari bursanya, agar EV BTTS bisa dihitung.
-            # Fair odds aplikasi (dari probabilitas model) ditampilkan sebagai
-            # pembanding — bila odds bursa > fair odds, EV positif.
-            # Blok ini jalan tiap rerun SETELAH odds dari file diterapkan,
-            # supaya input manual tidak tertimpa oleh penetapan file.
-            if not session.btts_odds:
-                _pr = session.get_prediction_state().prediction_result or {}
-                _pb = _pr.get('prob_btts')
-                if _pb and 0 < _pb < 1:
-                    _fair_yes = 1.0 / _pb
-                    _fair_no = 1.0 / (1.0 - _pb)
-                    st.caption(
-                        f"📊 BTTS tidak ada di file. Fair odds aplikasi (model, prob BTTS {_pb:.0%}): "
-                        f"Yes {_fair_yes:.2f} / No {_fair_no:.2f}. "
-                        f"Masukkan odds BTTS dari bursa Anda agar EV bisa dihitung."
-                    )
-                else:
-                    st.caption("📊 BTTS tidak ada di file. Masukkan odds BTTS dari bursa Anda agar EV bisa dihitung.")
-                _c_yes, _c_no = st.columns(2)
-                with _c_yes:
-                    _man_yes = st.number_input(
-                        "Odds BTTS Yes (bursa)", min_value=0.0, value=0.0,
-                        step=0.01, key="_manual_btts_yes",
-                    )
-                with _c_no:
-                    _man_no = st.number_input(
-                        "Odds BTTS No (bursa)", min_value=0.0, value=0.0,
-                        step=0.01, key="_manual_btts_no",
-                    )
-                if _man_yes and _man_yes > 1 and _man_no and _man_no > 1:
-                    session.btts_odds = {
-                        'current_yes': float(_man_yes), 'current_no': float(_man_no),
-                        'open_yes': float(_man_yes), 'open_no': float(_man_no),
-                    }
-
-            summary = get_match_prediction_summary(session, db_storage)
-            if summary:
-                # Status auto-refresh statistik liga (makeyourstats).
-                _rs = session.state.league_refresh_status
-                if _rs:
-                    _st = _rs.get("status")
-                    _nm = _rs.get("league_name") or f"liga {_rs.get('league_code')}"
-                    if _st in ("refreshed", "added"):
-                        _verb = "ditambahkan" if _st == "added" else "diperbarui"
-                        st.success(
-                            f"🔄 Statistik {_nm} {_verb} otomatis dari makeyourstats "
-                            f"({ _rs.get('total_matches')} match, avg gol "
-                            f"{_rs.get('league_avg_goals')}).")
-                    elif _st == "unchanged":
-                        st.caption(
-                            f"🔄 Statistik {_nm} sudah terbaru "
-                            f"({ _rs.get('total_matches')} match).")
-                    elif _st == "no_mapping":
-                        st.warning(
-                            "🔄 Liga ini belum terpetakan ke makeyourstats — "
-                            "prediksi memakai statistik liga tersimpan. "
-                            "Tambahkan pemetaannya di league_sources.json.")
-                    elif _st == "fetch_failed":
-                        st.warning(
-                            "🔄 Gagal mengambil statistik liga terbaru "
-                            f"({_rs.get('detail', 'error')}) — prediksi memakai "
-                            "statistik liga tersimpan.")
-                    # Status statistik tambahan (Correct Score futbol24 +
-                    # round avg goal goaloo) — gagal-aman, tidak blokir prediksi.
-                    _xs = _rs.get("extra_stats") or {}
-                    if _xs:
-                        _cs = _xs.get("correct_score")
-                        _ra = _xs.get("round_avg")
-                        if _cs == "updated" and _ra == "updated":
-                            st.caption(
-                                "🔄 Correct Score diperbarui dari futbol24 "
-                                f"({_xs.get('cs_total')} match, teratas "
-                                f"{_xs.get('cs_top')}); round avg goal diperbarui "
-                                f"dari goaloo (last "
-                                f"{_xs.get('last_round_avg_goals')}, prev "
-                                f"{_xs.get('prev_round_avg_goals')}).")
-                        elif _cs == "updated" or _ra == "updated":
-                            _parts = []
-                            if _cs == "updated":
-                                _parts.append(
-                                    f"Correct Score diperbarui dari futbol24 "
-                                    f"({_xs.get('cs_total')} match)")
-                            if _ra == "updated":
-                                _parts.append(
-                                    f"round avg goal diperbarui dari goaloo "
-                                    f"(last {_xs.get('last_round_avg_goals')}, "
-                                    f"prev {_xs.get('prev_round_avg_goals')})")
-                            st.caption("🔄 " + "; ".join(_parts) + ".")
-                            _missing = []
-                            if _cs == "no_mapping":
-                                _missing.append("Correct Score (futbol24)")
-                            elif _cs == "fetch_failed":
-                                _missing.append("Correct Score (gagal fetch)")
-                            if _ra == "no_mapping":
-                                _missing.append("round avg goal (goaloo)")
-                            elif _ra == "fetch_failed":
-                                _missing.append("round avg goal (gagal fetch)")
-                            if _missing:
-                                st.caption(
-                                    "ℹ️ Tidak diperbarui: "
-                                    + ", ".join(_missing)
-                                    + " — memakai nilai tersimpan.")
-                        else:
-                            st.caption(
-                                "ℹ️ Correct Score & round avg goal tidak "
-                                "diperbarui (" + str(_xs.get("detail", "")) + ") "
-                                "— memakai nilai tersimpan.")
-                render_prediction_card(summary)
-                if st.button("💾 Save Pending"):
-                    ps = session.get_prediction_state()
-                    row = ps.prediction_dataframe.iloc[0].to_dict()
-                    prediction_payload = ps.prediction_result or {}
-                    serialized = serialize_prediction(prediction_payload)
-                    row.update(serialized)
-                    # PPG dari file unggahan (opsional)
-                    if 'home_ppg_all' in session.uploaded_df.columns:
-                        row['home_ppg_all'] = session.uploaded_df.iloc[0].get('home_ppg_all')
-                    if 'away_ppg_all' in session.uploaded_df.columns:
-                        row['away_ppg_all'] = session.uploaded_df.iloc[0].get('away_ppg_all')
-                    if 'home_ppg_last5' in session.uploaded_df.columns:
-                        row['home_ppg_last5'] = session.uploaded_df.iloc[0].get('home_ppg_last5')
-                    if 'away_ppg_last5' in session.uploaded_df.columns:
-                        row['away_ppg_last5'] = session.uploaded_df.iloc[0].get('away_ppg_last5')
-                    kickoff_raw = session.uploaded_df['kickoff_time'].iloc[0] if 'kickoff_time' in session.uploaded_df.columns else datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                    kickoff_clean = normalize_kickoff(kickoff_raw)
-                    row['kickoff_time'] = kickoff_clean
-                    row['match_uid'] = f"{summary['home']}|{summary['away']}|{kickoff_clean}"
-                    row['prediction_status'] = 'PENDING'
-                    row['home_team'] = summary['home']
-                    row['away_team'] = summary['away']
-                    row['prediction'] = f"{summary['ou_pred']} {summary['ou_line']}"
-                    row['recommendation'] = summary['recommendation']
-                    row['stake'] = summary['stake']
-                    for col in EXPECTED_FEATURES + ['league_name']:
-                        if col not in row: row[col] = np.nan
-
-                    cs_recs = summary.get('cs_recommendations')
-                    _top3_prob = {(int(s[0]), int(s[1])): s[2]
-                                  for s in (summary.get('top3_scores') or [])
-                                  if len(s) >= 3 and s[2] is not None}
-                    if cs_recs:
-                        for i, rec in enumerate(cs_recs):
-                            row[f'cs_score_{i+1}'] = f"{rec[0]}:{rec[1]}"
-                            row[f'cs_odds_{i+1}'] = rec[2]
-                            # Probabilitas model skor ini — ditampilkan
-                            # sebagai persentase + EV di kartu Pending.
-                            row[f'cs_prob_{i+1}'] = _top3_prob.get(
-                                (int(rec[0]), int(rec[1])))
-                            odds = rec[2]
-                            # CS DIJEDA: skor + odds tetap disimpan sebagai
-                            # data pembelajaran, tapi stake = 0 (tanpa taruhan).
-                            row[f'cs_stake_{i+1}'] = (round_stake(200000.0 / (odds - 1)) if odds > 1 else 0) if CS_BETTING_ENABLED else 0.0
-                        # R1 (2026-12-05): CS kini maksimal 2 skor — slot
-                        # ke-3 dikosongkan eksplisit supaya tidak ada sisa
-                        # dari baris/DataFrame sebelumnya.
-                        for i in range(len(cs_recs) + 1, 4):
-                            row[f'cs_score_{i}'] = None
-                            row[f'cs_odds_{i}'] = None
-                            row[f'cs_stake_{i}'] = None
-                            row[f'cs_prob_{i}'] = None
-                    else:
-                        for i in range(1, 4):
-                            row[f'cs_score_{i}'] = None
-                            row[f'cs_odds_{i}'] = None
-                            row[f'cs_stake_{i}'] = None
-                            row[f'cs_prob_{i}'] = None
-
-                    # Simpan data 1X2
-                    if summary.get('prob_1x2_model'):
-                        row['prob_1x2_model_home'] = summary['prob_1x2_model'].get('home')
-                        row['prob_1x2_model_draw'] = summary['prob_1x2_model'].get('draw')
-                        row['prob_1x2_model_away'] = summary['prob_1x2_model'].get('away')
-                    if summary.get('prob_1x2_league'):
-                        row['prob_1x2_league_home'] = summary['prob_1x2_league'].get('home')
-                        row['prob_1x2_league_draw'] = summary['prob_1x2_league'].get('draw')
-                        row['prob_1x2_league_away'] = summary['prob_1x2_league'].get('away')
-                    if summary.get('prob_1x2_hybrid_final') or summary.get('prob_1x2_hybrid'):
-                        hybrid = summary['prob_1x2_hybrid_final'] or summary['prob_1x2_hybrid']
-                        row['prob_1x2_hybrid_home'] = hybrid.get('home')
-                        row['prob_1x2_hybrid_draw'] = hybrid.get('draw')
-                        row['prob_1x2_hybrid_away'] = hybrid.get('away')
-                    if summary.get('fair_odds_1x2'):
-                        row['fair_odds_1x2_home'] = summary['fair_odds_1x2'].get('home')
-                        row['fair_odds_1x2_draw'] = summary['fair_odds_1x2'].get('draw')
-                        row['fair_odds_1x2_away'] = summary['fair_odds_1x2'].get('away')
-                    if summary.get('market_odds_1x2'):
-                        row['market_odds_1x2_home'] = summary['market_odds_1x2'].get('home')
-                        row['market_odds_1x2_draw'] = summary['market_odds_1x2'].get('draw')
-                        row['market_odds_1x2_away'] = summary['market_odds_1x2'].get('away')
-                    if summary.get('open_odds_1x2'):
-                        row['open_odds_1x2_home'] = summary['open_odds_1x2'].get('home')
-                        row['open_odds_1x2_draw'] = summary['open_odds_1x2'].get('draw')
-                        row['open_odds_1x2_away'] = summary['open_odds_1x2'].get('away')
-
-                    row['ev_1x2_home'] = summary.get('ev_1x2_home')
-                    row['ev_1x2_draw'] = summary.get('ev_1x2_draw')
-                    row['ev_1x2_away'] = summary.get('ev_1x2_away')
-                    row['prediction_1x2'] = summary.get('prediction_1x2')
-                    row['stake_1x2'] = summary.get('stake_1x2', 0)
-                    # Alasan veto coherence (mis. 1X2 vs top-3 CS) — disimpan
-                    # agar Pending Manager bisa menampilkan keterangan.
-                    row['coherence_reason'] = summary.get('coherence_reason')
-                    # Asian Handicap — pasar sisi pengganti 1X2.
-                    row['prediction_ah'] = summary.get('prediction_ah')
-                    row['stake_ah'] = summary.get('stake_ah', 0)
-                    row['ah_line'] = summary.get('ah_line')
-                    row['ah_voor'] = summary.get('ah_voor')
-                    row['ev_ah_home'] = summary.get('ev_ah_home')
-                    row['ev_ah_away'] = summary.get('ev_ah_away')
-                    row['ah_home_odds'] = summary.get('ah_home_odds')
-                    row['ah_away_odds'] = summary.get('ah_away_odds')
-                    # Kartu prediksi lengkap (JSON) — agar Pending Manager bisa
-                    # menampilkan kartu yang sama seperti saat upload.
-                    row['summary_json'] = summary_to_json(summary)
-
-                    # Simpan data BTTS
-                    row['prob_btts'] = summary.get('prob_btts')
-                    row['recommendation_btts'] = summary.get('recommendation_btts')
-                    row['stake_btts'] = summary.get('stake_btts', 0)
-                    row['market_odds_btts_yes'] = summary.get('market_odds_btts_yes')
-                    row['market_odds_btts_no'] = summary.get('market_odds_btts_no')
-                    row['fair_odds_btts_yes'] = summary.get('fair_odds_btts_yes')
-                    row['fair_odds_btts_no'] = summary.get('fair_odds_btts_no')
-                    row['ev_btts_yes'] = summary.get('ev_btts_yes')
-                    row['ev_btts_no'] = summary.get('ev_btts_no')
-                    row['recommendation_btts_raw'] = row.get('recommendation_btts')
-                    row['stake_btts_raw'] = row.get('stake_btts', 0)
-                    row['btts_filter_version'] = summary.get('btts_filter_version', BTTS_FILTER_VERSION)
-                    row['btts_filter_reason'] = summary.get('btts_filter_reason')
-                    row['btts_filtered'] = summary.get('btts_filtered', False)
-                    row = normalize_btts_record(row)
-
-                    # BTTS odds
-                    if session.btts_odds:
-                        row['open_btts_yes'] = session.btts_odds.get('open_yes')
-                        row['open_btts_no'] = session.btts_odds.get('open_no')
-                        row['current_btts_yes'] = session.btts_odds.get('current_yes')
-                        row['current_btts_no'] = session.btts_odds.get('current_no')
-                    # AH odds
-                    if session.ah_odds:
-                        row['open_ah_line'] = session.ah_odds.get('open_line')
-                        row['open_ah_home'] = session.ah_odds.get('open_home')
-                        row['open_ah_away'] = session.ah_odds.get('open_away')
-                        row['current_ah_line'] = session.ah_odds.get('current_line')
-                        row['current_ah_home'] = session.ah_odds.get('current_home')
-                        row['current_ah_away'] = session.ah_odds.get('current_away')
-                    # Movements
-                    btts_mv = summary.get('btts_movement', {})
-                    row['btts_movement_yes'] = btts_mv.get('yes', 0.0)
-                    row['btts_movement_no'] = btts_mv.get('no', 0.0)
-                    ah_mv = summary.get('ah_movement', {})
-                    row['ah_movement_line'] = ah_mv.get('line', 0.0)
-                    row['ah_movement_home'] = ah_mv.get('home', 0.0)
-                    row['ah_movement_away'] = ah_mv.get('away', 0.0)
-
-                    # --- Shadow prediction data ---
-                    shadow_data = summary.get('shadow_prediction', {})
-                    if shadow_data and 'error' not in shadow_data:
-                        row['shadow_prob_over'] = shadow_data.get('shadow_prob_over')
-                        row['shadow_prob_under'] = shadow_data.get('shadow_prob_under')
-                        row['shadow_prob_home'] = shadow_data.get('shadow_prob_home')
-                        row['shadow_prob_draw'] = shadow_data.get('shadow_prob_draw')
-                        row['shadow_prob_away'] = shadow_data.get('shadow_prob_away')
-                        row['shadow_prob_btts'] = shadow_data.get('shadow_prob_btts')
-                        goal_diff = shadow_data.get('shadow_goal_diff_distribution')
-                        if goal_diff:
-                            row['shadow_goal_diff_distribution'] = json.dumps(goal_diff) if isinstance(goal_diff, dict) else str(goal_diff)
-                        row['shadow_prob_1x2_home'] = shadow_data.get('shadow_prob_1x2_home')
-                        row['shadow_prob_1x2_draw'] = shadow_data.get('shadow_prob_1x2_draw')
-                        row['shadow_prob_1x2_away'] = shadow_data.get('shadow_prob_1x2_away')
-                        row['shadow_prob_btts_yes'] = shadow_data.get('shadow_prob_btts_yes')
-                        row['shadow_prob_btts_no'] = shadow_data.get('shadow_prob_btts_no')
-                        goal_diff_exact = shadow_data.get('shadow_goal_diff_exact')
-                        if goal_diff_exact:
-                            row['shadow_goal_diff_exact'] = json.dumps(goal_diff_exact) if isinstance(goal_diff_exact, dict) else str(goal_diff_exact)
-                        fusion_weights = shadow_data.get('fusion_weights')
-                        if fusion_weights:
-                            row['fusion_weights'] = json.dumps(fusion_weights) if isinstance(fusion_weights, list) else str(fusion_weights)
-                        row['fusion_version'] = shadow_data.get('fusion_version', '')
-
-                    db = DatabaseManager(db_storage)
-                    existing_hist = db.load_history()
-                    # Snapshot shadow segmen dibekukan dari history saat
-                    # match disimpan, sebelum match ini masuk Pending.
-                    _ah_wpl, _ou_wpl = compute_segment_wpl(existing_hist)
-                    _ah_model_prob = summary.get(
-                        'p_home_cover'
-                        if str(row.get('prediction_ah', '')).upper() == 'HOME'
-                        else 'p_away_cover')
-                    row.update(build_segment_snapshot(
-                        row, _ah_wpl, _ou_wpl,
-                        score_probs=(
-                            prediction_payload.get('score_probs')
-                            if isinstance(prediction_payload, dict)
-                            else getattr(prediction_payload, 'score_probs', None)),
-                        ah_model_prob=_ah_model_prob,
-                        source='save'))
-                    if not existing_hist.empty and 'match_uid' in existing_hist.columns:
-                        if row['match_uid'] in existing_hist['match_uid'].values:
-                            st.warning("Pertandingan ini sudah ada di History.")
-                            st.stop()
-
-                    pend = db.load_pending()
-                    if not pend.empty and row['match_uid'] in pend['match_uid'].values:
-                        st.warning("Pertandingan sudah ada di Pending.")
-                    else:
-                        pend = pd.concat([pend, pd.DataFrame([row])], ignore_index=True)
-                        pend = prioritize_columns(pend)
-                        db.save_pending(pend)
-                        st.success("Disimpan ke Pending!")
+                st.markdown(f"**📤 {safe_html(session.uploaded_file.name)}**")
+                if st.button("🔄 Ganti File"):
+                    for _key in ("_combined_odds_cache", "_combined_odds_sig",
+                                 "_manual_btts_odds", "_manual_btts_yes",
+                                 "_manual_btts_no"):
+                        st.session_state.pop(_key, None)
+                    session.reset_upload_and_prediction()
                     st.rerun()
 
-                tab_shadow, tab1, tab2, tab2_5, tab_ah, tab_ou, tab2_6, tab3, tab4, tab5, tab6, tab7, tab8, tab9 = st.tabs([
-                    "🆕 Prediksi Baru",
-                    "📋 Pending", "📝 Settlement", "🎯 1X2",
-                    "🎯 AH", "📈 OU",
-                    "🤝 BTTS", "🎯 Correct Score", "📜 History", "🧠 Learning",
-                    "🗄️ Database", "📋 Trans Log", "🐞 Debug", "📊 Perf"
-                ], on_change="rerun", key="main_tabs")
+                if predictor is None:
+                    st.warning("Model tidak ditemukan. Silakan latih model di tab Learning atau pastikan model.pkl tersedia.")
+                else:
+                    if session.analysis_needed:
+                        session.analysis_needed = False
+                        with st.spinner("Menganalisis..."):
+                            run_analysis(session, db_storage, predictor)
+                        st.rerun()
 
-                if tab_shadow.open:
-                    with tab_shadow:
-                        render_shadow_prediction(summary)
-                if tab1.open:
-                    with tab1: render_pending(session, db_storage)
-                if tab2.open:
-                    with tab2: render_settlement(session, db_storage)
-                if tab2_5.open:
-                    with tab2_5: render_1x2_history(session, db_storage)
-                if tab_ah.open:
-                    with tab_ah: render_ah_history(session, db_storage)
-                if tab_ou.open:
-                    with tab_ou: render_ou_history(session, db_storage)
-                if tab2_6.open:
-                    with tab2_6: render_btts_history(session, db_storage)
-                if tab3.open:
-                    with tab3: render_cs_history(session, db_storage)
-                if tab4.open:
-                    with tab4: render_history(session, db_storage)
-                if tab5.open:
-                    with tab5: render_learning(session, db_storage)
-                if tab6.open:
-                    with tab6: render_database(session, db_storage)
-                if tab7.open:
-                    with tab7: st.info("Transaction Log")
-                if tab8.open:
-                    with tab8: render_debug(session)
-                if tab9.open:
-                    with tab9: render_performance(session, app_storage, db_storage)
+                    if not session.get_prediction_state().processed:
+                        if st.button("🚀 ANALYZE MATCH", type="primary"):
+                            run_analysis(session, db_storage, predictor)
+                            st.rerun()
+
+                if session.get_prediction_state().processed:
+                    st.markdown("---")
+                    combined_file = st.file_uploader("📊 Upload Odds 1X2 & Correct Score (CSV)", type=["csv"], key="combined_odds")
+                    combined = {}
+                    combined_changed = False
+                    if combined_file:
+                        try:
+                            combined_bytes = combined_file.getvalue()
+                            combined_sig = (combined_file.name, len(combined_bytes), hash(combined_bytes))
+                            combined_changed = st.session_state.get("_combined_odds_sig") != combined_sig
+                            if combined_changed:
+                                ps = session.get_prediction_state()
+                                match_uid = (
+                                    ps.prediction_dataframe.iloc[0]['match_uid']
+                                    if ps.prediction_dataframe is not None and not ps.prediction_dataframe.empty
+                                    else None
+                                )
+                                combined = process_combined_odds(combined_bytes, match_uid, db_storage)
+                                st.session_state["_combined_odds_cache"] = combined
+                                st.session_state["_combined_odds_sig"] = combined_sig
+                            else:
+                                combined = st.session_state.get("_combined_odds_cache", {})
+                        except Exception as e:
+                            st.error(f"Gagal membaca file odds: {e}")
+                            combined = {}
+                            st.session_state.pop("_combined_odds_cache", None)
+                            st.session_state.pop("_combined_odds_sig", None)
+                    elif st.session_state.get("_combined_odds_cache"):
+                        # Widget upload tidak dirender saat tab lain dibuka;
+                        # odds yang sudah diupload tetap dipakai dari cache
+                        # sesi, bukan dihapus hanya karena pindah tab.
+                        combined = st.session_state["_combined_odds_cache"]
+
+                    if combined:
+                        session.uploaded_open_1x2 = combined.get('open_1x2')
+                        session.uploaded_odds_1x2 = combined.get('1x2')
+                        if combined.get('1x2') and combined_changed:
+                            st.success("Odds 1X2 berhasil diunggah.")
+                        session.uploaded_odds = combined.get('cs')
+                        if combined.get('cs') and combined_changed:
+                            st.success("Odds Correct Score berhasil diunggah.")
+                        session.ah_odds = combined.get('ah')
+                        session.btts_odds = combined.get('btts')
+                        if combined.get('btts'):
+                            st.session_state.pop("_manual_btts_odds", None)
+                    else:
+                        session.uploaded_odds = None
+                        session.uploaded_odds_1x2 = None
+                        session.uploaded_open_1x2 = None
+                        session.ah_odds = None
+                        session.btts_odds = None
+
+                    # Input manual odds BTTS (bila file CS tidak punya BTTS): user
+                    # memasukkan odds Yes/No dari bursanya, agar EV BTTS bisa dihitung.
+                    # Fair odds aplikasi (dari probabilitas model) ditampilkan sebagai
+                    # pembanding — bila odds bursa > fair odds, EV positif.
+                    # Blok ini jalan tiap rerun SETELAH odds dari file diterapkan,
+                    # supaya input manual tidak tertimpa oleh penetapan file.
+                    if not session.btts_odds:
+                        _manual_btts = st.session_state.get("_manual_btts_odds")
+                        if _manual_btts:
+                            session.btts_odds = _manual_btts
+                        _pr = session.get_prediction_state().prediction_result or {}
+                        _pb = _pr.get('prob_btts')
+                        if _pb and 0 < _pb < 1:
+                            _fair_yes = 1.0 / _pb
+                            _fair_no = 1.0 / (1.0 - _pb)
+                            st.caption(
+                                f"📊 BTTS tidak ada di file. Fair odds aplikasi (model, prob BTTS {_pb:.0%}): "
+                                f"Yes {_fair_yes:.2f} / No {_fair_no:.2f}. "
+                                f"Masukkan odds BTTS dari bursa Anda agar EV bisa dihitung."
+                            )
+                        else:
+                            st.caption("📊 BTTS tidak ada di file. Masukkan odds BTTS dari bursa Anda agar EV bisa dihitung.")
+                        _c_yes, _c_no = st.columns(2)
+                        with _c_yes:
+                            _man_yes = st.number_input(
+                                "Odds BTTS Yes (bursa)", min_value=0.0,
+                                value=float((_manual_btts or {}).get('current_yes', 0.0)),
+                                step=0.01, key="_manual_btts_yes",
+                            )
+                        with _c_no:
+                            _man_no = st.number_input(
+                                "Odds BTTS No (bursa)", min_value=0.0,
+                                value=float((_manual_btts or {}).get('current_no', 0.0)),
+                                step=0.01, key="_manual_btts_no",
+                            )
+                        if _man_yes and _man_yes > 1 and _man_no and _man_no > 1:
+                            session.btts_odds = {
+                                'current_yes': float(_man_yes), 'current_no': float(_man_no),
+                                'open_yes': float(_man_yes), 'open_no': float(_man_no),
+                            }
+                            st.session_state["_manual_btts_odds"] = session.btts_odds
+
+                    summary = get_match_prediction_summary(session, db_storage)
+                    if summary:
+                        # Status auto-refresh statistik liga (makeyourstats).
+                        _rs = session.state.league_refresh_status
+                        if _rs:
+                            _st = _rs.get("status")
+                            _nm = _rs.get("league_name") or f"liga {_rs.get('league_code')}"
+                            if _st in ("refreshed", "added"):
+                                _verb = "ditambahkan" if _st == "added" else "diperbarui"
+                                st.success(
+                                    f"🔄 Statistik {_nm} {_verb} otomatis dari makeyourstats "
+                                    f"({ _rs.get('total_matches')} match, avg gol "
+                                    f"{_rs.get('league_avg_goals')}).")
+                            elif _st == "unchanged":
+                                st.caption(
+                                    f"🔄 Statistik {_nm} sudah terbaru "
+                                    f"({ _rs.get('total_matches')} match).")
+                            elif _st == "no_mapping":
+                                st.warning(
+                                    "🔄 Liga ini belum terpetakan ke makeyourstats — "
+                                    "prediksi memakai statistik liga tersimpan. "
+                                    "Tambahkan pemetaannya di league_sources.json.")
+                            elif _st == "fetch_failed":
+                                st.warning(
+                                    "🔄 Gagal mengambil statistik liga terbaru "
+                                    f"({_rs.get('detail', 'error')}) — prediksi memakai "
+                                    "statistik liga tersimpan.")
+                            # Status statistik tambahan (Correct Score futbol24 +
+                            # round avg goal goaloo) — gagal-aman, tidak blokir prediksi.
+                            _xs = _rs.get("extra_stats") or {}
+                            if _xs:
+                                _cs = _xs.get("correct_score")
+                                _ra = _xs.get("round_avg")
+                                if _cs == "updated" and _ra == "updated":
+                                    st.caption(
+                                        "🔄 Correct Score diperbarui dari futbol24 "
+                                        f"({_xs.get('cs_total')} match, teratas "
+                                        f"{_xs.get('cs_top')}); round avg goal diperbarui "
+                                        f"dari goaloo (last "
+                                        f"{_xs.get('last_round_avg_goals')}, prev "
+                                        f"{_xs.get('prev_round_avg_goals')}).")
+                                elif _cs == "updated" or _ra == "updated":
+                                    _parts = []
+                                    if _cs == "updated":
+                                        _parts.append(
+                                            f"Correct Score diperbarui dari futbol24 "
+                                            f"({_xs.get('cs_total')} match)")
+                                    if _ra == "updated":
+                                        _parts.append(
+                                            f"round avg goal diperbarui dari goaloo "
+                                            f"(last {_xs.get('last_round_avg_goals')}, "
+                                            f"prev {_xs.get('prev_round_avg_goals')})")
+                                    st.caption("🔄 " + "; ".join(_parts) + ".")
+                                    _missing = []
+                                    if _cs == "no_mapping":
+                                        _missing.append("Correct Score (futbol24)")
+                                    elif _cs == "fetch_failed":
+                                        _missing.append("Correct Score (gagal fetch)")
+                                    if _ra == "no_mapping":
+                                        _missing.append("round avg goal (goaloo)")
+                                    elif _ra == "fetch_failed":
+                                        _missing.append("round avg goal (gagal fetch)")
+                                    if _missing:
+                                        st.caption(
+                                            "ℹ️ Tidak diperbarui: "
+                                            + ", ".join(_missing)
+                                            + " — memakai nilai tersimpan.")
+                                else:
+                                    st.caption(
+                                        "ℹ️ Correct Score & round avg goal tidak "
+                                        "diperbarui (" + str(_xs.get("detail", "")) + ") "
+                                        "— memakai nilai tersimpan.")
+                        render_prediction_card(summary)
+                        if st.button("💾 Save Pending"):
+                            ps = session.get_prediction_state()
+                            row = ps.prediction_dataframe.iloc[0].to_dict()
+                            prediction_payload = ps.prediction_result or {}
+                            serialized = serialize_prediction(prediction_payload)
+                            row.update(serialized)
+                            # PPG dari file unggahan (opsional)
+                            if 'home_ppg_all' in session.uploaded_df.columns:
+                                row['home_ppg_all'] = session.uploaded_df.iloc[0].get('home_ppg_all')
+                            if 'away_ppg_all' in session.uploaded_df.columns:
+                                row['away_ppg_all'] = session.uploaded_df.iloc[0].get('away_ppg_all')
+                            if 'home_ppg_last5' in session.uploaded_df.columns:
+                                row['home_ppg_last5'] = session.uploaded_df.iloc[0].get('home_ppg_last5')
+                            if 'away_ppg_last5' in session.uploaded_df.columns:
+                                row['away_ppg_last5'] = session.uploaded_df.iloc[0].get('away_ppg_last5')
+                            kickoff_raw = session.uploaded_df['kickoff_time'].iloc[0] if 'kickoff_time' in session.uploaded_df.columns else datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                            kickoff_clean = normalize_kickoff(kickoff_raw)
+                            row['kickoff_time'] = kickoff_clean
+                            row['match_uid'] = f"{summary['home']}|{summary['away']}|{kickoff_clean}"
+                            row['prediction_status'] = 'PENDING'
+                            row['home_team'] = summary['home']
+                            row['away_team'] = summary['away']
+                            row['prediction'] = f"{summary['ou_pred']} {summary['ou_line']}"
+                            row['recommendation'] = summary['recommendation']
+                            row['stake'] = summary['stake']
+                            for col in EXPECTED_FEATURES + ['league_name']:
+                                if col not in row: row[col] = np.nan
+
+                            cs_recs = summary.get('cs_recommendations')
+                            _top3_prob = {(int(s[0]), int(s[1])): s[2]
+                                          for s in (summary.get('top3_scores') or [])
+                                          if len(s) >= 3 and s[2] is not None}
+                            if cs_recs:
+                                for i, rec in enumerate(cs_recs):
+                                    row[f'cs_score_{i+1}'] = f"{rec[0]}:{rec[1]}"
+                                    row[f'cs_odds_{i+1}'] = rec[2]
+                                    # Probabilitas model skor ini — ditampilkan
+                                    # sebagai persentase + EV di kartu Pending.
+                                    row[f'cs_prob_{i+1}'] = _top3_prob.get(
+                                        (int(rec[0]), int(rec[1])))
+                                    odds = rec[2]
+                                    # CS DIJEDA: skor + odds tetap disimpan sebagai
+                                    # data pembelajaran, tapi stake = 0 (tanpa taruhan).
+                                    row[f'cs_stake_{i+1}'] = (round_stake(200000.0 / (odds - 1)) if odds > 1 else 0) if CS_BETTING_ENABLED else 0.0
+                                # R1 (2026-12-05): CS kini maksimal 2 skor — slot
+                                # ke-3 dikosongkan eksplisit supaya tidak ada sisa
+                                # dari baris/DataFrame sebelumnya.
+                                for i in range(len(cs_recs) + 1, 4):
+                                    row[f'cs_score_{i}'] = None
+                                    row[f'cs_odds_{i}'] = None
+                                    row[f'cs_stake_{i}'] = None
+                                    row[f'cs_prob_{i}'] = None
+                            else:
+                                for i in range(1, 4):
+                                    row[f'cs_score_{i}'] = None
+                                    row[f'cs_odds_{i}'] = None
+                                    row[f'cs_stake_{i}'] = None
+                                    row[f'cs_prob_{i}'] = None
+
+                            # Simpan data 1X2
+                            if summary.get('prob_1x2_model'):
+                                row['prob_1x2_model_home'] = summary['prob_1x2_model'].get('home')
+                                row['prob_1x2_model_draw'] = summary['prob_1x2_model'].get('draw')
+                                row['prob_1x2_model_away'] = summary['prob_1x2_model'].get('away')
+                            if summary.get('prob_1x2_league'):
+                                row['prob_1x2_league_home'] = summary['prob_1x2_league'].get('home')
+                                row['prob_1x2_league_draw'] = summary['prob_1x2_league'].get('draw')
+                                row['prob_1x2_league_away'] = summary['prob_1x2_league'].get('away')
+                            if summary.get('prob_1x2_hybrid_final') or summary.get('prob_1x2_hybrid'):
+                                hybrid = summary['prob_1x2_hybrid_final'] or summary['prob_1x2_hybrid']
+                                row['prob_1x2_hybrid_home'] = hybrid.get('home')
+                                row['prob_1x2_hybrid_draw'] = hybrid.get('draw')
+                                row['prob_1x2_hybrid_away'] = hybrid.get('away')
+                            if summary.get('fair_odds_1x2'):
+                                row['fair_odds_1x2_home'] = summary['fair_odds_1x2'].get('home')
+                                row['fair_odds_1x2_draw'] = summary['fair_odds_1x2'].get('draw')
+                                row['fair_odds_1x2_away'] = summary['fair_odds_1x2'].get('away')
+                            if summary.get('market_odds_1x2'):
+                                row['market_odds_1x2_home'] = summary['market_odds_1x2'].get('home')
+                                row['market_odds_1x2_draw'] = summary['market_odds_1x2'].get('draw')
+                                row['market_odds_1x2_away'] = summary['market_odds_1x2'].get('away')
+                            if summary.get('open_odds_1x2'):
+                                row['open_odds_1x2_home'] = summary['open_odds_1x2'].get('home')
+                                row['open_odds_1x2_draw'] = summary['open_odds_1x2'].get('draw')
+                                row['open_odds_1x2_away'] = summary['open_odds_1x2'].get('away')
+
+                            row['ev_1x2_home'] = summary.get('ev_1x2_home')
+                            row['ev_1x2_draw'] = summary.get('ev_1x2_draw')
+                            row['ev_1x2_away'] = summary.get('ev_1x2_away')
+                            row['prediction_1x2'] = summary.get('prediction_1x2')
+                            row['stake_1x2'] = summary.get('stake_1x2', 0)
+                            # Alasan veto coherence (mis. 1X2 vs top-3 CS) — disimpan
+                            # agar Pending Manager bisa menampilkan keterangan.
+                            row['coherence_reason'] = summary.get('coherence_reason')
+                            # Asian Handicap — pasar sisi pengganti 1X2.
+                            row['prediction_ah'] = summary.get('prediction_ah')
+                            row['stake_ah'] = summary.get('stake_ah', 0)
+                            row['ah_line'] = summary.get('ah_line')
+                            row['ah_voor'] = summary.get('ah_voor')
+                            row['ev_ah_home'] = summary.get('ev_ah_home')
+                            row['ev_ah_away'] = summary.get('ev_ah_away')
+                            row['ah_home_odds'] = summary.get('ah_home_odds')
+                            row['ah_away_odds'] = summary.get('ah_away_odds')
+                            # Kartu prediksi lengkap (JSON) — agar Pending Manager bisa
+                            # menampilkan kartu yang sama seperti saat upload.
+                            row['summary_json'] = summary_to_json(summary)
+
+                            # Simpan data BTTS
+                            row['prob_btts'] = summary.get('prob_btts')
+                            row['recommendation_btts'] = summary.get('recommendation_btts')
+                            row['stake_btts'] = summary.get('stake_btts', 0)
+                            row['market_odds_btts_yes'] = summary.get('market_odds_btts_yes')
+                            row['market_odds_btts_no'] = summary.get('market_odds_btts_no')
+                            row['fair_odds_btts_yes'] = summary.get('fair_odds_btts_yes')
+                            row['fair_odds_btts_no'] = summary.get('fair_odds_btts_no')
+                            row['ev_btts_yes'] = summary.get('ev_btts_yes')
+                            row['ev_btts_no'] = summary.get('ev_btts_no')
+                            row['recommendation_btts_raw'] = row.get('recommendation_btts')
+                            row['stake_btts_raw'] = row.get('stake_btts', 0)
+                            row['btts_filter_version'] = summary.get('btts_filter_version', BTTS_FILTER_VERSION)
+                            row['btts_filter_reason'] = summary.get('btts_filter_reason')
+                            row['btts_filtered'] = summary.get('btts_filtered', False)
+                            row = normalize_btts_record(row)
+
+                            # BTTS odds
+                            if session.btts_odds:
+                                row['open_btts_yes'] = session.btts_odds.get('open_yes')
+                                row['open_btts_no'] = session.btts_odds.get('open_no')
+                                row['current_btts_yes'] = session.btts_odds.get('current_yes')
+                                row['current_btts_no'] = session.btts_odds.get('current_no')
+                            # AH odds
+                            if session.ah_odds:
+                                row['open_ah_line'] = session.ah_odds.get('open_line')
+                                row['open_ah_home'] = session.ah_odds.get('open_home')
+                                row['open_ah_away'] = session.ah_odds.get('open_away')
+                                row['current_ah_line'] = session.ah_odds.get('current_line')
+                                row['current_ah_home'] = session.ah_odds.get('current_home')
+                                row['current_ah_away'] = session.ah_odds.get('current_away')
+                            # Movements
+                            btts_mv = summary.get('btts_movement', {})
+                            row['btts_movement_yes'] = btts_mv.get('yes', 0.0)
+                            row['btts_movement_no'] = btts_mv.get('no', 0.0)
+                            ah_mv = summary.get('ah_movement', {})
+                            row['ah_movement_line'] = ah_mv.get('line', 0.0)
+                            row['ah_movement_home'] = ah_mv.get('home', 0.0)
+                            row['ah_movement_away'] = ah_mv.get('away', 0.0)
+
+                            # --- Shadow prediction data ---
+                            shadow_data = summary.get('shadow_prediction', {})
+                            if shadow_data and 'error' not in shadow_data:
+                                row['shadow_prob_over'] = shadow_data.get('shadow_prob_over')
+                                row['shadow_prob_under'] = shadow_data.get('shadow_prob_under')
+                                row['shadow_prob_home'] = shadow_data.get('shadow_prob_home')
+                                row['shadow_prob_draw'] = shadow_data.get('shadow_prob_draw')
+                                row['shadow_prob_away'] = shadow_data.get('shadow_prob_away')
+                                row['shadow_prob_btts'] = shadow_data.get('shadow_prob_btts')
+                                goal_diff = shadow_data.get('shadow_goal_diff_distribution')
+                                if goal_diff:
+                                    row['shadow_goal_diff_distribution'] = json.dumps(goal_diff) if isinstance(goal_diff, dict) else str(goal_diff)
+                                row['shadow_prob_1x2_home'] = shadow_data.get('shadow_prob_1x2_home')
+                                row['shadow_prob_1x2_draw'] = shadow_data.get('shadow_prob_1x2_draw')
+                                row['shadow_prob_1x2_away'] = shadow_data.get('shadow_prob_1x2_away')
+                                row['shadow_prob_btts_yes'] = shadow_data.get('shadow_prob_btts_yes')
+                                row['shadow_prob_btts_no'] = shadow_data.get('shadow_prob_btts_no')
+                                goal_diff_exact = shadow_data.get('shadow_goal_diff_exact')
+                                if goal_diff_exact:
+                                    row['shadow_goal_diff_exact'] = json.dumps(goal_diff_exact) if isinstance(goal_diff_exact, dict) else str(goal_diff_exact)
+                                fusion_weights = shadow_data.get('fusion_weights')
+                                if fusion_weights:
+                                    row['fusion_weights'] = json.dumps(fusion_weights) if isinstance(fusion_weights, list) else str(fusion_weights)
+                                row['fusion_version'] = shadow_data.get('fusion_version', '')
+
+                            db = DatabaseManager(db_storage)
+                            existing_hist = db.load_history()
+                            # Snapshot shadow segmen dibekukan dari history saat
+                            # match disimpan, sebelum match ini masuk Pending.
+                            _ah_wpl, _ou_wpl = compute_segment_wpl(existing_hist)
+                            _ah_model_prob = summary.get(
+                                'p_home_cover'
+                                if str(row.get('prediction_ah', '')).upper() == 'HOME'
+                                else 'p_away_cover')
+                            row.update(build_segment_snapshot(
+                                row, _ah_wpl, _ou_wpl,
+                                score_probs=(
+                                    prediction_payload.get('score_probs')
+                                    if isinstance(prediction_payload, dict)
+                                    else getattr(prediction_payload, 'score_probs', None)),
+                                ah_model_prob=_ah_model_prob,
+                                source='save'))
+                            if not existing_hist.empty and 'match_uid' in existing_hist.columns:
+                                if row['match_uid'] in existing_hist['match_uid'].values:
+                                    st.warning("Pertandingan ini sudah ada di History.")
+                                    st.stop()
+
+                            pend = db.load_pending()
+                            if not pend.empty and row['match_uid'] in pend['match_uid'].values:
+                                st.warning("Pertandingan sudah ada di Pending.")
+                            else:
+                                pend = pd.concat([pend, pd.DataFrame([row])], ignore_index=True)
+                                pend = prioritize_columns(pend)
+                                db.save_pending(pend)
+                                st.success("Disimpan ke Pending!")
+                            st.rerun()
+
+            if summary:
+                st.markdown("---")
+                render_shadow_prediction(summary)
+            elif not session.get_prediction_state().processed:
+                st.caption(
+                    "Upload file CSV stats untuk membuat prediksi baru. "
+                    "Tab Pending, Settlement, History, dan tab lain "
+                    "tetap bisa dibuka tanpa upload.")
+    if tab1.open:
+        with tab1: render_pending(session, db_storage)
+    if tab2.open:
+        with tab2: render_settlement(session, db_storage)
+    if tab2_5.open:
+        with tab2_5: render_1x2_history(session, db_storage)
+    if tab_ah.open:
+        with tab_ah: render_ah_history(session, db_storage)
+    if tab_ou.open:
+        with tab_ou: render_ou_history(session, db_storage)
+    if tab2_6.open:
+        with tab2_6: render_btts_history(session, db_storage)
+    if tab3.open:
+        with tab3: render_cs_history(session, db_storage)
+    if tab4.open:
+        with tab4: render_history(session, db_storage)
+    if tab5.open:
+        with tab5: render_learning(session, db_storage)
+    if tab6.open:
+        with tab6: render_database(session, db_storage)
+    if tab7.open:
+        with tab7: st.info("Transaction Log")
+    if tab8.open:
+        with tab8: render_debug(session)
+    if tab9.open:
+        with tab9: render_performance(session, app_storage, db_storage)
 
     if session.get_debug_trace():
         with st.expander("📜 Raw Debug Trace"):
