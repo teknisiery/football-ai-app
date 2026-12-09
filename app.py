@@ -91,6 +91,16 @@ except ImportError:  # redeploy sebagian
     status_outcome_score = None
     weighted_score_probabilities = None
 from services.shadow_predictor import compute_shadow_prediction
+try:
+    from services.market_anchor_shadow import (
+        MARKET_ANCHOR_COLUMNS,
+        compute_market_anchor_shadow,
+        evaluate_market_anchor_shadow,
+    )
+except ImportError:  # redeploy sebagian: shadow market_anchor belum tersedia
+    MARKET_ANCHOR_COLUMNS = []
+    compute_market_anchor_shadow = None
+    evaluate_market_anchor_shadow = None
 
 # ============================================================
 # CONFIGURATION (local overrides)
@@ -189,7 +199,7 @@ class PendingContract:
         "shadow_prob_btts_no",
         "fusion_weights",
         "fusion_version",
-    ]
+    ] + MARKET_ANCHOR_COLUMNS
     @classmethod
     def normalize(cls, df):
         for c in cls.CORE_COLUMNS:
@@ -985,6 +995,22 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
     r['prediction_1x2'] = prediction_1x2
     r['stake_1x2'] = stake_1x2
 
+    # --- Shadow market_anchor (2026-12-09) ---
+    # Probabilitas berjangkar pasar + blend tetap 80% pasar/20% model
+    # disimpan untuk evaluasi prospektif. Shadow saja: tidak mengubah
+    # rekomendasi OU/AH, stake, atau keputusan produksi apa pun.
+    market_anchor_result = None
+    if compute_market_anchor_shadow is not None:
+        try:
+            market_anchor_result = compute_market_anchor_shadow(
+                df, ou_line, over_odds, under_odds,
+                odds_1x2=odds_1x2_dict,
+                ah_decision=ah_decision,
+                score_probs=r.get('score_probs'),
+            )
+        except Exception as e:
+            market_anchor_result = {'error': str(e)}
+
     summary = {
         "home": home, "away": away, "league": safe_html(str(df.get('league_name','Unknown'))),
         "ou_pred": ou_pred, "ou_line": ou_line, "over_odds": over_odds, "under_odds": under_odds,
@@ -1043,6 +1069,7 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
         "coherence_warnings": coherence_warnings,
         # Shadow
         "shadow_prediction": shadow_result,
+        "market_anchor_shadow": market_anchor_result,
     }
     return summary
 
@@ -1172,6 +1199,34 @@ def _parse_score_probs(value):
     except (TypeError, ValueError):
         return []
     return scores
+
+
+def render_market_anchor_shadow(summary: dict):
+    """Tampilkan shadow market_anchor; tidak memengaruhi rekomendasi utama."""
+    ma = summary.get('market_anchor_shadow') or {}
+    if not ma or 'error' in ma:
+        return
+    st.subheader("⚓ Shadow Market Anchor")
+    st.caption(
+        "Pasar sebagai patokan, blend tetap 80% pasar + 20% model. "
+        "Hanya dicatat untuk evaluasi setelah settle; rekomendasi dan "
+        "stake produksi tidak berubah.")
+    cols = st.columns(3)
+    for col, label, prefix in (
+            (cols[0], "Pasar murni", "ma_market"),
+            (cols[1], "Blend xG 20%", "ma_xg20"),
+            (cols[2], "Blend model 20%", "ma_prod20")):
+        with col:
+            st.markdown(f"**{label}**")
+            p_over = ma.get(f"{prefix}_p_over")
+            p_ah_home = ma.get(f"{prefix}_p_ah_home")
+            st.metric("P(Over)", f"{p_over:.1%}" if p_over is not None else "-")
+            st.metric(
+                "P(AH Home cover)",
+                f"{p_ah_home:.1%}" if p_ah_home is not None else "-")
+    st.caption(
+        f"Keputusan shadow xG20: {ma.get('ma_xg20_decision') or '-'} · "
+        f"model20: {ma.get('ma_prod20_decision') or '-'}")
 
 
 def build_segment_snapshot(row, ah_wpl, ou_wpl, score_probs=None,
@@ -3093,6 +3148,49 @@ def render_learning(session: SessionManager, storage: StorageProvider):
             c3.metric("CLV positif", f"{pct_pos:.0f}%")
             st.caption("CLV = odds taruhan / odds penutupan − 1. CLV positif berarti odds yang diambil lebih baik dari close — tanda adanya edge, bahkan sebelum hasil settlement. Isi closing odds saat settlement (0 = tidak ada data).")
 
+    # Shadow market_anchor: dinilai prospektif dari snapshot Save Pending.
+    st.markdown("**Shadow Market Anchor**")
+    if evaluate_market_anchor_shadow is None:
+        st.info("Modul shadow market_anchor belum tersedia.")
+    else:
+        ma_eval = evaluate_market_anchor_shadow(hist)
+        if not ma_eval.get("n"):
+            st.info(
+                "Belum ada match shadow market_anchor yang settle. "
+                "Snapshot mulai tersimpan pada Save Pending berikutnya.")
+        else:
+            labels = {
+                "market": "Pasar murni", "xg": "xG murni",
+                "prod": "Model produksi", "xg20": "Blend xG 20%",
+                "prod20": "Blend model 20%",
+            }
+            rows = []
+            for variant, label in labels.items():
+                values = ma_eval["variants"].get(variant, {})
+                rows.append({
+                    "Varian": label,
+                    "Brier OU": values.get("ou_brier"),
+                    "LogLoss OU": values.get("ou_logloss"),
+                    "Brier AH": values.get("ah_brier"),
+                    "LogLoss AH": values.get("ah_logloss"),
+                    "Brier 1X2": values.get("x12_brier"),
+                    "LogLoss 1X2": values.get("x12_logloss"),
+                })
+            st.caption(
+                f"{ma_eval['n']} match settle. Brier/log-loss lebih kecil "
+                "berarti probabilitas lebih akurat.")
+            st.dataframe(pd.DataFrame(rows), hide_index=True)
+            for prefix, label in (("xg20", "Blend xG 20%"),
+                                  ("prod20", "Blend model 20%")):
+                rec = ma_eval["recommendations"].get(prefix, {})
+                roi = rec.get("roi")
+                st.caption(
+                    f"Rekomendasi shadow {label}: {rec.get('bets', 0)} "
+                    f"taruhan, profit flat Rp100.000 "
+                    f"Rp {rec.get('profit', 0):+,.0f}, ROI "
+                    f"{roi:+.1%}" if roi is not None else
+                    f"Rekomendasi shadow {label}: belum ada taruhan.")
+
 
 def render_database(session: SessionManager, storage: StorageProvider):
     st.subheader("🗄️ Database Monitor")
@@ -3692,6 +3790,13 @@ def main():
                                     row['fusion_weights'] = json.dumps(fusion_weights) if isinstance(fusion_weights, list) else str(fusion_weights)
                                 row['fusion_version'] = shadow_data.get('fusion_version', '')
 
+                            # Snapshot shadow market_anchor dibekukan saat
+                            # Save Pending untuk evaluasi setelah settle.
+                            ma_data = summary.get('market_anchor_shadow') or {}
+                            if ma_data and 'error' not in ma_data:
+                                for _col in MARKET_ANCHOR_COLUMNS:
+                                    row[_col] = ma_data.get(_col)
+
                             db = DatabaseManager(db_storage)
                             existing_hist = db.load_history()
                             # Snapshot shadow segmen dibekukan dari history saat
@@ -3727,6 +3832,7 @@ def main():
             if summary:
                 st.markdown("---")
                 render_shadow_prediction(summary)
+                render_market_anchor_shadow(summary)
             elif not session.get_prediction_state().processed:
                 st.caption(
                     "Upload file CSV stats untuk membuat prediksi baru. "
