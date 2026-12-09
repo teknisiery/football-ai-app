@@ -1961,6 +1961,45 @@ def compute_settlement_totals(history_df, exclude_uids=None):
     }
 
 
+def market_accumulated_profit(history_df, market, baseline=None):
+    """Akumulasi profit satu pasar, definisi sama dengan tab Settlement.
+
+    Baseline 109 match memakai profit backtest baseline_109.json dan
+    baris baseline di history dikecualikan dari live. Tanpa ini tab OU
+    ikut menjumlah profit OU tersimpan lama milik 109 match baseline
+    (-Rp16.000) sehingga akumulasinya selisih dari Settlement, dan tab
+    AH tidak memuat baseline sama sekali (2026-12-09).
+    """
+    if baseline is None:
+        baseline = load_settlement_baseline()
+    base_uids = set(baseline.get("match_uids", [])) if baseline else set()
+    base_profit = (
+        float(baseline.get(market, {}).get("profit", 0.0)) if baseline else 0.0
+    )
+    live = compute_settlement_totals(history_df, exclude_uids=base_uids)
+    return base_profit + live[f"{market}_profit"]
+
+
+def settled_match_count_7d(history_df, today=None):
+    """Jumlah match settle 7 hari terakhir, definisi sama di tab AH/OU.
+
+    Semua baris history dengan settlement_time valid dalam rentang,
+    termasuk match lama yang belum punya prediction_ah. Sebelumnya tab
+    AH hanya menghitung baris ber-prediction_ah (185) sedangkan tab OU
+    menghitung semua match settle (201) untuk periode yang sama.
+    """
+    if history_df is None or history_df.empty:
+        return 0
+    if 'settlement_time' not in history_df.columns:
+        return 0
+    hari_ini = today or datetime.now().date()
+    start_date = hari_ini - timedelta(days=6)
+    tanggal = pd.to_datetime(
+        history_df['settlement_time'], errors='coerce'
+    ).dt.date
+    return int(((tanggal >= start_date) & (tanggal <= hari_ini)).sum())
+
+
 def render_settlement(session: SessionManager, storage: StorageProvider):
     """Tab Settlement: total akumulasi profit AH + OU (2026-12-06).
 
@@ -2025,7 +2064,7 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
     pc = ProfitCalculator()
     raw['profit'] = [pc.calculate(row.to_dict(), 100000)[0] for _, row in raw.iterrows()]
     raw['status'] = [pc.calculate(row.to_dict(), 100000)[1] for _, row in raw.iterrows()]
-    accumulated_profit_ou = pd.to_numeric(raw['profit'], errors='coerce').fillna(0.0).sum()
+    accumulated_profit_ou = market_accumulated_profit(raw, 'ou')
     st.metric("Profit Akumulasi OU", f"Rp {accumulated_profit_ou:+,.0f}")
 
     start_date = hari_ini - timedelta(days=6)
@@ -2043,7 +2082,8 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
     _ou_wins = (_ou_bets['status'].astype(str).str.upper()
                 .isin(['FULL WIN', 'HALF WIN'])).sum()
     st.metric("Taruhan OU (7 Hari)", f"{len(_ou_bets)} (menang {_ou_wins})")
-    st.metric("Total Pertandingan (7 Hari)", f"{len(df_recent)}")
+    st.metric("Total Pertandingan (7 Hari)",
+              f"{settled_match_count_7d(raw, hari_ini)}")
     _ou_stake = pd.to_numeric(_ou_bets.get('stake', 0), errors='coerce').fillna(0).sum()
     if _ou_stake > 0:
         st.metric("ROI OU (7 Hari)",
@@ -2378,7 +2418,7 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
             st.info("Data profit AH belum tersedia di history.")
         else:
             bets_df['profit_ah'] = pd.to_numeric(bets_df['profit_ah'], errors='coerce').fillna(0.0)
-            accumulated_profit_ah = bets_df['profit_ah'].sum()
+            accumulated_profit_ah = market_accumulated_profit(raw, 'ah')
             st.metric("Profit Akumulasi AH", f"Rp {accumulated_profit_ah:+,.0f}")
 
             hari_ini = datetime.now().date()
@@ -2399,9 +2439,8 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                 st.metric("Total Profit Kemarin",
                           f"Rp {_yday['profit_ah'].sum() if not _yday.empty else 0:+,.0f}")
                 st.metric("Taruhan AH (7 Hari)", f"{total_bets} (menang {win_count})")
-                _ah_all_7d = df[(pd.to_datetime(df.get('settlement_time'), errors='coerce').dt.date >= start_date)
-                                & (pd.to_datetime(df.get('settlement_time'), errors='coerce').dt.date <= hari_ini)]
-                st.metric("Total Pertandingan (7 Hari)", f"{len(_ah_all_7d)}")
+                st.metric("Total Pertandingan (7 Hari)",
+                          f"{settled_match_count_7d(raw, hari_ini)}")
                 if total_stake > 0:
                     st.metric("ROI AH (7 Hari)", f"{total_profit / total_stake * 100:+.1f}%")
     else:
@@ -2409,7 +2448,9 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
 
     # ===== ACCORDION RIWAYAT 7 HARI (seperti tab BTTS/1X2) =====
     # Sebelumnya tab AH hanya menampilkan metrik agregat tanpa daftar match.
-    df_all = raw.dropna(subset=['prediction_ah']).copy()
+    # Semua match settle, termasuk yang belum punya prediction_ah,
+    # supaya jumlahnya sama dengan tab OU / metrik total pertandingan.
+    df_all = raw.copy()
     df_all['settlement_dt'] = pd.to_datetime(df_all.get('settlement_time'), errors='coerce')
     df_all = df_all.dropna(subset=['settlement_dt'])
     df_all['tanggal'] = df_all['settlement_dt'].dt.date
@@ -2458,8 +2499,16 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                     stake_ah = float(row.get('stake_ah', 0) or 0)
                 except (TypeError, ValueError):
                     stake_ah = 0.0
+                if pd.isna(stake_ah):
+                    stake_ah = 0.0
 
-                if pred == 'NO BET' or stake_ah <= 0:
+                if pred in ('', 'NAN', 'NONE'):
+                    # Match lama sebelum AH dicatat: tampil apa adanya,
+                    # bukan NO BET dan tidak dinilai benar/salah.
+                    bg = "#334155"
+                    pred_str = "AH tidak tersedia"
+                    status_str = ""
+                elif pred == 'NO BET' or stake_ah <= 0:
                     # Tampilkan pilihan model (sisi + line) saja —
                     # tanpa tulisan NO BET, verdict cukup ✓ BENAR / ✗ SALAH.
                     top_pick = ah_top_pick(row.to_dict())

@@ -163,3 +163,42 @@ def test_is_likely_live():
     assert is_likely_live((now_wib - timedelta(hours=3)).strftime('%Y-%m-%d %H:%M')) is False
     # Kickoff 1 jam lagi -> belum live.
     assert is_likely_live((now_wib + timedelta(hours=1)).strftime('%Y-%m-%d %H:%M')) is False
+
+
+# --- Akumulasi tab AH/OU = Settlement; total match 7 hari satu definisi ---
+
+def test_market_accumulated_profit_uses_baseline_not_stored_rows():
+    """Regresi 2026-12-09: tab OU menjumlah profit tersimpan lama milik
+    match baseline (-Rp16.000) sehingga selisih dari Settlement, dan tab
+    AH tidak memuat baseline. Akumulasi per pasar harus baseline backtest
+    + live di luar uid baseline, persis tab Settlement."""
+    from app import market_accumulated_profit
+    baseline = {
+        'match_uids': ['m1', 'm2'],
+        'ah': {'profit': -217495.0},
+        'ou': {'profit': -95000.0},
+    }
+    # _history(): m1 AH menang +90.000, m2 OU menang +90.000, m3 NO BET.
+    # m1/m2 adalah baseline -> live 0, akumulasi = profit baseline saja.
+    assert market_accumulated_profit(_history(), 'ah', baseline) == pytest.approx(-217495.0)
+    assert market_accumulated_profit(_history(), 'ou', baseline) == pytest.approx(-95000.0)
+    # Tanpa baseline: akumulasi = live apa adanya.
+    assert market_accumulated_profit(_history(), 'ah', {}) == pytest.approx(90000.0)
+    assert market_accumulated_profit(_history(), 'ou', {}) == pytest.approx(90000.0)
+
+
+def test_settled_match_count_7d_includes_rows_without_prediction_ah():
+    """Regresi 2026-12-09: total pertandingan 7 hari tab AH 185 vs OU 201
+    karena AH hanya menghitung baris ber-prediction_ah. Definisi bersama:
+    semua match settle dalam rentang."""
+    import numpy as np
+    from datetime import date
+    from app import settled_match_count_7d
+    df = pd.DataFrame([
+        {'settlement_time': '2026-12-09 10:00:00', 'prediction_ah': 'HOME'},
+        {'settlement_time': '2026-12-04 10:00:00', 'prediction_ah': np.nan},
+        {'settlement_time': '2026-12-02 10:00:00', 'prediction_ah': 'AWAY'},
+        {'settlement_time': None, 'prediction_ah': 'HOME'},
+    ])
+    assert settled_match_count_7d(df, date(2026, 12, 9)) == 2
+    assert settled_match_count_7d(pd.DataFrame(), date(2026, 12, 9)) == 0
