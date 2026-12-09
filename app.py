@@ -63,6 +63,10 @@ except ImportError:  # redeploy sebagian: modul lama belum punya fungsi baru
     def league_display_name(code, fallback=None, sources=None):
         return (fallback or f"liga {code}").strip()
 from services.pending_service import PendingService
+try:
+    from services.score_correction import correct_settled_score
+except ImportError:  # redeploy sebagian: fitur koreksi belum tersedia
+    correct_settled_score = None
 from services.threshold_service import ThresholdService
 from services.coherence_filter import evaluate_coherence
 from services.ah_decision import decide_ah, settle_ah, display_ah_line
@@ -2722,6 +2726,88 @@ def render_history(session: SessionManager, storage: StorageProvider):
     except: raw = pd.DataFrame()
     if raw.empty: st.warning("History kosong."); return
     if 'settlement_time' in raw.columns: raw = raw.sort_values('settlement_time', ascending=False)
+
+    flash = st.session_state.pop("_score_correction_flash", None)
+    if flash:
+        st.success(flash)
+
+    if correct_settled_score is not None and 'match_uid' in raw.columns:
+        with st.expander("✏️ Koreksi Skor Pertandingan Sudah Settle"):
+            st.caption(
+                "Untuk salah input HT/FT. Koreksi memperbarui History, "
+                "dataset_with_goal, dan dataset yang memuat match yang sama, "
+                "lalu menghitung ulang hasil/profit OU, AH, CS, 1X2, dan BTTS. "
+                "Tanggal settlement tidak diubah.")
+            recent = raw.head(100).copy()
+            options = []
+            labels = {}
+            for _, row in recent.iterrows():
+                uid = str(row.get('match_uid'))
+                if uid in labels:
+                    continue
+                options.append(uid)
+                labels[uid] = (
+                    f"{row.get('settlement_time')} — "
+                    f"{row.get('home_team')} vs {row.get('away_team')} "
+                    f"(FT {row.get('home_goals')}-{row.get('away_goals')})")
+            selected_uid = st.selectbox(
+                "Pertandingan", options,
+                format_func=lambda uid: labels.get(uid, uid),
+                key="score_correction_match")
+            selected = recent[
+                recent['match_uid'].astype(str) == str(selected_uid)].iloc[0]
+
+            def _score_value(column):
+                try:
+                    return int(float(selected.get(column)))
+                except (TypeError, ValueError):
+                    return 0
+
+            key_suffix = str(selected_uid)
+            c1, c2 = st.columns(2)
+            with c1:
+                ht_home = st.number_input(
+                    "HT Home aktual", min_value=0, step=1,
+                    value=_score_value('home_ht_goals'),
+                    key=f"corr_ht_home_{key_suffix}")
+            with c2:
+                ht_away = st.number_input(
+                    "HT Away aktual", min_value=0, step=1,
+                    value=_score_value('away_ht_goals'),
+                    key=f"corr_ht_away_{key_suffix}")
+            c3, c4 = st.columns(2)
+            with c3:
+                ft_home = st.number_input(
+                    "FT Home aktual", min_value=0, step=1,
+                    value=_score_value('home_goals'),
+                    key=f"corr_ft_home_{key_suffix}")
+            with c4:
+                ft_away = st.number_input(
+                    "FT Away aktual", min_value=0, step=1,
+                    value=_score_value('away_goals'),
+                    key=f"corr_ft_away_{key_suffix}")
+
+            if st.button("💾 Simpan Koreksi Skor",
+                         key=f"corr_save_{key_suffix}"):
+                try:
+                    summary = correct_settled_score(
+                        storage, str(selected_uid),
+                        int(ht_home), int(ht_away),
+                        int(ft_home), int(ft_away))
+                    st.session_state["_score_correction_flash"] = (
+                        f"Skor {summary['home_team']} vs "
+                        f"{summary['away_team']} dikoreksi menjadi "
+                        f"HT {ht_home}-{ht_away}, FT {ft_home}-{ft_away}. "
+                        f"Dataset terupdate: "
+                        f"{', '.join(summary['updated_resources'])}. "
+                        f"OU {summary['result_ou']} "
+                        f"Rp{summary['profit_ou']:+,.0f}; "
+                        f"AH {summary['result_ah']} "
+                        f"Rp{summary['profit_ah']:+,.0f}.")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Koreksi skor gagal: {exc}")
+
     st.dataframe(raw.head(20)[['settlement_time','home_team','away_team','prediction','home_goals','away_goals']])
 
 
