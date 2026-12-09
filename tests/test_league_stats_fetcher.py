@@ -10,7 +10,7 @@ import pytest
 from services.league_stats_fetcher import (
     extract_stats_from_html, to_profile_row, refresh_league_profile,
     load_league_sources, fetch_league_stats, fetch_league_stats_api,
-    refresh_all_league_profiles,
+    refresh_all_league_profiles, resolve_league_code,
 )
 from services.storage import LocalStorageProvider
 from services.resource_registry import ResourceRegistry
@@ -187,7 +187,7 @@ class TestRefresh:
 
     def test_mapping_file_loads(self):
         sources = load_league_sources()
-        assert len(sources) == 66  # 40 liga lama + Paraguay (11541) + Liga 1 (1015) + Azerbaijan (709) + Saudi (955) + Qatar (825) + UAE (971) + 2. Bundesliga (44) + 9 liga Eropa (8, 18, 23, 34, 35, 37, 53, 182, 238) + Peru Liga 1 (406) + J1 (196) + J2 (402) + Scotland Premiership (29) + Segunda Division (54) + Turkey Süper Lig (52) + Australian Championship (29010) + Denmark Superliga (39) + A-League Men (175) + Premier League (17)
+        assert len(sources) == 73  # 66 sebelumnya + 7 liga bekas kode sementara 90001-90007 berkunci kode Sofascore asli
         assert sources["11539"]["makeyourstats_id"] == 672
         assert sources["278"]["makeyourstats_id"] == 770
         assert sources["11541"]["makeyourstats_id"] == 755
@@ -237,6 +237,17 @@ class TestRefresh:
         # Premier League Inggris (17) — jangan tertukar dengan Championship (18)
         assert sources["17"]["makeyourstats_id"] == 8
         assert sources["17"]["country"] == "England"
+        # Bekas kode sementara 90001-90007: kunci kanonis Sofascore asli,
+        # profil lama tetap terhubung lewat alias.
+        expected = {
+            90001: (247, 229), 90002: (491, 88), 90003: (229, 456),
+            90004: (171, 253), 90005: (187, 334), 90006: (266, 372),
+            90007: (629, 420),
+        }
+        for temp_code, (canonical_code, mys_id) in expected.items():
+            assert resolve_league_code(temp_code) == canonical_code
+            assert sources[str(canonical_code)]["makeyourstats_id"] == mys_id
+            assert str(temp_code) not in sources
 
 
 class _FakeResponse:
@@ -444,3 +455,30 @@ class TestRefreshAll:
         assert res["main_updated"] >= 2
         assert res["cs_updated"] == 1
         assert res["round_updated"] == 1
+
+    def test_temp_code_profile_uses_canonical_mapping_without_duplicate(
+            self, tmp_path, monkeypatch):
+        prov = _provider_with_profile(tmp_path)
+        df = prov.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
+        temp_row = df.iloc[0].copy()
+        temp_row["league_code"] = 90001
+        temp_row["league_name"] = "Parva Liga"
+        df = pd.concat([df, pd.DataFrame([temp_row])], ignore_index=True)
+        prov.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, df)
+        self._stub_sources(monkeypatch)
+        res = refresh_all_league_profiles(
+            prov, FakeSession(),
+            sources={"247": {
+                "makeyourstats_url": "https://example.invalid/247",
+                "country": "Bulgaria", "league_name": "Parva Liga"}},
+            futbol24_sources={"247": {"futbol24_slug": "x/y"}},
+            goaloo_sources={"247": {"goaloo_id": 131,
+                                     "season": "2026-2027"}})
+        by_code = {r["league_code"]: r for r in res["results"]}
+        assert by_code[90001]["main"] == "updated"
+        assert by_code[90001]["correct_score"] == "updated"
+        assert by_code[90001]["round_avg"] == "updated"
+        assert 247 not in by_code
+        df = prov.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
+        assert (df["league_code"] == 90001).sum() == 1
+        assert not (df["league_code"] == 247).any()

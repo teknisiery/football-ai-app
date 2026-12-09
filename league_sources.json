@@ -460,5 +460,54 @@
     "country": "Australia",
     "league_name": "A-League Men",
     "profile_name": "Australia A-League Men"
+  },
+  "247": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/bulgaria/first-league/229",
+    "makeyourstats_id": 229,
+    "country": "Bulgaria",
+    "league_name": "Parva Liga",
+    "profile_name": "Bulgaria Parva Liga"
+  },
+  "491": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/germany/3-liga/88",
+    "makeyourstats_id": 88,
+    "country": "Germany",
+    "league_name": "3. Liga",
+    "profile_name": "Germany 3. Liga"
+  },
+  "229": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/poland/1-liga/456",
+    "makeyourstats_id": 456,
+    "country": "Poland",
+    "league_name": "1. Liga",
+    "profile_name": "Poland 1. Liga"
+  },
+  "171": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/cyprus/1-division/253",
+    "makeyourstats_id": 253,
+    "country": "Cyprus",
+    "league_name": "1. Division",
+    "profile_name": "Cyprus 1. Division"
+  },
+  "187": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/hungary/otp-bank-liga/334",
+    "makeyourstats_id": 334,
+    "country": "Hungary",
+    "league_name": "NB I",
+    "profile_name": "Hungary NB I"
+  },
+  "266": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/israel/ligat-haal/372",
+    "makeyourstats_id": 372,
+    "country": "Israel",
+    "league_name": "Ligat ha'Al",
+    "profile_name": "Israel Ligat ha'Al"
+  },
+  "629": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/malta/premier-league/420",
+    "makeyourstats_id": 420,
+    "country": "Malta",
+    "league_name": "Premier League",
+    "profile_name": "Malta Premier League"
   }
 }

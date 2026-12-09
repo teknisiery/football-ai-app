@@ -1,5 +1,6 @@
 """Test helper editor liga: bersihkan state + laporan refresh per liga."""
-from ui.league_editor import clear_editor_state, format_refresh_report
+from ui.league_editor import (
+    clear_editor_state, format_refresh_report, sync_editor_league)
 
 
 def test_clear_editor_state():
@@ -16,6 +17,23 @@ def test_clear_editor_state():
         "edit_league_select": "[11539] Liga",
         "lainnya": "tetap",
     }
+
+
+def test_sync_editor_league_clears_previous_league_fields():
+    state = {
+        "edit_league_code": 11539, "edit_avg": 2.48,
+        "edit_total_matches": 411, "edit_comb_1_1": 50,
+        "edit_league_select": "[17] England Premier League",
+    }
+    assert sync_editor_league(state, 17) is True
+    assert state == {
+        "edit_league_code": 17,
+        "edit_league_select": "[17] England Premier League",
+    }
+    # Liga yang sama tidak menghapus edit yang sedang berjalan.
+    state["edit_avg"] = 2.76
+    assert sync_editor_league(state, 17) is False
+    assert state["edit_avg"] == 2.76
 
 
 def test_format_refresh_report_updated():

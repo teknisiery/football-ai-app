@@ -28,6 +28,21 @@ def clear_editor_state(state) -> None:
             state.pop(key, None)
 
 
+def sync_editor_league(state, dropdown_code: int) -> bool:
+    """Selaraskan form editor dengan liga terpilih di dropdown.
+
+    Mengganti dropdown langsung memuat liga baru: state widget liga lama
+    dibersihkan sebelum form dirender, sehingga field tidak lagi
+    menampilkan nilai liga sebelumnya sampai halaman di-reload / Load
+    diklik. Mengembalikan True bila liga aktif berubah.
+    """
+    if state.get("edit_league_code") == dropdown_code:
+        return False
+    clear_editor_state(state)
+    state["edit_league_code"] = dropdown_code
+    return True
+
+
 def build_league_options(profil_league) -> list:
     """Opsi dropdown liga urut abjad otomatis: negara, lalu nama liga."""
     options = [
@@ -144,6 +159,10 @@ def render_league_editor(db_storage, session):
         league_options = build_league_options(profil_league)
         selected_league_str = st.selectbox("Pilih Liga", league_options, key="edit_league_select")
         dropdown_code = int(selected_league_str.split(']')[0].replace('[', ''))
+        # Ganti dropdown = ganti form pada run yang sama. Tanpa ini form
+        # mengikuti edit_league_code lama dan field liga sebelumnya tetap
+        # tampil (bug editor 2026-12-08).
+        sync_editor_league(st.session_state, dropdown_code)
 
         col_load, col_refresh = st.columns(2)
         with col_load:

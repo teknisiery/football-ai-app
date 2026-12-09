@@ -343,6 +343,32 @@ def test_mapping_files_load():
     assert g["17"]["goaloo_id"] == 36
     assert g["17"]["season"] == "2026-2027"
     assert g["17"]["goaloo_name"] == "ENG PR"
+    # Iceland + Australia yang dulu kosong Correct Score/round avg
+    assert f24["675"]["futbol24_slug"] == "national/Iceland/1-Division/2026"
+    assert f24["675"]["futbol24_id"] == 86096
+    assert f24["1260"]["futbol24_slug"] == "national/Australia/NPL-ACT/2026"
+    assert f24["1260"]["futbol24_id"] == 85712
+    assert g["1260"]["goaloo_id"] == 1063
+    assert f24["1268"]["futbol24_slug"] == "national/Australia/NPL-Queensland/2026"
+    assert f24["1268"]["futbol24_id"] == 85248
+    assert g["1268"]["goaloo_id"] == 1068
+    assert f24["1274"]["futbol24_slug"] == "national/Australia/NPL-NNSW/2026"
+    assert f24["1274"]["futbol24_id"] == 85239
+    # 616 adalah NSW Premier League; Northern NSW yang benar 1453.
+    assert g["1274"]["goaloo_id"] == 1453
+    assert g["1274"]["goaloo_name"] == "NSW-N TPL"
+    # Bekas kode sementara 90001-90007 berkunci kode Sofascore asli
+    expected_extra = {
+        "247": (86694, 131), "491": (87098, 693), "229": (87004, 221),
+        "171": (86774, 159), "187": (87296, 136), "266": (87018, 118),
+        "629": (87647, 533),
+    }
+    for code, (f24_id, goaloo_id) in expected_extra.items():
+        assert f24[code]["futbol24_id"] == f24_id
+        assert g[code]["goaloo_id"] == goaloo_id
+        assert g[code]["season"] == "2026-2027"
+    assert len(f24) == 72
+    assert len(g) == 71
     # Ettan South punya sub_league_name
     assert g["68"].get("sub_league_name") == "South"
     # tidak ada duplikat id di masing-masing pemetaan

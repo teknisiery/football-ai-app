@@ -46,11 +46,30 @@ MYS_HEADERS = {
 }
 MAPPING_FILE = BASE_DIR / "league_sources.json"
 MYS_API_BASE = "https://api.makeyourstats.com/api/v2"
-# Negara liga kode sementara (belum terpetakan) untuk nama tampil saja.
+# Negara liga kode sementara untuk nama tampil saja.
 TEMP_LEAGUE_COUNTRIES = {
     90001: "Bulgaria", 90002: "Germany", 90003: "Poland",
     90004: "Cyprus", 90005: "Hungary", 90006: "Israel", 90007: "Malta",
 }
+# Kode sementara 9000x yang terlanjur tersimpan di profil produksi ->
+# kode Sofascore asli yang kini menjadi kunci pemetaan sumber. Alias ini
+# membuat profil lama tetap bisa di-refresh tanpa mengganti league_code
+# yang dirujuk riwayat/dataset, dan tanpa membuat profil duplikat.
+TEMP_LEAGUE_CODE_ALIASES = {
+    90001: 247,   # Bulgaria Parva Liga
+    90002: 491,   # Germany 3. Liga
+    90003: 229,   # Poland 1. Liga
+    90004: 171,   # Cyprus 1. Division
+    90005: 187,   # Hungary NB I
+    90006: 266,   # Israel Ligat ha'Al
+    90007: 629,   # Malta Premier League
+}
+
+
+def resolve_league_code(league_code) -> int:
+    """Kode kanonis untuk lookup pemetaan sumber (alias 9000x -> asli)."""
+    code = int(league_code)
+    return TEMP_LEAGUE_CODE_ALIASES.get(code, code)
 
 # Kunci statistik mentah makeyourstats -> kolom profil_league.csv.
 FIELD_MAP = {
@@ -257,7 +276,7 @@ def league_display_name(league_code, fallback: Optional[str] = None,
     pemetaan memakai nama profil apa adanya."""
     if sources is None:
         sources = load_league_sources()
-    entry = sources.get(str(league_code)) or {}
+    entry = sources.get(str(resolve_league_code(league_code))) or {}
     country = (entry.get("country") or "").strip()
     name = (entry.get("league_name") or "").strip()
     if not country:
@@ -337,7 +356,7 @@ def refresh_league_profile(storage, league_code, session=None,
         return result
 
     sources = load_league_sources(mapping_file)
-    entry = sources.get(str(league_code))
+    entry = sources.get(str(resolve_league_code(league_code)))
     if not entry or not entry.get("makeyourstats_url"):
         return _with_extra({"status": "no_mapping", "league_code": league_code})
 
@@ -500,17 +519,24 @@ def refresh_all_league_profiles(storage, session=None, progress_callback=None,
         return {"status": "error", "detail": "profil liga kosong/rusak",
                 "total": 0, "results": [], "failed": []}
 
-    codes = set()
+    profile_codes = set()
     for c in profile_df["league_code"].dropna().tolist():
         try:
-            codes.add(int(c))
+            profile_codes.add(int(c))
         except (TypeError, ValueError):
             continue
+    codes = set(profile_codes)
     for c in sources.keys():
         try:
             codes.add(int(c))
         except (TypeError, ValueError):
             continue
+    # Profil lama 9000x dan kunci pemetaan kanonisnya adalah liga yang
+    # sama. Bila profil kanonis belum ada, cukup refresh baris 9000x via
+    # alias; jangan buat profil duplikat berkode kanonis.
+    for temp_code, canonical_code in TEMP_LEAGUE_CODE_ALIASES.items():
+        if temp_code in profile_codes and canonical_code not in profile_codes:
+            codes.discard(canonical_code)
     codes = sorted(codes)
 
     results = []
@@ -527,7 +553,7 @@ def refresh_all_league_profiles(storage, session=None, progress_callback=None,
         since_save = 0
 
     for done, code in enumerate(codes, start=1):
-        entry = sources.get(str(code)) or {}
+        entry = sources.get(str(resolve_league_code(code))) or {}
         mask = profile_df["league_code"] == code
         name = league_display_name(
             code,
@@ -584,7 +610,7 @@ def refresh_all_league_profiles(storage, session=None, progress_callback=None,
         idx = profile_df[mask].index[0] if mask.any() else None
 
         # --- Correct Score (futbol24) ---
-        fentry = futbol24_sources.get(str(code))
+        fentry = futbol24_sources.get(str(resolve_league_code(code)))
         if fentry and idx is not None:
             try:
                 dist, total, _fid = fetch_correct_score_distribution(
@@ -605,7 +631,7 @@ def refresh_all_league_profiles(storage, session=None, progress_callback=None,
             details.append("Correct Score: profil liga tidak ditemukan")
 
         # --- Prev/last round avg goal (goaloo) ---
-        gentry = goaloo_sources.get(str(code))
+        gentry = goaloo_sources.get(str(resolve_league_code(code)))
         if gentry and idx is not None:
             try:
                 rres = fetch_round_avg_goals(

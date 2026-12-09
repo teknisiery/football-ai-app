@@ -348,7 +348,10 @@ def refresh_league_extra_stats(
         status["detail"] = "tanpa league_code"
         return status
 
-    code = str(int(league_code))
+    # Profil lama berkode sementara 9000x memakai pemetaan berkunci kode
+    # Sofascore asli; baris profil yang diperbarui tetap kode aslinya.
+    from services.league_stats_fetcher import resolve_league_code
+    code = str(resolve_league_code(league_code))
     details = []
 
     # --- Correct Score (futbol24) ---

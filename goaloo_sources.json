@@ -181,10 +181,10 @@
     "league_name": "Chile Primera B"
   },
   "1274": {
-    "goaloo_id": 616,
+    "goaloo_id": 1453,
     "season": "2026",
-    "goaloo_name": "AUS NSW",
-    "league_name": "NSW Premier League"
+    "goaloo_name": "NSW-N TPL",
+    "league_name": "Australia Northern NSW Premier League"
   },
   "1275": {
     "goaloo_id": 436,
@@ -371,5 +371,59 @@
     "season": "2026-2027",
     "goaloo_name": "AUS D1",
     "league_name": "A-League Men"
+  },
+  "1260": {
+    "goaloo_id": 1063,
+    "season": "2026",
+    "goaloo_name": "NPLCF",
+    "league_name": "National Premier Leagues Capital Football"
+  },
+  "1268": {
+    "goaloo_id": 1068,
+    "season": "2026",
+    "goaloo_name": "AUS QSL",
+    "league_name": "QLD Premier League"
+  },
+  "247": {
+    "goaloo_id": 131,
+    "season": "2026-2027",
+    "goaloo_name": "BUL FL",
+    "league_name": "Bulgaria First League"
+  },
+  "491": {
+    "goaloo_id": 693,
+    "season": "2026-2027",
+    "goaloo_name": "GER D3",
+    "league_name": "German 3.Liga"
+  },
+  "229": {
+    "goaloo_id": 221,
+    "season": "2026-2027",
+    "goaloo_name": "POL D1",
+    "league_name": "Poland Liga 1"
+  },
+  "171": {
+    "goaloo_id": 159,
+    "season": "2026-2027",
+    "goaloo_name": "CYP D1",
+    "league_name": "Cyprus 1 Division"
+  },
+  "187": {
+    "goaloo_id": 136,
+    "season": "2026-2027",
+    "goaloo_name": "HUN D1",
+    "league_name": "Hungary Borsodi Liga"
+  },
+  "266": {
+    "goaloo_id": 118,
+    "season": "2026-2027",
+    "goaloo_name": "ISR D1",
+    "league_name": "Israel Premier League"
+  },
+  "629": {
+    "goaloo_id": 533,
+    "season": "2026-2027",
+    "goaloo_name": "MAL D1",
+    "league_name": "Malta Premier League"
   }
 }

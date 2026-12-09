@@ -303,5 +303,60 @@
     "futbol24_slug": "national/Australia/A-League/2026-2027",
     "futbol24_id": 87795,
     "profile_name": "A-League Men"
+  },
+  "675": {
+    "futbol24_slug": "national/Iceland/1-Division/2026",
+    "futbol24_id": 86096,
+    "profile_name": "Iceland Inkasso-Deildin"
+  },
+  "1260": {
+    "futbol24_slug": "national/Australia/NPL-ACT/2026",
+    "futbol24_id": 85712,
+    "profile_name": "Australia Capital Territory"
+  },
+  "1268": {
+    "futbol24_slug": "national/Australia/NPL-Queensland/2026",
+    "futbol24_id": 85248,
+    "profile_name": "Australia NPL Queensland"
+  },
+  "1274": {
+    "futbol24_slug": "national/Australia/NPL-NNSW/2026",
+    "futbol24_id": 85239,
+    "profile_name": "Australia Northern NSW"
+  },
+  "247": {
+    "futbol24_slug": "national/Bulgaria/Parva-Liga/2026-2027",
+    "futbol24_id": 86694,
+    "profile_name": "Bulgaria Parva Liga"
+  },
+  "491": {
+    "futbol24_slug": "national/Germany/3-Liga/2026-2027",
+    "futbol24_id": 87098,
+    "profile_name": "Germany 3. Liga"
+  },
+  "229": {
+    "futbol24_slug": "national/Poland/I-Liga/2026-2027",
+    "futbol24_id": 87004,
+    "profile_name": "Poland 1. Liga"
+  },
+  "171": {
+    "futbol24_slug": "national/Cyprus/1-Division/2026-2027",
+    "futbol24_id": 86774,
+    "profile_name": "Cyprus 1. Division"
+  },
+  "187": {
+    "futbol24_slug": "national/Hungary/NB-I/2026-2027",
+    "futbol24_id": 87296,
+    "profile_name": "Hungary NB I"
+  },
+  "266": {
+    "futbol24_slug": "national/Israel/Premier-League/2026-2027",
+    "futbol24_id": 87018,
+    "profile_name": "Israel Ligat ha'Al"
+  },
+  "629": {
+    "futbol24_slug": "national/Malta/Premier-League/2026-2027",
+    "futbol24_id": 87647,
+    "profile_name": "Malta Premier League"
   }
 }
