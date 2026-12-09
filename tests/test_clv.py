@@ -56,3 +56,30 @@ class TestSettlementClv:
                         close_over_odds=1.95, close_under_odds=1.90)
         res = SettlementEngine.evaluate(row, 3, 1)
         assert res['clv'] is None
+
+
+class TestSettlementClvMarkets:
+    def test_clv_none_when_closing_line_differs(self):
+        row = {
+            'current_ou': 2.5, 'recommendation': 'OVER',
+            'prediction': 'OVER 2.5', 'stake': 100000,
+            'current_over_odds': 2.0, 'current_under_odds': 1.8,
+            'close_ou_line': 2.75, 'close_over_odds': 1.9,
+            'close_under_odds': 1.9,
+        }
+        assert SettlementEngine.evaluate(row, 2, 1)['clv_ou'] is None
+
+    def test_clv_ah_and_1x2(self):
+        row = {
+            'current_ou': 2.5, 'recommendation': 'NO BET',
+            'prediction': 'OVER 2.5', 'stake': 0,
+            'prediction_ah': 'AWAY', 'stake_ah': 100000,
+            'ah_line': 0.75, 'ah_home_odds': 1.85, 'ah_away_odds': 1.95,
+            'close_ah_line_internal': 0.75,
+            'close_ah_home_odds': 1.80, 'close_ah_away_odds': 2.00,
+            'prediction_1x2': 'HOME', 'market_odds_1x2_home': 2.10,
+            'close_1x2_home_odds': 2.00,
+        }
+        res = SettlementEngine.evaluate(row, 1, 1)
+        assert res['clv_ah'] == pytest.approx(1.95 / 2.00 - 1)
+        assert res['clv_1x2'] == pytest.approx(2.10 / 2.00 - 1)

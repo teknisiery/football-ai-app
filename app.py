@@ -92,6 +92,16 @@ except ImportError:  # redeploy sebagian
     weighted_score_probabilities = None
 from services.shadow_predictor import compute_shadow_prediction
 try:
+    from services.provenance import (
+        CLOSING_COLUMNS,
+        PROVENANCE_COLUMNS,
+        build_prediction_provenance,
+    )
+except ImportError:  # redeploy sebagian
+    CLOSING_COLUMNS = []
+    PROVENANCE_COLUMNS = []
+    build_prediction_provenance = None
+try:
     from services.market_anchor_shadow import (
         MARKET_ANCHOR_COLUMNS,
         compute_market_anchor_shadow,
@@ -199,7 +209,7 @@ class PendingContract:
         "shadow_prob_btts_no",
         "fusion_weights",
         "fusion_version",
-    ] + MARKET_ANCHOR_COLUMNS
+    ] + MARKET_ANCHOR_COLUMNS + PROVENANCE_COLUMNS + CLOSING_COLUMNS
     @classmethod
     def normalize(cls, df):
         for c in cls.CORE_COLUMNS:
@@ -503,6 +513,7 @@ class AppState:
     # Status auto-refresh statistik liga terakhir (dari makeyourstats) —
     # ditampilkan di UI setelah prediksi, bertahan melewati st.rerun.
     league_refresh_status: Optional[dict] = None
+    league_refresh_at: Optional[str] = None
     uploaded_file: Optional[object] = None
     uploaded_df: Optional[pd.DataFrame] = None
     uploaded_odds: Optional[dict] = None
@@ -680,6 +691,7 @@ def run_analysis(session: SessionManager, storage: StorageProvider, predictor: P
             league_code = None
     session.state.league_refresh_status = refresh_league_profile(
         storage, league_code, session)
+    session.state.league_refresh_at = datetime.now(timezone.utc).isoformat()
     df = attach_league_profile(storage, df, session)
     df = add_features(df)
     result = predictor.predict(df)
@@ -1650,21 +1662,42 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                 with c3: ft_h = st.number_input("FT Home", value=init_ft_h, key=f"fth_{match_uid}", min_value=0, step=1)
                 with c4: ft_a = st.number_input("FT Away", value=init_ft_a, key=f"fta_{match_uid}", min_value=0, step=1)
 
-                # P1-3 (CLV): closing odds pada garis taruhan, diisi saat
-                # settlement. Terisi otomatis dari odds saat upload (current);
-                # ubah hanya bila odds bergerak antara upload dan kickoff.
-                # Bila dibiarkan sama dengan odds taruhan, CLV = 0 (odds tidak
-                # bergerak). 0 = tidak ada data (CLV tidak dihitung).
-                st.markdown("**Closing odds (untuk CLV)** — terisi otomatis dari odds saat upload. Ubah hanya bila odds bergerak sebelum kickoff.")
+                # Closing odds OU/AH/1X2 untuk CLV. Default KOSONG (0):
+                # kosong berarti tidak ada data, bukan CLV 0. Jangan isi
+                # dari odds upload. CLV hanya dihitung bila garis closing
+                # sama dengan garis taruhan.
+                st.markdown("**Closing odds (untuk CLV)** — isi hanya dari record prematch terakhir sebelum kickoff. Kosong = tidak ada data.")
                 def _def_close(col):
                     try:
                         v = float(row.get(col))
                         return v if v > 1.0 else 0.0
                     except (TypeError, ValueError):
                         return 0.0
-                c5,c6 = st.columns(2)
-                with c5: close_o = st.number_input("Close Over", value=_def_close('current_over_odds'), key=f"clo_{match_uid}", min_value=0.0, step=0.01, format="%.2f")
-                with c6: close_u = st.number_input("Close Under", value=_def_close('current_under_odds'), key=f"clu_{match_uid}", min_value=0.0, step=0.01, format="%.2f")
+                def _def_line(col):
+                    try:
+                        return float(row.get(col))
+                    except (TypeError, ValueError):
+                        return 0.0
+                c5,c6,c7 = st.columns(3)
+                with c5: close_ou_line = st.number_input("Close OU Line", value=_def_line('close_ou_line'), key=f"cloul_{match_uid}", step=0.25, format="%.2f")
+                with c6: close_o = st.number_input("Close Over", value=_def_close('close_over_odds'), key=f"clo_{match_uid}", min_value=0.0, step=0.01, format="%.2f")
+                with c7: close_u = st.number_input("Close Under", value=_def_close('close_under_odds'), key=f"clu_{match_uid}", min_value=0.0, step=0.01, format="%.2f")
+                c8,c9,c10 = st.columns(3)
+                with c8: close_ah_line = st.number_input("Close AH Line (internal)", value=_def_line('close_ah_line_internal'), key=f"clahl_{match_uid}", step=0.25, format="%.2f")
+                with c9: close_ah_home = st.number_input("Close AH Home", value=_def_close('close_ah_home_odds'), key=f"clahh_{match_uid}", min_value=0.0, step=0.01, format="%.2f")
+                with c10: close_ah_away = st.number_input("Close AH Away", value=_def_close('close_ah_away_odds'), key=f"claha_{match_uid}", min_value=0.0, step=0.01, format="%.2f")
+                c11,c12,c13 = st.columns(3)
+                with c11: close_1x2_home = st.number_input("Close 1X2 Home", value=_def_close('close_1x2_home_odds'), key=f"cl1h_{match_uid}", min_value=0.0, step=0.01, format="%.2f")
+                with c12: close_1x2_draw = st.number_input("Close 1X2 Draw", value=_def_close('close_1x2_draw_odds'), key=f"cl1d_{match_uid}", min_value=0.0, step=0.01, format="%.2f")
+                with c13: close_1x2_away = st.number_input("Close 1X2 Away", value=_def_close('close_1x2_away_odds'), key=f"cl1a_{match_uid}", min_value=0.0, step=0.01, format="%.2f")
+                closing_source = st.text_input(
+                    "Sumber closing odds",
+                    value=str(row.get('closing_source') or ''),
+                    key=f"clsrc_{match_uid}")
+                c14,c15,c16 = st.columns(3)
+                with c14: close_ou_record_at = st.text_input("Waktu record closing OU (UTC ISO)", value=str(row.get('close_ou_record_at') or ''), key=f"clout_{match_uid}")
+                with c15: close_ah_record_at = st.text_input("Waktu record closing AH (UTC ISO)", value=str(row.get('close_ah_record_at') or ''), key=f"claht_{match_uid}")
+                with c16: close_1x2_record_at = st.text_input("Waktu record closing 1X2 (UTC ISO)", value=str(row.get('close_1x2_record_at') or ''), key=f"cl1t_{match_uid}")
 
                 processing_key = f"processing_{match_uid}"
                 if processing_key not in st.session_state:
@@ -1696,8 +1729,21 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                                 ft_h_val, ft_a_val,
                                 storage,
                                 session,
-                                close_over_odds=(float(close_o) if close_o and float(close_o) > 1.0 else None),
-                                close_under_odds=(float(close_u) if close_u and float(close_u) > 1.0 else None),
+                                closing_odds={
+                                    'close_ou_line': float(close_ou_line) if close_o > 1.0 or close_u > 1.0 else None,
+                                    'close_over_odds': float(close_o) if close_o > 1.0 else None,
+                                    'close_under_odds': float(close_u) if close_u > 1.0 else None,
+                                    'close_ah_line_internal': float(close_ah_line) if close_ah_home > 1.0 or close_ah_away > 1.0 else None,
+                                    'close_ah_home_odds': float(close_ah_home) if close_ah_home > 1.0 else None,
+                                    'close_ah_away_odds': float(close_ah_away) if close_ah_away > 1.0 else None,
+                                    'close_1x2_home_odds': float(close_1x2_home) if close_1x2_home > 1.0 else None,
+                                    'close_1x2_draw_odds': float(close_1x2_draw) if close_1x2_draw > 1.0 else None,
+                                    'close_1x2_away_odds': float(close_1x2_away) if close_1x2_away > 1.0 else None,
+                                    'closing_source': closing_source,
+                                    'close_ou_record_at': close_ou_record_at,
+                                    'close_ah_record_at': close_ah_record_at,
+                                    'close_1x2_record_at': close_1x2_record_at,
+                                },
                             )
                             if success:
                                 st.success(message)
@@ -3122,31 +3168,34 @@ def render_learning(session: SessionManager, storage: StorageProvider):
         st.caption(f"Berdasarkan {eval_result['total_bets_fin']} taruhan, total profit Rp {eval_result['total_profit_fin']:+,.0f}")
     else: st.info("Belum ada taruhan yang dipasang.")
 
-    # P1-3 (CLV): metrik proses terbaik — menilai skill tanpa menunggu hasil.
+    # CLV OU/AH terpisah; hanya closing pada garis yang sama.
     st.markdown("**Closing Line Value (CLV)**")
     try:
         hist = storage.load_dataframe(ResourceRegistry.HISTORY)
     except Exception:
         hist = pd.DataFrame()
-    if hist is None or hist.empty or 'clv' not in hist.columns:
+    if hist is None or hist.empty:
         st.info("Belum ada data CLV. Isi closing odds saat settlement untuk mulai melacak CLV.")
     else:
-        clv = pd.to_numeric(hist['clv'], errors='coerce').dropna()
-        # Hanya taruhan aktif (bukan NO BET) yang punya CLV bermakna.
-        if 'recommendation' in hist.columns:
-            mask_bet = hist['recommendation'].astype(str).str.upper() != 'NO BET'
-            clv = pd.to_numeric(hist.loc[mask_bet, 'clv'], errors='coerce').dropna()
-        if clv.empty:
-            st.info("Belum ada taruhan dengan closing odds. Isi closing odds saat settlement untuk mulai melacak CLV.")
+        clv_rows = []
+        for label, col, fallback in (
+                ("OU", "clv_ou", "clv"), ("AH", "clv_ah", None)):
+            series_col = col if col in hist.columns else fallback
+            if not series_col or series_col not in hist.columns:
+                continue
+            values = pd.to_numeric(hist[series_col], errors='coerce').dropna()
+            if not values.empty:
+                clv_rows.append({
+                    "Pasar": label,
+                    "Taruhan dengan CLV": len(values),
+                    "Rata-rata CLV": float(values.mean()),
+                    "CLV positif": float((values > 0).mean()),
+                })
+        if not clv_rows:
+            st.info("Belum ada taruhan dengan closing odds pada garis yang sama. Kosong berarti tidak ada data, bukan CLV 0.")
         else:
-            n_clv = len(clv)
-            avg_clv = float(clv.mean())
-            pct_pos = float((clv > 0).mean() * 100)
-            c1, c2, c3 = st.columns(3)
-            c1.metric("Taruhan dgn CLV", f"{n_clv}")
-            c2.metric("Rata-rata CLV", f"{avg_clv:+.2%}")
-            c3.metric("CLV positif", f"{pct_pos:.0f}%")
-            st.caption("CLV = odds taruhan / odds penutupan − 1. CLV positif berarti odds yang diambil lebih baik dari close — tanda adanya edge, bahkan sebelum hasil settlement. Isi closing odds saat settlement (0 = tidak ada data).")
+            st.dataframe(pd.DataFrame(clv_rows), hide_index=True)
+            st.caption("CLV = odds taruhan / odds penutupan − 1, hanya bila garis closing sama dengan garis taruhan. Closing pada garis berbeda disimpan sebagai pergerakan pasar, bukan CLV.")
 
     # Shadow market_anchor: dinilai prospektif dari snapshot Save Pending.
     st.markdown("**Shadow Market Anchor**")
@@ -3796,6 +3845,17 @@ def main():
                             if ma_data and 'error' not in ma_data:
                                 for _col in MARKET_ANCHOR_COLUMNS:
                                     row[_col] = ma_data.get(_col)
+
+                            # Provenance dibekukan saat Save Pending:
+                            # waktu prediksi presisi, sumber/waktu odds
+                            # dari CSV bila ada, status statistik liga.
+                            if build_prediction_provenance is not None:
+                                row.update(build_prediction_provenance(
+                                    row,
+                                    league_refresh_status=(
+                                        session.state.league_refresh_status),
+                                    league_refresh_at=(
+                                        session.state.league_refresh_at)))
 
                             db = DatabaseManager(db_storage)
                             existing_hist = db.load_history()

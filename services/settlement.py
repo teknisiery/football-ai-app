@@ -20,6 +20,24 @@ def normalize_correct_score_stake(odds: float, target_net_profit: float = CORREC
         return 0.0
     return round_stake(target_net_profit / (odds - 1.0))
 
+
+def _clv_same_line(bet_odds, close_odds, bet_line, close_line):
+    """CLV hanya bila closing odds berada pada garis yang sama.
+
+    Closing odds pada garis berbeda tidak sebanding langsung; garis
+    closing tetap disimpan terpisah sebagai data pergerakan pasar.
+    Bila garis closing tidak dicatat (data lama), CLV dihitung seperti
+    sebelumnya agar riwayat lama tidak berubah.
+    """
+    try:
+        if close_line is not None and not pd_is_na(close_line):
+            if abs(float(close_line) - float(bet_line)) > 1e-9:
+                return None
+        from utils import compute_clv
+        return compute_clv(float(bet_odds), float(close_odds))
+    except (TypeError, ValueError):
+        return None
+
 class SettlementEngine:
     @staticmethod
     def evaluate(row: dict, home_goals: int, away_goals: int) -> Dict:
@@ -65,22 +83,19 @@ class SettlementEngine:
                     'actual_btts': 0,
                     'cs_profit': 0.0,
                     'clv': None,
+                    'clv_ou': None,
+                    'clv_ah': None,
+                    'clv_1x2': None,
                 }
 
             # P1-3 (CLV): bandingkan odds taruhan dengan closing odds pada
             # garis yang sama. close_*_odds diisi saat settlement; bila tidak
             # diisi, CLV = None (tidak dihitung, bukan 0).
-            clv = None
-            try:
-                if bet_type == "OVER":
-                    close_odds = row.get('close_over_odds')
-                else:
-                    close_odds = row.get('close_under_odds')
-                if close_odds is not None and not pd_is_na(close_odds):
-                    from utils import compute_clv
-                    clv = compute_clv(odds, float(close_odds))
-            except (TypeError, ValueError):
-                clv = None
+            close_odds = row.get(
+                'close_over_odds' if bet_type == "OVER"
+                else 'close_under_odds')
+            clv = _clv_same_line(
+                odds, close_odds, ou_line, row.get('close_ou_line'))
 
             splits = split_quarter_line(ou_line)
             total_profit = 0.0
@@ -157,6 +172,34 @@ class SettlementEngine:
             else:
                 cs_profit -= stake
 
+        # CLV AH: sisi taruhan dari prediction_ah, hanya bila stake aktif
+        # dan garis closing sama dengan garis taruhan (internal).
+        clv_ah = None
+        ah_side = str(row.get('prediction_ah') or '').strip().upper()
+        try:
+            ah_stake = float(row.get('stake_ah') or 0)
+        except (TypeError, ValueError):
+            ah_stake = 0.0
+        if ah_side in ('HOME', 'AWAY') and ah_stake > 0:
+            clv_ah = _clv_same_line(
+                row.get('ah_home_odds' if ah_side == 'HOME'
+                        else 'ah_away_odds'),
+                row.get('close_ah_home_odds' if ah_side == 'HOME'
+                        else 'close_ah_away_odds'),
+                row.get('ah_line'),
+                row.get('close_ah_line_internal'))
+
+        # CLV 1X2 sebagai info (pasar ini tidak dipertaruhkan): sisi dari
+        # prediction_1x2 bila HOME/DRAW/AWAY.
+        clv_1x2 = None
+        x12_side = str(row.get('prediction_1x2') or '').strip().upper()
+        if x12_side in ('HOME', 'DRAW', 'AWAY'):
+            key = x12_side.lower()
+            clv_1x2 = _clv_same_line(
+                row.get(f'market_odds_1x2_{key}'),
+                row.get(f'close_1x2_{key}_odds'),
+                0, 0)
+
         return {
             'profit': profit_ou,
             'result': result_ou,
@@ -164,4 +207,7 @@ class SettlementEngine:
             'actual_btts': actual_btts,
             'cs_profit': cs_profit,
             'clv': clv,
+            'clv_ou': clv,
+            'clv_ah': clv_ah,
+            'clv_1x2': clv_1x2,
         }

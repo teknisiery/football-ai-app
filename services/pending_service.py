@@ -21,6 +21,7 @@ class PendingService:
         session=None,
         close_over_odds=None,
         close_under_odds=None,
+        closing_odds=None,
     ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
         """Proses settlement untuk satu baris pending.
 
@@ -44,17 +45,35 @@ class PendingService:
         full_record['totalgol_ft'] = ft_home_goals + ft_away_goals
         full_record['totalgol_ht'] = ht_home_goals + ht_away_goals
         full_record['settlement_time'] = pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S")
-        # P1-3: simpan closing odds (hanya bila diisi dengan nilai valid > 1).
-        try:
-            _co = float(close_over_odds) if close_over_odds is not None else None
-            full_record['close_over_odds'] = _co if (_co is not None and _co > 1.0) else None
-        except (TypeError, ValueError):
-            full_record['close_over_odds'] = None
-        try:
-            _cu = float(close_under_odds) if close_under_odds is not None else None
-            full_record['close_under_odds'] = _cu if (_cu is not None and _cu > 1.0) else None
-        except (TypeError, ValueError):
-            full_record['close_under_odds'] = None
+        # Closing odds OU/AH/1X2 + garis + waktu record. Kosong berarti
+        # tidak ada data; tidak pernah diisi dari odds upload.
+        closing = dict(closing_odds or {})
+        if close_over_odds is not None:
+            closing['close_over_odds'] = close_over_odds
+        if close_under_odds is not None:
+            closing['close_under_odds'] = close_under_odds
+        for col in (
+                'close_ou_line', 'close_over_odds', 'close_under_odds',
+                'close_ah_line_internal', 'close_ah_home_odds',
+                'close_ah_away_odds', 'close_1x2_home_odds',
+                'close_1x2_draw_odds', 'close_1x2_away_odds'):
+            if col not in closing:
+                continue
+            try:
+                value = float(closing[col])
+            except (TypeError, ValueError):
+                value = None
+            if col.endswith('_odds'):
+                full_record[col] = value if value and value > 1.0 else None
+            else:
+                full_record[col] = value
+        for col in ('close_ou_record_at', 'close_ah_record_at',
+                    'close_1x2_record_at', 'closing_source'):
+            if col in closing:
+                value = closing[col]
+                full_record[col] = (
+                    str(value).strip() if value is not None
+                    and str(value).strip() else None)
 
         # Pastikan status VALIDATED terbawa ke history meskipun row_dict tidak mengirimkannya
         full_record['prediction_status'] = 'VALIDATED'
