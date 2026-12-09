@@ -358,5 +358,35 @@
     "futbol24_slug": "national/Malta/Premier-League/2026-2027",
     "futbol24_id": 87647,
     "profile_name": "Malta Premier League"
+  },
+  "218": {
+    "futbol24_slug": "national/Ukraine/Premier-League/2026-2027",
+    "futbol24_id": 87510,
+    "profile_name": "Ukraine Premier League"
+  },
+  "90012": {
+    "futbol24_slug": "national/India/Indian-Super-League/2026-2027",
+    "futbol24_id": 88800,
+    "profile_name": "India Indian Super League"
+  },
+  "90013": {
+    "futbol24_slug": "national/Poland/Ekstraklasa/2026-2027",
+    "futbol24_id": 86701,
+    "profile_name": "Poland Ekstraklasa"
+  },
+  "90014": {
+    "futbol24_slug": "national/Egypt/Premier/2026-2027",
+    "futbol24_id": 87152,
+    "profile_name": "Egypt Premier League"
+  },
+  "90015": {
+    "futbol24_slug": "national/Belgium/Jupiler-Pro-League/2026-2027",
+    "futbol24_id": 86783,
+    "profile_name": "Belgium Pro League"
+  },
+  "90016": {
+    "futbol24_slug": "national/Switzerland/Super-League/2026-2027",
+    "futbol24_id": 86837,
+    "profile_name": "Switzerland Super League"
   }
 }

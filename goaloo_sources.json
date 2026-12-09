@@ -425,5 +425,41 @@
     "season": "2026-2027",
     "goaloo_name": "MAL D1",
     "league_name": "Malta Premier League"
+  },
+  "218": {
+    "goaloo_id": 119,
+    "season": "2026-2027",
+    "goaloo_name": "UKR D1",
+    "league_name": "Ukraine Premier League"
+  },
+  "90012": {
+    "goaloo_id": 1367,
+    "season": "2026-2027",
+    "goaloo_name": "ISL",
+    "league_name": "India Indian Super League"
+  },
+  "90013": {
+    "goaloo_id": 6,
+    "season": "2026-2027",
+    "goaloo_name": "POL PR",
+    "league_name": "Poland Ekstraklasa"
+  },
+  "90014": {
+    "goaloo_id": 303,
+    "season": "2026-2027",
+    "goaloo_name": "EGY D1",
+    "league_name": "Egypt Premier League"
+  },
+  "90015": {
+    "goaloo_id": 5,
+    "season": "2026-2027",
+    "goaloo_name": "BEL D1",
+    "league_name": "Belgium Pro League"
+  },
+  "90016": {
+    "goaloo_id": 27,
+    "season": "2026-2027",
+    "goaloo_name": "SUI SL",
+    "league_name": "Switzerland Super League"
   }
 }

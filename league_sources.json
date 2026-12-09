@@ -509,5 +509,47 @@
     "country": "Malta",
     "league_name": "Premier League",
     "profile_name": "Malta Premier League"
+  },
+  "218": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/ukraine/premier-league/609",
+    "makeyourstats_id": 609,
+    "country": "Ukraine",
+    "league_name": "Premier League",
+    "profile_name": "Ukraine Premier League"
+  },
+  "90012": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/india/indian-super-league/1007",
+    "makeyourstats_id": 1007,
+    "country": "India",
+    "league_name": "Indian Super League",
+    "profile_name": "India Indian Super League"
+  },
+  "90013": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/poland/ekstraklasa/453",
+    "makeyourstats_id": 453,
+    "country": "Poland",
+    "league_name": "Ekstraklasa",
+    "profile_name": "Poland Ekstraklasa"
+  },
+  "90014": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/egypt/premier-league/830",
+    "makeyourstats_id": 830,
+    "country": "Egypt",
+    "league_name": "Premier League",
+    "profile_name": "Egypt Premier League"
+  },
+  "90015": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/belgium/pro-league/208",
+    "makeyourstats_id": 208,
+    "country": "Belgium",
+    "league_name": "Pro League",
+    "profile_name": "Belgium Pro League"
+  },
+  "90016": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/switzerland/super-league/591",
+    "makeyourstats_id": 591,
+    "country": "Switzerland",
+    "league_name": "Super League",
+    "profile_name": "Switzerland Super League"
   }
 }
