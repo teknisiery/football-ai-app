@@ -21,10 +21,26 @@ EDITOR_STATE_KEYS = [
 ]
 
 
+def editor_key(name: str, league_code: int) -> str:
+    """Key widget editor yang spesifik per liga.
+
+    Key generik (mis. "edit_avg") membuat field bergantung penuh pada
+    pembersihan session_state saat ganti liga; bila pembersihan itu
+    terlewat (state widget lama bertahan), field menampilkan nilai
+    liga sebelumnya dan nilai itu ikut tersimpan ke liga terpilih
+    (bug editor berulang: field tetap nilai Argentina [155] untuk
+    liga mana pun). Dengan key per liga, nilai liga lain secara
+    struktural tidak bisa tampil di form liga ini.
+    """
+    return f"{name}_{int(league_code)}"
+
+
 def clear_editor_state(state) -> None:
     """Bersihkan nilai form editor liga dari session_state."""
+    prefixes = tuple(f"{name}_" for name in EDITOR_STATE_KEYS)
     for key in list(state.keys()):
-        if key in EDITOR_STATE_KEYS or key.startswith("edit_comb_"):
+        if (key in EDITOR_STATE_KEYS or key.startswith("edit_comb_")
+                or key.startswith(prefixes)):
             state.pop(key, None)
 
 
@@ -222,23 +238,23 @@ def render_league_editor(db_storage, session):
         # --- Statistik Dasar ---
         col_a, col_b = st.columns(2)
         with col_a:
-            new_avg = st.number_input("Avg Goals", min_value=0.0, value=float(liga_row.get('league_avg_goals', 2.5)), step=0.1, key="edit_avg")
+            new_avg = st.number_input("Avg Goals", min_value=0.0, value=float(liga_row.get('league_avg_goals', 2.5)), step=0.1, key=editor_key("edit_avg", selected_code))
         with col_b:
-            new_over25 = st.number_input("Over 2.5 %", min_value=0.0, max_value=1.0, value=float(liga_row.get('league_over25_pct', 0.5)), step=0.01, key="edit_over25")
+            new_over25 = st.number_input("Over 2.5 %", min_value=0.0, max_value=1.0, value=float(liga_row.get('league_over25_pct', 0.5)), step=0.01, key=editor_key("edit_over25", selected_code))
 
         col_c, col_d = st.columns(2)
         with col_c:
-            new_btts_pct = st.number_input("BTTS %", min_value=0.0, max_value=1.0, value=float(liga_row.get('league_btts_pct', 0.5)), step=0.01, key="edit_btts")
+            new_btts_pct = st.number_input("BTTS %", min_value=0.0, max_value=1.0, value=float(liga_row.get('league_btts_pct', 0.5)), step=0.01, key=editor_key("edit_btts", selected_code))
         with col_d:
-            new_under35 = st.number_input("Under 3.5 %", min_value=0.0, max_value=1.0, value=float(liga_row.get('league_under35_pct', 0.7)), step=0.01, key="edit_under35")
+            new_under35 = st.number_input("Under 3.5 %", min_value=0.0, max_value=1.0, value=float(liga_row.get('league_under35_pct', 0.7)), step=0.01, key=editor_key("edit_under35", selected_code))
 
         col_e, col_f = st.columns(2)
         with col_e:
-            new_home_win = st.number_input("Home Win %", min_value=0.0, max_value=1.0, value=float(liga_row.get('home_win_pct', 0.40)), step=0.01, key="edit_home_win")
+            new_home_win = st.number_input("Home Win %", min_value=0.0, max_value=1.0, value=float(liga_row.get('home_win_pct', 0.40)), step=0.01, key=editor_key("edit_home_win", selected_code))
         with col_f:
-            new_draw = st.number_input("Draw %", min_value=0.0, max_value=1.0, value=float(liga_row.get('draw_pct', 0.30)), step=0.01, key="edit_draw")
+            new_draw = st.number_input("Draw %", min_value=0.0, max_value=1.0, value=float(liga_row.get('draw_pct', 0.30)), step=0.01, key=editor_key("edit_draw", selected_code))
 
-        new_away_win = st.number_input("Away Win %", min_value=0.0, max_value=1.0, value=float(liga_row.get('away_win_pct', 0.30)), step=0.01, key="edit_away_win")
+        new_away_win = st.number_input("Away Win %", min_value=0.0, max_value=1.0, value=float(liga_row.get('away_win_pct', 0.30)), step=0.01, key=editor_key("edit_away_win", selected_code))
 
         # --- Home/Away Avg Goals ---
         new_home_avg_goals = st.number_input(
@@ -246,7 +262,7 @@ def render_league_editor(db_storage, session):
             min_value=0.0,
             value=float(liga_row.get('home_avg_goals', 1.20) or 1.20),
             step=0.01,
-            key="edit_home_avg_goals"
+            key=editor_key("edit_home_avg_goals", selected_code)
         )
 
         new_away_avg_goals = st.number_input(
@@ -254,7 +270,7 @@ def render_league_editor(db_storage, session):
             min_value=0.0,
             value=float(liga_row.get('away_avg_goals', 0.90) or 0.90),
             step=0.01,
-            key="edit_away_avg_goals"
+            key=editor_key("edit_away_avg_goals", selected_code)
         )
 
         # --- Prev/Last Round Avg Goals ---
@@ -263,7 +279,7 @@ def render_league_editor(db_storage, session):
             min_value=0.0,
             value=float(liga_row.get('prev_round_avg_goals', 2.5) or 2.5),
             step=0.01,
-            key="edit_prev_round_avg_goals"
+            key=editor_key("edit_prev_round_avg_goals", selected_code)
         )
 
         new_last_round_avg_goals = st.number_input(
@@ -271,7 +287,7 @@ def render_league_editor(db_storage, session):
             min_value=0.0,
             value=float(liga_row.get('last_round_avg_goals', 2.5) or 2.5),
             step=0.01,
-            key="edit_last_round_avg_goals"
+            key=editor_key("edit_last_round_avg_goals", selected_code)
         )
 
         # --- Total Matches ---
@@ -280,7 +296,7 @@ def render_league_editor(db_storage, session):
             min_value=0,
             value=int(liga_row.get('total_matches', 0) or 0),
             step=1,
-            key="edit_total_matches"
+            key=editor_key("edit_total_matches", selected_code)
         )
         # P1-1: peringatan data tipis — baseline liga ini di-shrink ke
         # rata-rata global saat dipakai model (bobot n/(n+30)).
@@ -306,7 +322,7 @@ def render_league_editor(db_storage, session):
             raw_paste = st.text_area(
                 "Tempel teks distribusi skor",
                 height=150,
-                key="paste_score_dist"
+                key=editor_key("paste_score_dist", selected_code)
             )
 
             categories = [
@@ -320,7 +336,7 @@ def render_league_editor(db_storage, session):
                 if parsed:
                     st.session_state['parsed_score_counts'] = parsed
                     for cat in categories:
-                        state_key = f"edit_comb_{cat.replace(':', '_')}"
+                        state_key = editor_key(f"edit_comb_{cat.replace(':', '_')}", selected_code)
                         st.session_state[state_key] = int(parsed.get(cat, 0))
                     st.success("Teks berhasil diparse. Silakan periksa input di atas.")
                 else:
@@ -337,7 +353,7 @@ def render_league_editor(db_storage, session):
             score_counts = {}
 
             for cat in categories:
-                state_key = f"edit_comb_{cat.replace(':', '_')}"
+                state_key = editor_key(f"edit_comb_{cat.replace(':', '_')}", selected_code)
                 default_count = int(round(current_dist.get(cat, 0.0) * current_total)) if current_total else 0
                 if state_key not in st.session_state:
                     st.session_state[state_key] = default_count
