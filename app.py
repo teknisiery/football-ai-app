@@ -2108,6 +2108,42 @@ def settled_match_count_7d(history_df, today=None):
     return int(((tanggal >= start_date) & (tanggal <= hari_ini)).sum())
 
 
+def cumulative_profit_series(history_df, baseline=None):
+    """Deret kumulatif AH/OU: baseline 109 + dataset seragam saat ini."""
+    if baseline is None:
+        baseline = load_settlement_baseline()
+    base_ah = float(baseline.get("ah", {}).get("profit", 0.0)) if baseline else 0.0
+    base_ou = float(baseline.get("ou", {}).get("profit", 0.0)) if baseline else 0.0
+    rows = [{
+        "Waktu": pd.Timestamp(CURRENT_DATASET_START) - pd.DateOffset(days=1),
+        "AH": base_ah,
+        "OU": base_ou,
+        "Total AH+OU": base_ah + base_ou,
+    }]
+    if history_df is None or history_df.empty or "settlement_time" not in history_df.columns:
+        return pd.DataFrame(rows).set_index("Waktu")
+    df = history_df.copy()
+    df["_dt"] = pd.to_datetime(df["settlement_time"], errors="coerce")
+    df = df.dropna(subset=["_dt"])
+    df = df[df["_dt"] >= pd.Timestamp(CURRENT_DATASET_START)]
+    base_uids = set(baseline.get("match_uids", [])) if baseline else set()
+    if base_uids and "match_uid" in df.columns:
+        df = df[~df["match_uid"].astype(str).isin({str(u) for u in base_uids})]
+    df = df.sort_values("_dt")
+    for idx in range(len(df)):
+        totals = compute_settlement_totals(
+            df.iloc[:idx + 1], start_date=CURRENT_DATASET_START)
+        ah = base_ah + totals["ah_profit"]
+        ou = base_ou + totals["ou_profit"]
+        rows.append({
+            "Waktu": df.iloc[idx]["_dt"],
+            "AH": ah,
+            "OU": ou,
+            "Total AH+OU": ah + ou,
+        })
+    return pd.DataFrame(rows).set_index("Waktu")
+
+
 def render_settlement(session: SessionManager, storage: StorageProvider):
     """Tab Settlement: total akumulasi profit AH + OU (2026-12-06).
 
@@ -2152,6 +2188,8 @@ def render_settlement(session: SessionManager, storage: StorageProvider):
         f"{live['n_matches']})")
     st.metric("Taruhan AH", f"{int(baseline.get('ah', {}).get('n_bets', 0)) + live['n_ah_bets'] if baseline else live['n_ah_bets']}")
     st.metric("Taruhan OU", f"{int(baseline.get('ou', {}).get('n_bets', 0)) + live['n_ou_bets'] if baseline else live['n_ou_bets']}")
+    st.markdown("**Grafik Profit Kumulatif AH dan OU**")
+    st.line_chart(cumulative_profit_series(raw, baseline))
     st.caption(
         "Baseline 109 match: AH+OU dihitung ulang dari model (backtest, "
         "logika Des 2026) karena match lama itu tidak punya taruhan AH "

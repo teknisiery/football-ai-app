@@ -224,3 +224,18 @@ def test_market_accumulation_excludes_old_history_before_current_dataset():
     # m2 OU menang +90.000 pada dataset saat ini; old1 OU menang
     # +90.000 lama harus dikecualikan.
     assert market_accumulated_profit(df, 'ou', baseline) == pytest.approx(-5000.0)
+
+
+def test_cumulative_profit_series_baseline_plus_current():
+    from app import cumulative_profit_series
+    baseline = {
+        'match_uids': [],
+        'ah': {'profit': -217495.0},
+        'ou': {'profit': -95000.0},
+    }
+    series = cumulative_profit_series(_history(), baseline)
+    assert list(series.columns) == ['AH', 'OU', 'Total AH+OU']
+    assert series.iloc[0]['AH'] == pytest.approx(-217495.0)
+    assert series.iloc[-1]['AH'] == pytest.approx(-127495.0)
+    assert series.iloc[-1]['OU'] == pytest.approx(-5000.0)
+    assert series.iloc[-1]['Total AH+OU'] == pytest.approx(-132495.0)
