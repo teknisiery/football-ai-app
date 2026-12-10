@@ -409,6 +409,8 @@ def test_refresh_extra_stats_updates_profile():
                    "prev_round": {"round": 20, "avg_goals": 2.5, "matches": 6, "total_goals": 15}}
     with patch("services.league_extra_stats_fetcher.fetch_correct_score_distribution",
                return_value=(fake_dist, 260, 84493)), \
+         patch("services.league_extra_stats_fetcher.fetch_round_avg_goals_mys",
+               side_effect=RuntimeError("mys down")), \
          patch("services.league_extra_stats_fetcher.fetch_round_avg_goals",
                return_value=fake_rounds):
         st = refresh_league_extra_stats(storage, 11541)
@@ -427,7 +429,9 @@ def test_refresh_extra_stats_updates_profile():
 def test_refresh_extra_stats_no_mapping_is_fail_safe():
     """Liga tanpa pemetaan -> status no_mapping, profil tidak disentuh."""
     storage = MagicMock()
-    st = refresh_league_extra_stats(storage, 480)  # Copa Sudamericana
+    with patch("services.league_extra_stats_fetcher.fetch_round_avg_goals_mys",
+               side_effect=ValueError("kompetisi cup")):
+        st = refresh_league_extra_stats(storage, 480)  # Copa Sudamericana
     assert st["correct_score"] == "no_mapping"
     assert st["round_avg"] == "no_mapping"
     storage.save_dataframe.assert_not_called()
@@ -439,8 +443,109 @@ def test_refresh_extra_stats_fetch_failure_is_fail_safe():
     storage.load_dataframe.return_value = _profile_df()
     with patch("services.league_extra_stats_fetcher.fetch_correct_score_distribution",
                side_effect=RuntimeError("boom")), \
+         patch("services.league_extra_stats_fetcher.fetch_round_avg_goals_mys",
+               side_effect=RuntimeError("boom")), \
          patch("services.league_extra_stats_fetcher.fetch_round_avg_goals",
                side_effect=RuntimeError("boom")):
         st = refresh_league_extra_stats(storage, 11541)
     assert st["correct_score"] == "fetch_failed"
     assert st["round_avg"] == "fetch_failed"
+
+
+# --- makeyourstats round avg (sumber utama sejak 2026-12-10) ----------------
+
+from services.league_extra_stats_fetcher import (
+    fetch_round_avg_goals_mys,
+    round_avg_from_mys_fixtures,
+)
+
+
+def _mys_fx(round_id, date, h, a, state="FT"):
+    return {"round_id": round_id, "starting_at": date, "state": state,
+            "scores": {"localteam_score": h, "visitorteam_score": a}}
+
+
+def test_mys_round_avg_skips_running_playoff_and_small_rounds():
+    fixtures = []
+    # prev round: 4 match, 10 gol -> 2.5 (round_id lebih besar dari last:
+    # urutan harus dari tanggal, bukan ID)
+    for i in range(4):
+        fixtures.append(_mys_fx(999, f"2026-12-01T1{i}:00:00", 2, 1))
+    fixtures[-1]["scores"] = {"localteam_score": 0, "visitorteam_score": 1}
+    # last round lengkap: 4 match, 14 gol -> 3.5
+    for i in range(4):
+        fixtures.append(_mys_fx(111, f"2026-12-08T1{i}:00:00", 3, 1))
+    fixtures[-1]["scores"] = {"localteam_score": 1, "visitorteam_score": 1}
+    # round berjalan (ada NS) dilewati
+    for i in range(4):
+        fixtures.append(_mys_fx(222, f"2026-12-15T1{i}:00:00", 5, 5,
+                                state="FT" if i else "NS"))
+    # playoff round_id null dilewati
+    fixtures.append(_mys_fx(None, "2026-12-16T10:00:00", 9, 9))
+    # round kecil <4 match dilewati
+    for i in range(2):
+        fixtures.append(_mys_fx(333, f"2026-12-17T1{i}:00:00", 9, 9))
+    res = round_avg_from_mys_fixtures(fixtures)
+    assert res["source"] == "makeyourstats"
+    assert res["last_round"]["round"] == 111
+    assert res["last_round"]["avg_goals"] == 3.5
+    assert res["prev_round"]["round"] == 999
+    assert res["prev_round"]["avg_goals"] == 2.5
+
+
+def test_mys_round_avg_none_when_no_complete_round():
+    fixtures = [_mys_fx(1, "2026-12-01T10:00:00", 1, 0, state="AWARDED")
+                for _ in range(4)]
+    assert round_avg_from_mys_fixtures(fixtures) is None
+
+
+def test_fetch_mys_round_avg_rejects_cup():
+    sess = MagicMock()
+    sess.get.return_value = _FakeResp({"is_cup": True, "fixtures": []})
+    with pytest.raises(ValueError):
+        fetch_round_avg_goals_mys(1116, session=sess)
+
+
+def test_refresh_extra_stats_prefers_mys_over_goaloo():
+    storage = MagicMock()
+    storage.load_dataframe.return_value = _profile_df()
+    saved = {}
+    storage.save_dataframe.side_effect = lambda n, df: saved.update(df=df.copy())
+    fake_rounds = {"sub_league": "makeyourstats", "source": "makeyourstats",
+                   "last_round": {"round": 414018, "avg_goals": 3.4444,
+                                  "matches": 9, "total_goals": 31},
+                   "prev_round": {"round": 414017, "avg_goals": 2.3333,
+                                  "matches": 9, "total_goals": 21}}
+    with patch("services.league_extra_stats_fetcher.fetch_correct_score_distribution",
+               return_value=({"1:0": 1.0}, 100, 1)), \
+         patch("services.league_extra_stats_fetcher.fetch_round_avg_goals_mys",
+               return_value=fake_rounds) as mys, \
+         patch("services.league_extra_stats_fetcher.fetch_round_avg_goals") as goaloo:
+        st = refresh_league_extra_stats(storage, 11541)
+    mys.assert_called_once()
+    goaloo.assert_not_called()
+    assert st["round_avg"] == "updated"
+    assert st["round_avg_source"] == "makeyourstats"
+    assert st["last_round_avg_goals"] == 3.4444
+    assert "makeyourstats" in st["detail"]
+
+
+def test_refresh_extra_stats_falls_back_to_goaloo_when_mys_fails():
+    storage = MagicMock()
+    storage.load_dataframe.return_value = _profile_df()
+    storage.save_dataframe.side_effect = lambda n, df: None
+    fake_rounds = {"sub_league": "Clausura",
+                   "last_round": {"round": 21, "avg_goals": 3.5,
+                                  "matches": 6, "total_goals": 21},
+                   "prev_round": {"round": 20, "avg_goals": 2.5,
+                                  "matches": 6, "total_goals": 15}}
+    with patch("services.league_extra_stats_fetcher.fetch_correct_score_distribution",
+               return_value=({"1:0": 1.0}, 100, 1)), \
+         patch("services.league_extra_stats_fetcher.fetch_round_avg_goals_mys",
+               side_effect=RuntimeError("mys down")), \
+         patch("services.league_extra_stats_fetcher.fetch_round_avg_goals",
+               return_value=fake_rounds):
+        st = refresh_league_extra_stats(storage, 11541)
+    assert st["round_avg"] == "updated"
+    assert st["round_avg_source"] == "goaloo"
+    assert "goaloo" in st["detail"] and "mys down" in st["detail"]

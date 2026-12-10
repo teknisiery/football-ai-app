@@ -14,7 +14,17 @@ Dua sumber, keduanya bisa diakses TANPA browser (HTTP biasa):
    Skor dengan salah satu sisi >= 5 digabung ke "Other".
    Pemetaan kode Sofascore -> slug ada di futbol24_sources.json.
 
-2. goaloo (last/prev round avg goal) — file JSON statis per liga:
+2. makeyourstats (last/prev round avg goal, sumber utama sejak
+   2026-12-10) — endpoint yang sama dengan statistik utama:
+   GET https://api.makeyourstats.com/api/v2/leagues/<id> (header
+   accesstoken UUID acak + referer makeyourstats). fixtures[] punya
+   round_id (ID opak; urutan round dari tanggal median fixture, bukan
+   ID), state (FT/NS/AWARDED), scores.localteam_score/visitorteam_score.
+   Fixture playoff round_id-nya null sehingga otomatis terlewat.
+   Pemetaan kode -> makeyourstats_id ada di league_sources.json.
+
+3. goaloo (last/prev round avg goal, fallback bila makeyourstats
+   gagal/belum terpetakan) — file JSON statis per liga:
    - https://football.goaloo.com/jsData/matchResult/json/<musim>/s<id>_en.json
    - ID liga + musim ada di football.goaloo.com/jsData/infoHeaderEn.js
    - Isi: ScheduleList = {sub_<id>: {R_<n>: [[match_id, liga, -1,
@@ -41,12 +51,15 @@ from datetime import datetime
 from typing import Any, Dict, Optional, Tuple
 
 import requests
+import uuid
 
 # Direktori root repo (folder yang berisi app.py).
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 FUTBOL24_API = "https://api.futbol24.com/api"
 GOALOO_BASE = "https://football.goaloo.com"
+MYS_API_BASE = "https://api.makeyourstats.com/api/v2"
+MYS_BASE = "https://makeyourstats.com"
 
 REQUEST_TIMEOUT = 30
 
@@ -312,6 +325,100 @@ def fetch_round_avg_goals(
     }
 
 
+
+# ---------------------------------------------------------------------------
+# makeyourstats — last/prev round avg goal (sumber utama)
+# ---------------------------------------------------------------------------
+
+def round_avg_from_mys_fixtures(fixtures, min_matches_per_round: int = 4):
+    """Hitung last/prev round avg goal dari fixtures[] API makeyourstats.
+
+    Round dikelompokkan per round_id (fixture playoff round_id null
+    dilewati). Round "lengkap" = semua fixture-nya state FT dan jumlah
+    match >= min_matches_per_round; round berjalan dilewati. Urutan
+    round dari tanggal median fixture-nya (round_id opak, tidak
+    berurutan kronologis). Mengembalikan dict berbentuk sama dengan
+    fetch_round_avg_goals goaloo, atau None bila tidak ada round
+    lengkap. State non-FT (NS/AWARDED/dll.) membuat round tidak
+    lengkap, sama seperti match belum selesai di goaloo.
+    """
+    rounds: Dict[Any, list] = {}
+    for fx in fixtures or []:
+        if not isinstance(fx, dict) or fx.get("round_id") is None:
+            continue
+        rounds.setdefault(fx["round_id"], []).append(fx)
+
+    completed = []
+    for round_id, matches in rounds.items():
+        if len(matches) < min_matches_per_round:
+            continue
+        if any(str(m.get("state", "")).upper() != "FT" for m in matches):
+            continue
+        goals = 0
+        ok = True
+        for m in matches:
+            scores = m.get("scores") or {}
+            try:
+                goals += int(scores["localteam_score"]) + int(
+                    scores["visitorteam_score"])
+            except (KeyError, TypeError, ValueError):
+                ok = False
+                break
+        if not ok:
+            continue
+        dates = sorted(
+            str(m.get("starting_at") or m.get("date_time") or "")
+            for m in matches)
+        median_date = dates[len(dates) // 2] if dates else ""
+        completed.append({
+            "round": round_id,
+            "avg_goals": round(goals / len(matches), 4),
+            "matches": len(matches),
+            "total_goals": goals,
+            "_median_date": median_date,
+        })
+    if not completed:
+        return None
+    completed.sort(key=lambda e: e["_median_date"])
+    for entry in completed:
+        entry.pop("_median_date", None)
+    return {
+        "sub_league": "makeyourstats",
+        "source": "makeyourstats",
+        "last_round": completed[-1],
+        "prev_round": completed[-2] if len(completed) >= 2 else None,
+    }
+
+
+def fetch_round_avg_goals_mys(
+    mys_id: int,
+    session: Optional[requests.Session] = None,
+    min_matches_per_round: int = 4,
+) -> Dict[str, Any]:
+    """Ambil last/prev round avg goal dari API makeyourstats.
+
+    Melempar exception bila gagal / kompetisi cup / tidak ada round
+    lengkap (ditangkap pemanggil, yang lalu fallback ke goaloo).
+    """
+    s = session or requests.Session()
+    headers = dict(_HEADERS)
+    headers["accesstoken"] = str(uuid.uuid4())
+    headers["referer"] = MYS_BASE + "/"
+    r = s.get(f"{MYS_API_BASE}/leagues/{int(mys_id)}",
+              headers=headers, timeout=REQUEST_TIMEOUT)
+    r.raise_for_status()
+    data = r.json()
+    if not isinstance(data, dict):
+        raise ValueError("respons API makeyourstats tidak valid")
+    if data.get("is_cup"):
+        raise ValueError("kompetisi cup di makeyourstats, round avg dilewati")
+    res = round_avg_from_mys_fixtures(
+        data.get("fixtures"), min_matches_per_round=min_matches_per_round)
+    if res is None:
+        raise ValueError(
+            f"makeyourstats: tidak ada round lengkap (id={mys_id})")
+    return res
+
 # ---------------------------------------------------------------------------
 # Refresh gabungan ke profil liga
 # ---------------------------------------------------------------------------
@@ -342,6 +449,7 @@ def refresh_league_extra_stats(
         "cs_top": None,
         "last_round_avg_goals": None,
         "prev_round_avg_goals": None,
+        "round_avg_source": None,
         "detail": "",
     }
     if league_code is None:
@@ -387,55 +495,86 @@ def refresh_league_extra_stats(
             status["correct_score"] = "fetch_failed"
             details.append(f"Correct Score: gagal ({e})")
 
-    # --- Round avg goal (goaloo) ---
+    # --- Round avg goal (makeyourstats utama, goaloo fallback) ---
+    from services.league_stats_fetcher import load_league_sources
+    mys_entry = load_league_sources().get(code) or {}
+    mys_id = mys_entry.get("makeyourstats_id")
     g_sources = load_goaloo_sources()
     gentry = g_sources.get(code)
-    if not gentry:
-        details.append("Round avg goal: liga belum terpetakan di goaloo")
-    else:
+    res = None
+    source = None
+    mys_error = None
+    if mys_id:
+        try:
+            res = fetch_round_avg_goals_mys(int(mys_id))
+            source = "makeyourstats"
+        except Exception as e:
+            mys_error = e
+    if res is None and gentry:
         try:
             res = fetch_round_avg_goals(
                 int(gentry["goaloo_id"]),
                 str(gentry["season"]),
                 sub_league_name=gentry.get("sub_league_name"),
             )
-            last = res.get("last_round")
-            prev = res.get("prev_round")
-            if last is None:
-                status["round_avg"] = "fetch_failed"
-                details.append("Round avg goal: tidak ada round lengkap di goaloo")
-            else:
-                profile_df = storage.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
-                mask = profile_df["league_code"] == int(league_code)
-                if mask.any():
-                    idx = profile_df[mask].index[0]
-                    profile_df.at[idx, "last_round_avg_goals"] = float(last["avg_goals"])
-                    if prev is not None:
-                        profile_df.at[idx, "prev_round_avg_goals"] = float(prev["avg_goals"])
-                    storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profile_df)
-                    if session is not None:
-                        session.invalidate_league_profile_cache()
-                    status["round_avg"] = "updated"
-                    status["last_round_avg_goals"] = float(last["avg_goals"])
-                    if prev is not None:
-                        status["prev_round_avg_goals"] = float(prev["avg_goals"])
-                    sub = res.get("sub_league", "")
-                    details.append(
-                        f"Round avg goal: diperbarui dari goaloo ({sub} — "
-                        f"last R{last['round']} avg {last['avg_goals']}"
-                        + (
-                            f", prev R{prev['round']} avg {prev['avg_goals']}"
-                            if prev is not None
-                            else ""
-                        )
-                        + ")"
-                    )
-                else:
-                    status["round_avg"] = "fetch_failed"
-                    details.append("Round avg goal: profil liga tidak ditemukan")
+            source = "goaloo"
         except Exception as e:
             status["round_avg"] = "fetch_failed"
-            details.append(f"Round avg goal: gagal ({e})")
+            details.append(
+                f"Round avg goal: gagal (makeyourstats: {mys_error}; "
+                f"goaloo: {e})" if mys_error else
+                f"Round avg goal: gagal ({e})")
+    if res is not None:
+        last = res.get("last_round")
+        prev = res.get("prev_round")
+        if last is None:
+            status["round_avg"] = "fetch_failed"
+            details.append(
+                f"Round avg goal: tidak ada round lengkap di {source}")
+        else:
+            profile_df = storage.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
+            mask = profile_df["league_code"] == int(league_code)
+            if mask.any():
+                idx = profile_df[mask].index[0]
+                profile_df.at[idx, "last_round_avg_goals"] = float(last["avg_goals"])
+                if prev is not None:
+                    profile_df.at[idx, "prev_round_avg_goals"] = float(prev["avg_goals"])
+                storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profile_df)
+                if session is not None:
+                    session.invalidate_league_profile_cache()
+                status["round_avg"] = "updated"
+                status["round_avg_source"] = source
+                status["last_round_avg_goals"] = float(last["avg_goals"])
+                if prev is not None:
+                    status["prev_round_avg_goals"] = float(prev["avg_goals"])
+                sub = res.get("sub_league", "")
+                details.append(
+                    f"Round avg goal: diperbarui dari {source} ({sub} — "
+                    f"last avg {last['avg_goals']}"
+                    + (
+                        f", prev avg {prev['avg_goals']}"
+                        if prev is not None
+                        else ""
+                    )
+                    + ")"
+                    + (f" [makeyourstats gagal: {mys_error}]"
+                       if source == "goaloo" and mys_error else "")
+                )
+            else:
+                status["round_avg"] = "fetch_failed"
+                details.append("Round avg goal: profil liga tidak ditemukan")
+    elif status["round_avg"] != "fetch_failed":
+        if mys_id and mys_error is not None and "cup" in str(mys_error):
+            details.append("Round avg goal: kompetisi cup, dilewati")
+        elif mys_id and mys_error is not None:
+            status["round_avg"] = "fetch_failed"
+            details.append(
+                f"Round avg goal: gagal dari makeyourstats ({mys_error}); "
+                "liga belum terpetakan di goaloo")
+        else:
+            details.append(
+                "Round avg goal: liga belum terpetakan di "
+                "makeyourstats/goaloo")
 
     status["detail"] = "; ".join(details)
     return status

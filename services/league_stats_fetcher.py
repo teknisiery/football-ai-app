@@ -486,7 +486,7 @@ def refresh_all_league_profiles(storage, session=None, progress_callback=None,
 
     Mengiterasi gabungan liga di profil + pemetaan makeyourstats. Per liga
     memperbarui ketiganya: statistik utama (API makeyourstats), distribusi
-    Correct Score (futbol24), prev/last round avg goal (goaloo).
+    Correct Score (futbol24), prev/last round avg goal (makeyourstats, fallback goaloo).
     Gagal-aman per liga DAN per sumber: satu kegagalan tidak menghentikan
     liga/sumber lain. Profil dimuat sekali, disimpan berkala (tiap
     `save_every` liga bila ada perubahan) dan di akhir — bukan simpan
@@ -501,6 +501,7 @@ def refresh_all_league_profiles(storage, session=None, progress_callback=None,
     """
     from services.league_extra_stats_fetcher import (
         fetch_correct_score_distribution, fetch_round_avg_goals,
+        fetch_round_avg_goals_mys,
         load_futbol24_sources, load_goaloo_sources)
     from services.resource_registry import ResourceRegistry
 
@@ -630,39 +631,70 @@ def refresh_all_league_profiles(storage, session=None, progress_callback=None,
             res["correct_score"] = "fetch_failed"
             details.append("Correct Score: profil liga tidak ditemukan")
 
-        # --- Prev/last round avg goal (goaloo) ---
+        # --- Prev/last round avg goal (makeyourstats, fallback goaloo) ---
         gentry = goaloo_sources.get(str(resolve_league_code(code)))
-        if gentry and idx is not None:
-            try:
-                rres = fetch_round_avg_goals(
-                    int(gentry["goaloo_id"]), str(gentry["season"]),
-                    sub_league_name=gentry.get("sub_league_name"))
+        mys_id = entry.get("makeyourstats_id")
+        if idx is not None and (mys_id or gentry):
+            rres = None
+            source = None
+            mys_error = None
+            if mys_id:
+                try:
+                    rres = fetch_round_avg_goals_mys(int(mys_id))
+                    source = "makeyourstats"
+                except Exception as exc:
+                    mys_error = exc
+            if rres is None and gentry:
+                try:
+                    rres = fetch_round_avg_goals(
+                        int(gentry["goaloo_id"]), str(gentry["season"]),
+                        sub_league_name=gentry.get("sub_league_name"))
+                    source = "goaloo"
+                except Exception as exc:
+                    res["round_avg"] = "fetch_failed"
+                    details.append(
+                        f"round avg goal gagal (makeyourstats: {mys_error}; "
+                        f"goaloo: {exc})" if mys_error else
+                        f"round avg goal gagal: {exc}")
+            if rres is not None:
                 last, prev = rres.get("last_round"), rres.get("prev_round")
                 if last is None:
-                    raise ValueError("tidak ada round lengkap di goaloo")
-                changed = False
-                for col, val in (("last_round_avg_goals", float(last["avg_goals"])),
-                                 ("prev_round_avg_goals",
-                                  float(prev["avg_goals"]) if prev else None)):
-                    if val is None:
-                        continue
-                    old = profile_df.at[idx, col]
-                    try:
-                        same = old is not None and abs(float(old) - val) < 1e-9
-                    except (TypeError, ValueError):
-                        same = False
-                    if not same:
-                        profile_df.at[idx, col] = val
-                        changed = True
-                res["round_avg"] = "updated" if changed else "unchanged"
-                dirty = dirty or changed
-                res["last_round_avg_goals"] = float(last["avg_goals"])
-                res["prev_round_avg_goals"] = (
-                    float(prev["avg_goals"]) if prev else None)
-            except Exception as exc:
-                res["round_avg"] = "fetch_failed"
-                details.append(f"round avg goal gagal: {exc}")
-        elif gentry:
+                    res["round_avg"] = "fetch_failed"
+                    details.append(
+                        f"round avg goal: tidak ada round lengkap di {source}")
+                else:
+                    changed = False
+                    for col, val in (("last_round_avg_goals", float(last["avg_goals"])),
+                                     ("prev_round_avg_goals",
+                                      float(prev["avg_goals"]) if prev else None)):
+                        if val is None:
+                            continue
+                        old = profile_df.at[idx, col]
+                        try:
+                            same = old is not None and abs(float(old) - val) < 1e-9
+                        except (TypeError, ValueError):
+                            same = False
+                        if not same:
+                            profile_df.at[idx, col] = val
+                            changed = True
+                    res["round_avg"] = "updated" if changed else "unchanged"
+                    res["round_avg_source"] = source
+                    dirty = dirty or changed
+                    res["last_round_avg_goals"] = float(last["avg_goals"])
+                    res["prev_round_avg_goals"] = (
+                        float(prev["avg_goals"]) if prev else None)
+                    if source == "goaloo" and mys_error:
+                        details.append(
+                            f"round avg goal dari goaloo "
+                            f"(makeyourstats gagal: {mys_error})")
+            elif res["round_avg"] != "fetch_failed":
+                if mys_error is not None and "cup" in str(mys_error):
+                    details.append("round avg goal: kompetisi cup, dilewati")
+                else:
+                    res["round_avg"] = "fetch_failed"
+                    details.append(
+                        f"round avg goal gagal dari makeyourstats: {mys_error}")
+        elif mys_id or gentry:
             res["round_avg"] = "fetch_failed"
             details.append("round avg goal: profil liga tidak ditemukan")
 
