@@ -367,8 +367,15 @@ def test_mapping_files_load():
         assert f24[code]["futbol24_id"] == f24_id
         assert g[code]["goaloo_id"] == goaloo_id
         assert g[code]["season"] == "2026-2027"
-    assert len(f24) == 72
-    assert len(g) == 71
+    # Honduras (925): goaloo saja, futbol24 belum ketemu; Costa Rica (11535) lengkap
+    assert "925" not in f24
+    assert g["925"]["goaloo_id"] == 577
+    assert g["925"]["season"] == "2026-2027"
+    assert f24["11535"]["futbol24_id"] == 86980
+    assert g["11535"]["goaloo_id"] == 504
+    assert g["11535"]["season"] == "2026-2027"
+    assert len(f24) == 79
+    assert len(g) == 79
     # Ettan South punya sub_league_name
     assert g["68"].get("sub_league_name") == "South"
     # tidak ada duplikat id di masing-masing pemetaan

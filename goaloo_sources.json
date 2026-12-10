@@ -461,5 +461,17 @@
     "season": "2026-2027",
     "goaloo_name": "SUI SL",
     "league_name": "Switzerland Super League"
+  },
+  "925": {
+    "goaloo_id": 577,
+    "season": "2026-2027",
+    "goaloo_name": "HON Lig1",
+    "league_name": "Honduras Liga Nacional"
+  },
+  "11535": {
+    "goaloo_id": 504,
+    "season": "2026-2027",
+    "goaloo_name": "CRC D1",
+    "league_name": "Costa Rica Primera Division"
   }
 }

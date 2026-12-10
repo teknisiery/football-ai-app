@@ -187,7 +187,7 @@ class TestRefresh:
 
     def test_mapping_file_loads(self):
         sources = load_league_sources()
-        assert len(sources) == 73  # 66 sebelumnya + 7 liga bekas kode sementara 90001-90007 berkunci kode Sofascore asli
+        assert len(sources) == 81  # + Ukraina/India/Ekstraklasa/Mesir/Belgia/Swiss + Honduras/Costa Rica
         assert sources["11539"]["makeyourstats_id"] == 672
         assert sources["278"]["makeyourstats_id"] == 770
         assert sources["11541"]["makeyourstats_id"] == 755
@@ -237,6 +237,11 @@ class TestRefresh:
         # Premier League Inggris (17) — jangan tertukar dengan Championship (18)
         assert sources["17"]["makeyourstats_id"] == 8
         assert sources["17"]["country"] == "England"
+        # Honduras (925) + Costa Rica (11535)
+        assert sources["925"]["makeyourstats_id"] == 734
+        assert sources["925"]["country"] == "Honduras"
+        assert sources["11535"]["makeyourstats_id"] == 687
+        assert sources["11535"]["country"] == "Costa Rica"
         # Bekas kode sementara 90001-90007: kunci kanonis Sofascore asli,
         # profil lama tetap terhubung lewat alias.
         expected = {

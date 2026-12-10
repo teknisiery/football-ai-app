@@ -551,5 +551,19 @@
     "country": "Switzerland",
     "league_name": "Super League",
     "profile_name": "Switzerland Super League"
+  },
+  "925": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/honduras/liga-nacional/734",
+    "makeyourstats_id": 734,
+    "country": "Honduras",
+    "league_name": "Liga Nacional",
+    "profile_name": "Honduras Liga Nacional"
+  },
+  "11535": {
+    "makeyourstats_url": "https://makeyourstats.com/football/league/costa-rica/primera-division/687",
+    "makeyourstats_id": 687,
+    "country": "Costa Rica",
+    "league_name": "Primera Division",
+    "profile_name": "Costa Rica Primera Division"
   }
 }
