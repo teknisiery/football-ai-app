@@ -1970,7 +1970,10 @@ def is_likely_live(kickoff_raw):
     return ts <= now_wib <= ts + timedelta(hours=2)
 
 
-def compute_settlement_totals(history_df, exclude_uids=None):
+CURRENT_DATASET_START = "2026-12-04"
+
+
+def compute_settlement_totals(history_df, exclude_uids=None, start_date=None):
     """Total akumulasi profit AH + OU dari match yang sudah settle.
 
     Dipakai tab Settlement (2026-12-06, permintaan Ery): total gabungan
@@ -1992,6 +1995,8 @@ def compute_settlement_totals(history_df, exclude_uids=None):
     if 'settlement_time' in df.columns:
         df['_dt'] = pd.to_datetime(df['settlement_time'], errors='coerce')
         df = df.dropna(subset=['_dt'])
+        if start_date:
+            df = df[df['_dt'] >= pd.Timestamp(start_date)]
     n_matches = len(df)
     if n_matches == 0:
         return empty
@@ -2077,8 +2082,10 @@ def market_accumulated_profit(history_df, market, baseline=None):
     base_profit = (
         float(baseline.get(market, {}).get("profit", 0.0)) if baseline else 0.0
     )
-    live = compute_settlement_totals(history_df, exclude_uids=base_uids)
-    return base_profit + live[f"{market}_profit"]
+    current = compute_settlement_totals(
+        history_df, exclude_uids=base_uids,
+        start_date=CURRENT_DATASET_START)
+    return base_profit + current[f"{market}_profit"]
 
 
 def settled_match_count_7d(history_df, today=None):
@@ -2104,10 +2111,10 @@ def settled_match_count_7d(history_df, today=None):
 def render_settlement(session: SessionManager, storage: StorageProvider):
     """Tab Settlement: total akumulasi profit AH + OU (2026-12-06).
 
-    Baseline 109 match (backtest, Apr–Sep 2026) + live (taruhan AH/OU
-    yang tersimpan di history, di luar 109 match baseline — supaya
-    tidak double-counting). Rincian per pasar + daftar history ada di
-    tab AH dan OU masing-masing.
+    Baseline 109 match (backtest, Apr–Sep 2026) + dataset seragam
+    saat ini mulai 4 Des 2026. History lama di luar baseline tidak
+    masuk akumulasi. Rincian per pasar + daftar history ada di tab
+    AH dan OU masing-masing.
     """
     st.subheader("📝 Settlement — Total Akumulasi AH + OU")
     try:
@@ -2119,7 +2126,8 @@ def render_settlement(session: SessionManager, storage: StorageProvider):
         return
     baseline = load_settlement_baseline()
     base_uids = set(baseline.get("match_uids", [])) if baseline else set()
-    live = compute_settlement_totals(raw, exclude_uids=base_uids)
+    live = compute_settlement_totals(
+        raw, exclude_uids=base_uids, start_date=CURRENT_DATASET_START)
     base_total = float(baseline.get("total_profit", 0.0)) if baseline else 0.0
     base_ah = float(baseline.get("ah", {}).get("profit", 0.0)) if baseline else 0.0
     base_ou = float(baseline.get("ou", {}).get("profit", 0.0)) if baseline else 0.0
@@ -2135,15 +2143,22 @@ def render_settlement(session: SessionManager, storage: StorageProvider):
             "Baseline 109 match (backtest Apr–Sep 2026)",
             f"Rp {base_total:+,.0f}  (AH Rp {base_ah:+,.0f} · OU Rp {base_ou:+,.0f})",
         )
-    st.metric("Live (di luar baseline)", f"Rp {live['total_profit']:+,.0f}")
-    st.metric("Match yang sudah settle", f"{base_n + live['n_matches']} (baseline {base_n} + live {live['n_matches']})")
+    st.metric(
+        "Dataset seragam saat ini (mulai 4 Des 2026)",
+        f"Rp {live['total_profit']:+,.0f}")
+    st.metric(
+        "Match akumulasi",
+        f"{base_n + live['n_matches']} (baseline {base_n} + saat ini "
+        f"{live['n_matches']})")
     st.metric("Taruhan AH", f"{int(baseline.get('ah', {}).get('n_bets', 0)) + live['n_ah_bets'] if baseline else live['n_ah_bets']}")
     st.metric("Taruhan OU", f"{int(baseline.get('ou', {}).get('n_bets', 0)) + live['n_ou_bets'] if baseline else live['n_ou_bets']}")
     st.caption(
         "Baseline 109 match: AH+OU dihitung ulang dari model (backtest, "
         "logika Des 2026) karena match lama itu tidak punya taruhan AH "
-        "tersimpan. Live: taruhan AH/OU yang tersimpan di history, di luar "
-        "109 match baseline. Rincian per match ada di tab AH dan OU."
+        "tersimpan. Sesudah baseline hanya dataset seragam saat ini mulai "
+        "4 Des 2026 yang masuk akumulasi; history lama tetap tersimpan "
+        "untuk pembelajaran tetapi tidak dihitung. Rincian per match ada "
+        "di tab AH dan OU."
     )
 
 

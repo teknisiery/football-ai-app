@@ -202,3 +202,25 @@ def test_settled_match_count_7d_includes_rows_without_prediction_ah():
     ])
     assert settled_match_count_7d(df, date(2026, 12, 9)) == 2
     assert settled_match_count_7d(pd.DataFrame(), date(2026, 12, 9)) == 0
+
+
+def test_market_accumulation_excludes_old_history_before_current_dataset():
+    """Akumulasi mulai baseline 109 + dataset seragam saat ini.
+
+    History lama di luar baseline tidak boleh masuk lagi sebagai
+    ribuan match live.
+    """
+    from app import market_accumulated_profit
+    df = _history()
+    old = df.iloc[[1]].copy()
+    old['match_uid'] = 'old1'
+    old['settlement_time'] = '2026-09-01 10:00:00'
+    df = pd.concat([df, old], ignore_index=True)
+    baseline = {
+        'match_uids': [],
+        'ah': {'profit': -217495.0},
+        'ou': {'profit': -95000.0},
+    }
+    # m2 OU menang +90.000 pada dataset saat ini; old1 OU menang
+    # +90.000 lama harus dikecualikan.
+    assert market_accumulated_profit(df, 'ou', baseline) == pytest.approx(-5000.0)
