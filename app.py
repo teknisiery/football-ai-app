@@ -64,9 +64,10 @@ except ImportError:  # redeploy sebagian: modul lama belum punya fungsi baru
         return (fallback or f"liga {code}").strip()
 from services.pending_service import PendingService
 try:
-    from services.score_correction import correct_settled_score
+    from services.score_correction import correct_settled_score, closing_defaults
 except ImportError:  # redeploy sebagian: fitur koreksi belum tersedia
     correct_settled_score = None
+    closing_defaults = None
 from services.threshold_service import ThresholdService
 from services.coherence_filter import evaluate_coherence
 from services.ah_decision import decide_ah, settle_ah, display_ah_line
@@ -2934,13 +2935,16 @@ def render_history(session: SessionManager, storage: StorageProvider):
     if flash:
         st.success(flash)
 
-    if correct_settled_score is not None and 'match_uid' in raw.columns:
-        with st.expander("✏️ Koreksi Skor Pertandingan Sudah Settle"):
+    if (correct_settled_score is not None and closing_defaults is not None
+            and 'match_uid' in raw.columns):
+        with st.expander("✏️ Koreksi Skor & Closing Odds Pertandingan Sudah Settle"):
             st.caption(
-                "Untuk salah input HT/FT. Koreksi memperbarui History, "
-                "dataset_with_goal, dan dataset yang memuat match yang sama, "
-                "lalu menghitung ulang hasil/profit OU, AH, CS, 1X2, dan BTTS. "
-                "Tanggal settlement tidak diubah.")
+                "Untuk salah input HT/FT dan/atau closing odds. Koreksi "
+                "memperbarui History, dataset_with_goal, dan dataset yang "
+                "memuat match yang sama. Skor berubah menghitung ulang "
+                "hasil/profit OU, AH, CS, 1X2, dan BTTS; koreksi closing "
+                "saja hanya memperbarui closing odds dan CLV. Tanggal "
+                "settlement tidak diubah. Kosong = tidak ada data.")
             recent = raw.head(100).copy()
             options = []
             labels = {}
@@ -2990,16 +2994,130 @@ def render_history(session: SessionManager, storage: StorageProvider):
                     value=_score_value('away_goals'),
                     key=f"corr_ft_away_{key_suffix}")
 
-            if st.button("💾 Simpan Koreksi Skor",
+            # Closing odds tersimpan ter-load sebagai default; 0/kosong
+            # di form berarti tidak ada data. Satu pasar harus lengkap
+            # atau kosong semua (divalidasi di score_correction).
+            _close = closing_defaults(selected.to_dict())
+
+            def _close_num(column):
+                value = _close.get(column)
+                return float(value) if value is not None else 0.0
+
+            st.markdown(
+                "**Closing odds** — record prematch terakhir sebelum "
+                "kickoff aktual. Garis AH internal: positif = home "
+                "memberi voor, negatif = away memberi voor.")
+            cc1, cc2, cc3 = st.columns(3)
+            with cc1:
+                corr_close_ou_line = st.number_input(
+                    "Close OU Line", step=0.25, format="%.2f",
+                    value=_close_num('close_ou_line'),
+                    key=f"corr_cloul_{key_suffix}")
+            with cc2:
+                corr_close_over = st.number_input(
+                    "Close Over", min_value=0.0, step=0.01, format="%.2f",
+                    value=_close_num('close_over_odds'),
+                    key=f"corr_clo_{key_suffix}")
+            with cc3:
+                corr_close_under = st.number_input(
+                    "Close Under", min_value=0.0, step=0.01, format="%.2f",
+                    value=_close_num('close_under_odds'),
+                    key=f"corr_clu_{key_suffix}")
+            cc4, cc5, cc6 = st.columns(3)
+            with cc4:
+                corr_close_ah_line = st.number_input(
+                    "Close AH Line (internal)", step=0.25, format="%.2f",
+                    value=_close_num('close_ah_line_internal'),
+                    key=f"corr_clahl_{key_suffix}")
+            with cc5:
+                corr_close_ah_home = st.number_input(
+                    "Close AH Home", min_value=0.0, step=0.01, format="%.2f",
+                    value=_close_num('close_ah_home_odds'),
+                    key=f"corr_clahh_{key_suffix}")
+            with cc6:
+                corr_close_ah_away = st.number_input(
+                    "Close AH Away", min_value=0.0, step=0.01, format="%.2f",
+                    value=_close_num('close_ah_away_odds'),
+                    key=f"corr_claha_{key_suffix}")
+            cc7, cc8, cc9 = st.columns(3)
+            with cc7:
+                corr_close_1x2_home = st.number_input(
+                    "Close 1X2 Home", min_value=0.0, step=0.01, format="%.2f",
+                    value=_close_num('close_1x2_home_odds'),
+                    key=f"corr_cl1h_{key_suffix}")
+            with cc8:
+                corr_close_1x2_draw = st.number_input(
+                    "Close 1X2 Draw", min_value=0.0, step=0.01, format="%.2f",
+                    value=_close_num('close_1x2_draw_odds'),
+                    key=f"corr_cl1d_{key_suffix}")
+            with cc9:
+                corr_close_1x2_away = st.number_input(
+                    "Close 1X2 Away", min_value=0.0, step=0.01, format="%.2f",
+                    value=_close_num('close_1x2_away_odds'),
+                    key=f"corr_cl1a_{key_suffix}")
+            corr_closing_source = st.text_input(
+                "Sumber closing odds",
+                value=_close.get('closing_source') or '',
+                key=f"corr_clsrc_{key_suffix}")
+            cc10, cc11, cc12 = st.columns(3)
+            with cc10:
+                corr_close_ou_record = st.text_input(
+                    "Waktu record closing OU (UTC ISO)",
+                    value=_close.get('close_ou_record_at') or '',
+                    key=f"corr_clout_{key_suffix}")
+            with cc11:
+                corr_close_ah_record = st.text_input(
+                    "Waktu record closing AH (UTC ISO)",
+                    value=_close.get('close_ah_record_at') or '',
+                    key=f"corr_claht_{key_suffix}")
+            with cc12:
+                corr_close_1x2_record = st.text_input(
+                    "Waktu record closing 1X2 (UTC ISO)",
+                    value=_close.get('close_1x2_record_at') or '',
+                    key=f"corr_cl1t_{key_suffix}")
+
+            if st.button("💾 Simpan Koreksi Skor & Closing Odds",
                          key=f"corr_save_{key_suffix}"):
                 try:
+                    def _odds_or_none(value):
+                        return float(value) if float(value) != 0 else None
+
+                    closing_odds = {
+                        'close_ou_line': (
+                            float(corr_close_ou_line)
+                            if corr_close_ou_line != 0
+                            or corr_close_over != 0
+                            or corr_close_under != 0 else None),
+                        'close_over_odds': _odds_or_none(corr_close_over),
+                        'close_under_odds': _odds_or_none(corr_close_under),
+                        'close_ou_record_at': corr_close_ou_record,
+                        'close_ah_line_internal': (
+                            float(corr_close_ah_line)
+                            if corr_close_ah_line != 0
+                            or corr_close_ah_home != 0
+                            or corr_close_ah_away != 0 else None),
+                        'close_ah_home_odds': _odds_or_none(
+                            corr_close_ah_home),
+                        'close_ah_away_odds': _odds_or_none(
+                            corr_close_ah_away),
+                        'close_ah_record_at': corr_close_ah_record,
+                        'close_1x2_home_odds': _odds_or_none(
+                            corr_close_1x2_home),
+                        'close_1x2_draw_odds': _odds_or_none(
+                            corr_close_1x2_draw),
+                        'close_1x2_away_odds': _odds_or_none(
+                            corr_close_1x2_away),
+                        'close_1x2_record_at': corr_close_1x2_record,
+                        'closing_source': corr_closing_source,
+                    }
                     summary = correct_settled_score(
                         storage, str(selected_uid),
                         int(ht_home), int(ht_away),
-                        int(ft_home), int(ft_away))
+                        int(ft_home), int(ft_away),
+                        closing_odds=closing_odds)
                     st.session_state["_score_correction_flash"] = (
-                        f"Skor {summary['home_team']} vs "
-                        f"{summary['away_team']} dikoreksi menjadi "
+                        f"Koreksi {summary['home_team']} vs "
+                        f"{summary['away_team']} tersimpan: "
                         f"HT {ht_home}-{ht_away}, FT {ft_home}-{ft_away}. "
                         f"Dataset terupdate: "
                         f"{', '.join(summary['updated_resources'])}. "
@@ -3009,7 +3127,7 @@ def render_history(session: SessionManager, storage: StorageProvider):
                         f"Rp{summary['profit_ah']:+,.0f}.")
                     st.rerun()
                 except Exception as exc:
-                    st.error(f"Koreksi skor gagal: {exc}")
+                    st.error(f"Koreksi gagal: {exc}")
 
     st.dataframe(raw.head(20)[['settlement_time','home_team','away_team','prediction','home_goals','away_goals']])
 

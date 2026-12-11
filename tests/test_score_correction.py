@@ -117,3 +117,165 @@ def test_correct_score_rejects_ht_above_ft_without_saving():
     with pytest.raises(ValueError):
         correct_settled_score(storage, row["match_uid"], 1, 0, 0, 1)
     assert storage.saved == []
+
+
+from services.score_correction import closing_defaults, normalize_closing_odds
+
+PRESTON_CLOSING = {
+    "close_ou_line": 2.25,
+    "close_over_odds": 1.78,
+    "close_under_odds": 2.03,
+    "close_ou_record_at": "2026-12-11T08:53:00Z",
+    "close_ah_line_internal": -0.25,
+    "close_ah_home_odds": 1.95,
+    "close_ah_away_odds": 1.85,
+    "close_ah_record_at": "2026-12-11T08:53:00Z",
+    "close_1x2_home_odds": 3.10,
+    "close_1x2_draw_odds": 3.30,
+    "close_1x2_away_odds": 2.20,
+    "close_1x2_record_at": "2026-12-11T08:50:00Z",
+    "closing_source": "goaloo Bet365",
+}
+
+
+def _preston_row():
+    row = _row()
+    row.update({
+        "match_uid": "Preston Lions|South Melbourne|2026-12-11 15:30:00",
+        "home_team": "Preston Lions",
+        "away_team": "South Melbourne",
+        "home_ht_goals": 3, "away_ht_goals": 1,
+        "home_goals": 3, "away_goals": 1,
+        "totalgol_ht": 4, "totalgol_ft": 4,
+        "settlement_time": "2026-12-11 17:40:00",
+        "prediction": "OVER 2.25", "recommendation": "TARUHAN OVER",
+        "stake": 100000, "current_ou": 2.25,
+        "current_over_odds": 1.90, "current_under_odds": 1.90,
+        "profit": 90000.0, "result": "FULL WIN",
+        "prediction_ah": "AWAY", "stake_ah": 111000, "ah_line": -0.25,
+        "ah_home_odds": 1.88, "ah_away_odds": 1.90,
+        "profit_ah": 99900.0, "result_ah": "FULL WIN",
+        "prediction_1x2": "AWAY", "market_odds_1x2_away": 2.30,
+        # Nilai lama aplikasi yang salah (kick-off aktual mundur).
+        "close_ou_line": 2.5, "close_over_odds": 1.95,
+        "close_under_odds": 1.85, "close_ou_record_at": "2026-12-11T08:20:00Z",
+        "close_ah_line_internal": -0.25, "close_ah_home_odds": 1.88,
+        "close_ah_away_odds": 1.93,
+        "close_ah_record_at": "2026-12-11T08:20:00Z",
+        "close_1x2_home_odds": 3.10, "close_1x2_draw_odds": 3.30,
+        "close_1x2_away_odds": 2.15,
+        "close_1x2_record_at": "2026-12-11T08:20:00Z",
+        "closing_source": "goaloo Bet365",
+        "clv_ou": None, "clv_ah": 1.90 / 1.93 - 1, "clv_1x2": 2.30 / 2.15 - 1,
+    })
+    return row
+
+
+def _preston_storage(row=None):
+    row = row or _preston_row()
+    return FakeStorage({
+        ResourceRegistry.HISTORY.id: pd.DataFrame([row]),
+        ResourceRegistry.DATASET_WITH_GOAL.id: pd.DataFrame([row]),
+        # dataset tanpa kolom closing: harus ditambah saat koreksi.
+        ResourceRegistry.DATASET.id: pd.DataFrame([{
+            "match_uid": row["match_uid"],
+            "home_goals": 3, "away_goals": 1,
+        }]),
+    })
+
+
+def test_closing_defaults_load_stored_values():
+    defaults = closing_defaults(_preston_row())
+    assert defaults["close_ou_line"] == 2.5
+    assert defaults["close_over_odds"] == 1.95
+    assert defaults["close_ah_line_internal"] == -0.25
+    assert defaults["close_1x2_away_odds"] == 2.15
+    assert defaults["closing_source"] == "goaloo Bet365"
+    empty = closing_defaults({})
+    assert empty["close_over_odds"] is None
+    assert empty["close_ou_record_at"] == ""
+
+
+def test_correct_closing_preston_exact_without_touching_score_or_profit():
+    storage = _preston_storage()
+    uid = _preston_row()["match_uid"]
+    summary = correct_settled_score(
+        storage, uid, 3, 1, 3, 1, closing_odds=dict(PRESTON_CLOSING))
+
+    assert summary["updated_resources"] == [
+        "history", "dataset_with_goal", "dataset"]
+    for resource_id in ("history", "dataset_with_goal", "dataset"):
+        corrected = storage.frames[resource_id].iloc[0]
+        for column, value in PRESTON_CLOSING.items():
+            assert corrected[column] == value, (resource_id, column)
+    for resource_id in ("history", "dataset_with_goal"):
+        corrected = storage.frames[resource_id].iloc[0]
+        assert corrected["home_ht_goals"] == 3
+        assert corrected["home_goals"] == 3
+        assert corrected["away_goals"] == 1
+        assert corrected["stake"] == 100000
+        assert corrected["stake_ah"] == 111000
+        assert corrected["profit"] == 90000.0
+        assert corrected["profit_ah"] == 99900.0
+        assert corrected["settlement_time"] == "2026-12-11 17:40:00"
+        # CLV garis sama: OU 2.25=2.25, AH -0.25=-0.25.
+        assert corrected["clv_ou"] == pytest.approx(1.90 / 1.78 - 1)
+        assert corrected["clv_ah"] == pytest.approx(1.90 / 1.85 - 1)
+        assert corrected["clv_1x2"] == pytest.approx(2.30 / 2.20 - 1)
+
+
+def test_correct_closing_different_line_gives_no_same_line_clv():
+    storage = _preston_storage()
+    closing = dict(PRESTON_CLOSING)
+    closing["close_ou_line"] = 2.5       # taruhan OU 2.25
+    closing["close_ah_line_internal"] = 0.0  # taruhan AH -0.25
+    correct_settled_score(
+        storage, _preston_row()["match_uid"], 3, 1, 3, 1,
+        closing_odds=closing)
+    corrected = storage.frames["history"].iloc[0]
+    assert corrected["close_ou_line"] == 2.5
+    assert corrected["close_ah_line_internal"] == 0.0
+    assert pd.isna(corrected["clv_ou"])
+    assert pd.isna(corrected["clv_ah"])
+    assert corrected["clv_1x2"] == pytest.approx(2.30 / 2.20 - 1)
+
+
+def test_correct_closing_empty_stays_empty_not_zero():
+    storage = _preston_storage()
+    correct_settled_score(
+        storage, _preston_row()["match_uid"], 3, 1, 3, 1,
+        closing_odds={})
+    corrected = storage.frames["history"].iloc[0]
+    for column in PRESTON_CLOSING:
+        assert pd.isna(corrected[column]), column
+    assert pd.isna(corrected["clv_ou"])
+    assert pd.isna(corrected["clv_ah"])
+    assert corrected["profit"] == 90000.0
+
+
+@pytest.mark.parametrize("closing", [
+    {"close_ou_line": 2.25, "close_over_odds": 1.0,
+     "close_under_odds": 2.03},                       # odds tidak > 1
+    {"close_ou_line": 2.25, "close_over_odds": 1.78},  # parsial satu sisi
+    {"close_over_odds": 1.78, "close_under_odds": 2.03},  # tanpa garis
+    {"close_ou_line": 2.3, "close_over_odds": 1.78,
+     "close_under_odds": 2.03},                       # garis bukan 0,25
+    {"close_ou_line": 2.25},                          # garis tanpa odds
+    {"close_1x2_home_odds": 3.10, "close_1x2_draw_odds": 3.30,
+     "close_1x2_away_odds": 2.20,
+     "close_1x2_record_at": "bukan-waktu"},           # ISO tidak valid
+    {"close_ah_line_internal": -9.0, "close_ah_home_odds": 1.95,
+     "close_ah_away_odds": 1.85},                     # garis tak masuk akal
+])
+def test_correct_closing_validation_failure_writes_nothing(closing):
+    storage = _preston_storage()
+    with pytest.raises(ValueError):
+        correct_settled_score(
+            storage, _preston_row()["match_uid"], 3, 1, 3, 1,
+            closing_odds=closing)
+    assert storage.saved == []
+    assert storage.frames["history"].iloc[0]["close_over_odds"] == 1.95
+
+
+def test_normalize_closing_none_means_no_correction():
+    assert normalize_closing_odds(None) is None

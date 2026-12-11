@@ -8,7 +8,8 @@ skor/profit lama yang bertentangan dengan skor aktual.
 from __future__ import annotations
 
 import math
-from typing import Any
+from datetime import datetime
+from typing import Any, Optional
 
 import pandas as pd
 
@@ -16,6 +17,183 @@ from services.ah_decision import settle_ah
 from services.resource_registry import ResourceRegistry
 from services.settlement import SettlementEngine
 from services.storage import DatabaseManager
+
+# Field closing odds yang boleh dikoreksi setelah settle. Nama kolom
+# sama dengan kontrak provenance/pending (services/provenance.py).
+CLOSING_EDIT_COLUMNS = [
+    "close_ou_line", "close_over_odds", "close_under_odds",
+    "close_ou_record_at",
+    "close_ah_line_internal", "close_ah_home_odds", "close_ah_away_odds",
+    "close_ah_record_at",
+    "close_1x2_home_odds", "close_1x2_draw_odds", "close_1x2_away_odds",
+    "close_1x2_record_at",
+    "closing_source",
+]
+_CLOSING_CLV_COLUMNS = ["clv_ou", "clv_ah", "clv_1x2"]
+_CLOSING_MARKETS = {
+    "OU": {
+        "line": "close_ou_line",
+        "odds": ["close_over_odds", "close_under_odds"],
+        "record": "close_ou_record_at",
+        "line_range": (0.25, 10.0),
+    },
+    "AH": {
+        "line": "close_ah_line_internal",
+        "odds": ["close_ah_home_odds", "close_ah_away_odds"],
+        "record": "close_ah_record_at",
+        "line_range": (-5.0, 5.0),
+    },
+    "1X2": {
+        "line": None,
+        "odds": ["close_1x2_home_odds", "close_1x2_draw_odds",
+                 "close_1x2_away_odds"],
+        "record": "close_1x2_record_at",
+        "line_range": None,
+    },
+}
+
+
+def _clean_text(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    if isinstance(value, float) and math.isnan(value):
+        return None
+    text = str(value).strip()
+    return text if text and text.lower() not in ("nan", "none") else None
+
+
+def _closing_number(value: Any) -> Optional[float]:
+    """Angka closing; kosong/0/NaN berarti tidak ada data (None)."""
+    if value is None:
+        return None
+    if isinstance(value, str) and not value.strip():
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"Nilai closing odds tidak valid: {value!r}.")
+    if math.isnan(number) or number == 0:
+        return None
+    if not math.isfinite(number):
+        raise ValueError(f"Nilai closing odds tidak valid: {value!r}.")
+    return number
+
+
+def _validate_record_at(value: Any, market: str) -> Optional[str]:
+    text = _clean_text(value)
+    if text is None:
+        return None
+    try:
+        datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError(
+            f"Waktu record closing {market} bukan ISO valid: {text!r}.")
+    return text
+
+
+def normalize_closing_odds(closing_odds: Optional[dict]) -> Optional[dict]:
+    """Validasi + normalisasi koreksi closing odds.
+
+    Mengembalikan None bila closing_odds None (tidak ada koreksi
+    closing). Bila dict diberikan, hasilnya memuat semua kolom
+    CLOSING_EDIT_COLUMNS; pasar yang dikosongkan menjadi None semua
+    (kosong = tidak ada data, bukan 0/CLV 0).
+
+    Satu pasar harus lengkap atau kosong sama sekali: garis/waktu
+    record tanpa odds, atau odds satu sisi saja, ambigu dan ditolak.
+    """
+    if closing_odds is None:
+        return None
+    if not isinstance(closing_odds, dict):
+        raise ValueError("closing_odds harus dict.")
+    unknown = set(closing_odds) - set(CLOSING_EDIT_COLUMNS)
+    if unknown:
+        raise ValueError(
+            f"Field closing odds tidak dikenal: {sorted(unknown)}.")
+
+    normalized = {column: None for column in CLOSING_EDIT_COLUMNS}
+    for market, spec in _CLOSING_MARKETS.items():
+        odds = {column: _closing_number(closing_odds.get(column))
+                for column in spec["odds"]}
+        line = (_closing_number(closing_odds.get(spec["line"]))
+                if spec["line"] else None)
+        # Garis AH 0 adalah garis sah bila odds terisi; _closing_number
+        # mengubah 0 menjadi None, jadi pulihkan khusus kasus itu.
+        if (spec["line"] and line is None
+                and any(v is not None for v in odds.values())
+                and closing_odds.get(spec["line"]) is not None
+                and str(closing_odds.get(spec["line"])).strip() not in ("",)):
+            try:
+                if float(closing_odds.get(spec["line"])) == 0:
+                    line = 0.0
+            except (TypeError, ValueError):
+                pass
+        record = _validate_record_at(
+            closing_odds.get(spec["record"]), market)
+        filled_odds = [c for c, v in odds.items() if v is not None]
+        if not filled_odds:
+            if line is not None or record is not None:
+                raise ValueError(
+                    f"Closing {market} parsial: garis/waktu record "
+                    "terisi tetapi odds kosong.")
+            continue
+        if len(filled_odds) != len(spec["odds"]):
+            raise ValueError(
+                f"Closing {market} parsial: semua sisi odds harus "
+                "terisi atau kosong semua.")
+        for column, value in odds.items():
+            if value <= 1.0:
+                raise ValueError(
+                    f"Odds closing {market} harus > 1: {column}={value}.")
+            normalized[column] = value
+        if spec["line"]:
+            if line is None:
+                raise ValueError(
+                    f"Closing {market} parsial: garis wajib terisi "
+                    "bila odds terisi.")
+            low, high = spec["line_range"]
+            if not low <= line <= high:
+                raise ValueError(
+                    f"Garis closing {market} di luar rentang masuk "
+                    f"akal ({low} s.d. {high}): {line}.")
+            if abs(line * 4 - round(line * 4)) > 1e-9:
+                raise ValueError(
+                    f"Garis closing {market} harus kelipatan 0,25: "
+                    f"{line}.")
+            normalized[spec["line"]] = line
+        normalized[spec["record"]] = record
+    normalized["closing_source"] = _clean_text(
+        closing_odds.get("closing_source"))
+    return normalized
+
+
+def closing_defaults(row: dict) -> dict:
+    """Nilai closing tersimpan untuk default form koreksi.
+
+    Kosong tetap None/'' agar form menampilkan kosong, bukan 0.
+    """
+    defaults = {}
+    for column in CLOSING_EDIT_COLUMNS:
+        value = (row or {}).get(column)
+        if column.endswith("_record_at") or column == "closing_source":
+            defaults[column] = _clean_text(value) or ""
+        else:
+            try:
+                defaults[column] = _closing_number(value)
+            except ValueError:
+                defaults[column] = None
+            # Garis AH 0 tersimpan sah; tampilkan 0, bukan kosong,
+            # bila odds AH-nya ada.
+            if (column == "close_ah_line_internal"
+                    and defaults[column] is None
+                    and _closing_number(
+                        (row or {}).get("close_ah_home_odds")) is not None):
+                try:
+                    if float(value) == 0:
+                        defaults[column] = 0.0
+                except (TypeError, ValueError):
+                    pass
+    return defaults
 
 
 def _float(value: Any, default: float = 0.0) -> float:
@@ -97,12 +275,17 @@ def _derived_fields(row: dict, ht_home: int, ht_away: int,
 
 def correct_settled_score(storage, match_uid: str,
                           ht_home: int, ht_away: int,
-                          ft_home: int, ft_away: int) -> dict:
-    """Perbarui skor satu match di semua dataset aplikasi.
+                          ft_home: int, ft_away: int,
+                          closing_odds: Optional[dict] = None) -> dict:
+    """Perbarui skor dan/atau closing odds satu match di semua dataset.
 
-    settlement_time sengaja tidak diubah: koreksi skor tidak memindahkan
-    match ke tanggal settlement lain.
+    settlement_time sengaja tidak diubah: koreksi tidak memindahkan
+    match ke tanggal settlement lain. Bila skor tidak berubah dan hanya
+    closing odds yang dikoreksi, prediksi/stake/profit tidak dihitung
+    ulang; hanya kolom closing dan CLV yang diperbarui. CLV mengikuti
+    aturan garis sama SettlementEngine (garis beda -> CLV None).
     """
+    normalized_closing = normalize_closing_odds(closing_odds)
     scores = (ht_home, ht_away, ft_home, ft_away)
     if any(not isinstance(score, int) or score < 0 for score in scores):
         raise ValueError("Skor HT dan FT harus bilangan bulat >= 0.")
@@ -142,8 +325,30 @@ def correct_settled_score(storage, match_uid: str,
                 f"match_uid duplikat di {name}: {len(matches)} baris.")
         idx = matches[0]
         old_row = frame.loc[idx].to_dict()
-        corrected = _derived_fields(
-            old_row, ht_home, ht_away, ft_home, ft_away)
+        score_changed = (
+            _float(old_row.get("home_ht_goals"), -1) != ht_home
+            or _float(old_row.get("away_ht_goals"), -1) != ht_away
+            or _float(old_row.get("home_goals"), -1) != ft_home
+            or _float(old_row.get("away_goals"), -1) != ft_away)
+        base_row = dict(old_row)
+        if normalized_closing is not None:
+            base_row.update(normalized_closing)
+        if score_changed or normalized_closing is None:
+            corrected = _derived_fields(
+                base_row, ht_home, ht_away, ft_home, ft_away)
+        else:
+            # Koreksi closing saja: jangan sentuh skor/prediksi/stake/
+            # profit; hitung ulang CLV saja dari closing baru.
+            corrected = dict(base_row)
+            settlement = SettlementEngine.evaluate(
+                corrected, ft_home, ft_away)
+            for column in _CLOSING_CLV_COLUMNS:
+                corrected[column] = settlement.get(column)
+            corrected["clv"] = settlement.get("clv")
+        if normalized_closing is not None:
+            for column in CLOSING_EDIT_COLUMNS + _CLOSING_CLV_COLUMNS:
+                if column not in frame.columns:
+                    frame[column] = None
         for column, value in corrected.items():
             if column in frame.columns:
                 frame.at[idx, column] = value
@@ -165,6 +370,10 @@ def correct_settled_score(storage, match_uid: str,
                 "result_ah": corrected.get("result_ah"),
                 "cs_profit": corrected.get("cs_profit"),
                 "actual_btts": corrected.get("actual_btts"),
+                "closing_odds": normalized_closing,
+                "clv_ou": corrected.get("clv_ou"),
+                "clv_ah": corrected.get("clv_ah"),
+                "clv_1x2": corrected.get("clv_1x2"),
             }
 
     if not any(name == "history" for name, _frame, _save in prepared):
