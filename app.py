@@ -64,10 +64,12 @@ except ImportError:  # redeploy sebagian: modul lama belum punya fungsi baru
         return (fallback or f"liga {code}").strip()
 from services.pending_service import PendingService
 try:
-    from services.score_correction import correct_settled_score, closing_defaults
+    from services.score_correction import (
+        correct_settled_score, closing_defaults, format_correction_success)
 except ImportError:  # redeploy sebagian: fitur koreksi belum tersedia
     correct_settled_score = None
     closing_defaults = None
+    format_correction_success = None
 from services.threshold_service import ThresholdService
 from services.coherence_filter import evaluate_coherence
 from services.ah_decision import decide_ah, settle_ah, display_ah_line
@@ -2936,6 +2938,7 @@ def render_history(session: SessionManager, storage: StorageProvider):
         st.success(flash)
 
     if (correct_settled_score is not None and closing_defaults is not None
+            and format_correction_success is not None
             and 'match_uid' in raw.columns):
         with st.expander("✏️ Koreksi Skor & Closing Odds Pertandingan Sudah Settle"):
             st.caption(
@@ -3116,15 +3119,7 @@ def render_history(session: SessionManager, storage: StorageProvider):
                         int(ft_home), int(ft_away),
                         closing_odds=closing_odds)
                     st.session_state["_score_correction_flash"] = (
-                        f"Koreksi {summary['home_team']} vs "
-                        f"{summary['away_team']} tersimpan: "
-                        f"HT {ht_home}-{ht_away}, FT {ft_home}-{ft_away}. "
-                        f"Dataset terupdate: "
-                        f"{', '.join(summary['updated_resources'])}. "
-                        f"OU {summary['result_ou']} "
-                        f"Rp{summary['profit_ou']:+,.0f}; "
-                        f"AH {summary['result_ah']} "
-                        f"Rp{summary['profit_ah']:+,.0f}.")
+                        format_correction_success(summary))
                     st.rerun()
                 except Exception as exc:
                     st.error(f"Koreksi gagal: {exc}")

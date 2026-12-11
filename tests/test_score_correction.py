@@ -119,7 +119,8 @@ def test_correct_score_rejects_ht_above_ft_without_saving():
     assert storage.saved == []
 
 
-from services.score_correction import closing_defaults, normalize_closing_odds
+from services.score_correction import (
+    closing_defaults, format_correction_success, normalize_closing_odds)
 
 PRESTON_CLOSING = {
     "close_ou_line": 2.25,
@@ -279,3 +280,48 @@ def test_correct_closing_validation_failure_writes_nothing(closing):
 
 def test_normalize_closing_none_means_no_correction():
     assert normalize_closing_odds(None) is None
+
+
+def test_closing_only_correction_success_message_none_safe_clv_none():
+    # Regresi Preston produksi b933ef3: taruhan OU 2.5 vs closing 2.25
+    # membuat CLV OU None, dan profit/result lama kosong (None). Koreksi
+    # tersimpan, tetapi pesan sukses lama crash saat memformat
+    # Rp{profit:+,.0f} sehingga tampil "Koreksi gagal".
+    row = _preston_row()
+    row.update({
+        "prediction": "OVER 2.5", "current_ou": 2.5,
+        "profit": None, "result": None,
+        "profit_ah": None, "result_ah": None,
+    })
+    storage = _preston_storage(row)
+    summary = correct_settled_score(
+        storage, row["match_uid"], 3, 1, 3, 1,
+        closing_odds=dict(PRESTON_CLOSING))
+
+    assert summary["clv_ou"] is None
+    assert summary["profit_ou"] is None
+    assert summary["profit_ah"] is None
+    message = format_correction_success(summary)
+    assert "Preston Lions vs South Melbourne tersimpan" in message
+    assert "HT 3-1, FT 3-1" in message
+    assert "OU - Rp-" in message
+    assert "AH - Rp-" in message
+    assert "CLV OU tidak dihitung (garis beda/kosong)" in message
+    # Nilai kosong tidak dikarang menjadi profit/CLV 0 di dataset.
+    corrected = storage.frames["history"].iloc[0]
+    assert pd.isna(corrected["clv_ou"])
+    assert corrected["close_ou_line"] == 2.25
+
+
+def test_format_correction_success_handles_all_none_summary():
+    message = format_correction_success({
+        "home_team": "A", "away_team": "B",
+        "new_ht": (0, 0), "new_ft": (1, 0),
+        "updated_resources": ["history"],
+        "result_ou": None, "profit_ou": None,
+        "result_ah": None, "profit_ah": float("nan"),
+        "clv_ou": None, "clv_ah": None,
+    })
+    assert "A vs B tersimpan" in message
+    assert "OU - Rp-" in message
+    assert "AH - Rp-" in message

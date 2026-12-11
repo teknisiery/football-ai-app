@@ -204,6 +204,51 @@ def _float(value: Any, default: float = 0.0) -> float:
     return default if math.isnan(number) else number
 
 
+def _optional_float(value: Any) -> Optional[float]:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return None if math.isnan(number) or not math.isfinite(number) else number
+
+
+def _format_profit(value: Any) -> str:
+    number = _optional_float(value)
+    return "Rp-" if number is None else f"Rp{number:+,.0f}"
+
+
+def _format_clv(value: Any) -> str:
+    number = _optional_float(value)
+    if number is None:
+        return "tidak dihitung (garis beda/kosong)"
+    return f"{number:+.2%}"
+
+
+def format_correction_success(summary: dict) -> str:
+    """Pesan sukses koreksi; None-safe untuk profit/result/CLV kosong.
+
+    Koreksi closing-saja tidak menghitung ulang profit, jadi baris lama
+    bisa membawa profit/result None (mis. kolom profit kosong) dan CLV
+    None bila garis taruhan beda dari garis closing. Nilai kosong
+    ditampilkan sebagai '-', bukan diformat sebagai angka.
+    """
+    summary = summary or {}
+    ht_home, ht_away = summary.get("new_ht") or ("-", "-")
+    ft_home, ft_away = summary.get("new_ft") or ("-", "-")
+    updated = ", ".join(summary.get("updated_resources") or [])
+    return (
+        f"Koreksi {summary.get('home_team')} vs "
+        f"{summary.get('away_team')} tersimpan: "
+        f"HT {ht_home}-{ht_away}, FT {ft_home}-{ft_away}. "
+        f"Dataset terupdate: {updated}. "
+        f"OU {summary.get('result_ou') or '-'} "
+        f"{_format_profit(summary.get('profit_ou'))}; "
+        f"AH {summary.get('result_ah') or '-'} "
+        f"{_format_profit(summary.get('profit_ah'))}. "
+        f"CLV OU {_format_clv(summary.get('clv_ou'))}; "
+        f"CLV AH {_format_clv(summary.get('clv_ah'))}.")
+
+
 def _derived_fields(row: dict, ht_home: int, ht_away: int,
                     ft_home: int, ft_away: int) -> dict:
     corrected = dict(row)
@@ -364,10 +409,15 @@ def correct_settled_score(storage, match_uid: str,
                            old_row.get("away_goals")),
                 "new_ht": (ht_home, ht_away),
                 "new_ft": (ft_home, ft_away),
-                "profit_ou": corrected.get("profit"),
-                "result_ou": corrected.get("result"),
-                "profit_ah": corrected.get("profit_ah"),
-                "result_ah": corrected.get("result_ah"),
+                "profit_ou": (
+                    _optional_float(corrected.get("profit"))
+                    if _optional_float(corrected.get("profit")) is not None
+                    else _optional_float(corrected.get("profit_ou"))),
+                "result_ou": (
+                    _clean_text(corrected.get("result"))
+                    or _clean_text(corrected.get("result_ou"))),
+                "profit_ah": _optional_float(corrected.get("profit_ah")),
+                "result_ah": _clean_text(corrected.get("result_ah")),
                 "cs_profit": corrected.get("cs_profit"),
                 "actual_btts": corrected.get("actual_btts"),
                 "closing_odds": normalized_closing,
