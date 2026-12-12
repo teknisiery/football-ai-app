@@ -314,48 +314,186 @@ def _metrics(pairs):
     }
 
 
-def evaluate_confidence_calibration_shadow(history_df) -> dict:
-    """Evaluasi prospektif per pasar dan varian probabilitas."""
-    result = {
-        market: {"n": 0, "variants": {}}
-        for market in _MARKETS
-    }
-    if history_df is None or getattr(history_df, "empty", True):
-        return result
-    if "cc_version" not in history_df.columns:
-        return result
+def _text(value) -> Optional[str]:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text or text.lower() in ("nan", "none", "nat"):
+        return None
+    return text
 
+
+def _active_status(row, market) -> Optional[bool]:
+    """True=aktif, False=NO BET, None=field lama tidak cukup."""
+    raw = row.get(f"cc_{market}_active")
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, (int, float)) and math.isfinite(float(raw)):
+        return bool(raw)
+    text = _text(raw)
+    if text is not None:
+        lowered = text.lower()
+        if lowered in ("true", "1", "yes", "aktif", "active"):
+            return True
+        if lowered in ("false", "0", "no", "no bet", "nobet"):
+            return False
+    stake = _num(row.get(f"cc_{market}_stake"))
+    if stake is not None:
+        return stake > 0
+    return None
+
+
+def _snapshot_identity(row, market, entry) -> tuple:
+    uid = _text(row.get("match_uid"))
+    if uid:
+        return (market, "uid", uid)
+    home = _text(row.get("home_team"))
+    away = _text(row.get("away_team"))
+    kickoff = _text(row.get("kickoff_time"))
+    if home and away:
+        return (market, "match", home.lower(), away.lower(), kickoff or "")
+    return (
+        market, "snapshot", _text(row.get("cc_snapshot_at")) or "",
+        entry.get("side"), entry.get("line"),
+        entry.get("confidence_shadow"),
+    )
+
+
+def _snapshot_entry(row, market) -> Optional[dict]:
+    if _text(row.get("cc_version")) != CONFIDENCE_CALIBRATION_VERSION:
+        return None
+    side = str(row.get(f"cc_{market}_side") or "").strip().upper()
+    valid_sides = ("HOME", "AWAY") if market == "ah" else ("OVER", "UNDER")
+    line = _num(row.get(f"cc_{market}_line"))
+    if side not in valid_sides or line is None:
+        return None
+    active = _active_status(row, market)
+    home = _text(row.get("home_team"))
+    away = _text(row.get("away_team"))
+    match = f"{home} vs {away}" if home and away else (
+        _text(row.get("match_uid")) or "Match tanpa nama")
+    return {
+        "match": match,
+        "home_team": home,
+        "away_team": away,
+        "league_name": _text(row.get("league_name")),
+        "kickoff_time": _text(row.get("kickoff_time")),
+        "match_uid": _text(row.get("match_uid")),
+        "side": side,
+        "line": line,
+        "display_line": _num(row.get(f"cc_{market}_display_line")),
+        "active": active,
+        "status": (
+            "Aktif" if active is True else
+            "NO BET" if active is False else "Tidak diketahui"),
+        "stake": _num(row.get(f"cc_{market}_stake")),
+        "odds": _num(row.get(f"cc_{market}_odds")),
+        "ev": _num(row.get(f"cc_{market}_ev")),
+        "confidence_production": _prob(
+            row.get(f"cc_{market}_confidence_production")),
+        "confidence_shadow": _prob(
+            row.get(f"cc_{market}_confidence_shadow")),
+    }
+
+
+def _iter_snapshot_rows(df):
+    if df is None or getattr(df, "empty", True):
+        return
+    if "cc_version" not in getattr(df, "columns", []):
+        return
+    for _, row in df.iterrows():
+        yield row
+
+
+def _status_counts(entries) -> dict:
+    return {
+        "active": sum(1 for entry in entries if entry["active"] is True),
+        "no_bet": sum(1 for entry in entries if entry["active"] is False),
+        "unknown": sum(1 for entry in entries if entry["active"] is None),
+    }
+
+
+def evaluate_confidence_calibration_shadow(
+        history_df, pending_df=None, dataset_df=None) -> dict:
+    """Evaluasi prospektif per pasar dari Pending dan data settle.
+
+    Snapshot Pending hanya dihitung/didaftar sebagai menunggu
+    settlement. Brier, log-loss, ECE, dan calibration bins hanya
+    memakai history/dataset yang sudah mempunyai skor FT. Match yang
+    sama di history dan dataset_with_goal dihitung sekali; salinan
+    Pending dari match yang sudah settle juga tidak dihitung ganda.
+    """
     pairs = {
         market: {variant: [] for variant in _VARIANTS}
         for market in _MARKETS
     }
-    counts = {market: 0 for market in _MARKETS}
-    for _, row in history_df.iterrows():
-        if str(row.get("cc_version") or "") != CONFIDENCE_CALIBRATION_VERSION:
-            continue
-        home_goals = _num(row.get("home_goals"))
-        away_goals = _num(row.get("away_goals"))
-        if home_goals is None or away_goals is None:
-            continue
-        for market in _MARKETS:
-            side = str(row.get(f"cc_{market}_side") or "").strip().upper()
-            outcome = fractional_outcome(
-                market, side, row.get(f"cc_{market}_line"),
-                int(home_goals), int(away_goals))
-            if outcome is None or side not in (
-                    ("HOME", "AWAY") if market == "ah"
-                    else ("OVER", "UNDER")):
-                continue
-            counts[market] += 1
-            for variant, field in _VARIANT_COLUMNS.items():
-                probability = _prob(row.get(f"cc_{market}_{field}"))
-                if probability is not None:
-                    pairs[market][variant].append((probability, outcome))
+    settled_entries = {market: [] for market in _MARKETS}
+    settled_identities = {market: set() for market in _MARKETS}
 
+    for source_df in (history_df, dataset_df):
+        for row in _iter_snapshot_rows(source_df):
+            home_goals = _num(row.get("home_goals"))
+            away_goals = _num(row.get("away_goals"))
+            if home_goals is None or away_goals is None:
+                continue
+            for market in _MARKETS:
+                entry = _snapshot_entry(row, market)
+                if entry is None:
+                    continue
+                identity = _snapshot_identity(row, market, entry)
+                if identity in settled_identities[market]:
+                    continue
+                outcome = fractional_outcome(
+                    market, entry["side"], entry["line"],
+                    int(home_goals), int(away_goals))
+                if outcome is None:
+                    continue
+                settled_identities[market].add(identity)
+                settled_entries[market].append(entry)
+                for variant, field in _VARIANT_COLUMNS.items():
+                    probability = _prob(row.get(f"cc_{market}_{field}"))
+                    if probability is not None:
+                        pairs[market][variant].append((probability, outcome))
+
+    pending_entries = {market: [] for market in _MARKETS}
+    pending_identities = {market: set() for market in _MARKETS}
+    for row in _iter_snapshot_rows(pending_df):
+        for market in _MARKETS:
+            entry = _snapshot_entry(row, market)
+            if entry is None:
+                continue
+            identity = _snapshot_identity(row, market, entry)
+            if (identity in settled_identities[market]
+                    or identity in pending_identities[market]):
+                continue
+            pending_identities[market].add(identity)
+            pending_entries[market].append(entry)
+
+    result = {}
     for market in _MARKETS:
-        result[market]["n"] = counts[market]
-        result[market]["variants"] = {
-            variant: _metrics(pairs[market][variant])
-            for variant in _VARIANTS
+        pending = sorted(
+            pending_entries[market],
+            key=lambda entry: (
+                entry.get("kickoff_time") or "", entry.get("match") or ""))
+        settled = settled_entries[market]
+        pending_counts = _status_counts(pending)
+        settled_counts = _status_counts(settled)
+        result[market] = {
+            # ``n`` dipertahankan sebagai jumlah settle untuk kompatibilitas.
+            "n": len(settled),
+            "settled_n": len(settled),
+            "pending_n": len(pending),
+            "total_n": len(settled) + len(pending),
+            "pending_active": pending_counts["active"],
+            "pending_no_bet": pending_counts["no_bet"],
+            "pending_unknown": pending_counts["unknown"],
+            "settled_active": settled_counts["active"],
+            "settled_no_bet": settled_counts["no_bet"],
+            "settled_unknown": settled_counts["unknown"],
+            "pending_matches": pending,
+            "variants": {
+                variant: _metrics(pairs[market][variant])
+                for variant in _VARIANTS
+            },
         }
     return result

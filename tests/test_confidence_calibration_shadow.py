@@ -237,3 +237,140 @@ def test_pending_contract_dan_teks_kartu():
         'Confidence OU: produksi 70% · shadow terkalibrasi 57% '
         '(shadow, tidak memengaruhi taruhan)')
     assert confidence_calibration_text({}, 'ah') == ''
+
+
+def _pending_row(uid='Home|Away|2026-12-12 19:00:00', **overrides):
+    row = {
+        'match_uid': uid,
+        'home_team': 'Home', 'away_team': 'Away',
+        'league_name': 'Test League',
+        'kickoff_time': '2026-12-12 19:00:00',
+        'cc_version': CONFIDENCE_CALIBRATION_VERSION,
+        'cc_ou_side': 'OVER', 'cc_ou_line': 2.75,
+        'cc_ou_display_line': 2.75, 'cc_ou_active': True,
+        'cc_ou_stake': 100000.0, 'cc_ou_odds': 1.90, 'cc_ou_ev': 0.10,
+        'cc_ou_confidence_production': 0.71,
+        'cc_ou_confidence_shadow': 0.55,
+        'cc_ah_side': 'AWAY', 'cc_ah_line': 0.75,
+        'cc_ah_display_line': 0.75, 'cc_ah_active': False,
+        'cc_ah_stake': 0.0, 'cc_ah_odds': 1.95, 'cc_ah_ev': -0.01,
+        'cc_ah_confidence_production': 0.56,
+        'cc_ah_confidence_shadow': 0.54,
+    }
+    row.update(overrides)
+    return row
+
+
+def test_evaluator_pending_only_tanpa_metrik_karangan():
+    pending = pd.DataFrame([
+        _pending_row(),
+        _pending_row(
+            uid='C|D|2026-12-12 20:00:00', home_team='C', away_team='D',
+            kickoff_time='2026-12-12 20:00:00',
+            cc_ou_active=False, cc_ou_stake=0.0,
+            cc_ah_active=True, cc_ah_stake=105000.0),
+        # Baris lama/duplikat tidak boleh menambah hitungan.
+        _pending_row(),
+        {**_pending_row(uid='lama'), 'cc_version': 'lama'},
+    ])
+    result = evaluate_confidence_calibration_shadow(
+        pd.DataFrame(), pending_df=pending)
+
+    for market in ('ou', 'ah'):
+        assert result[market]['pending_n'] == 2
+        assert result[market]['settled_n'] == 0
+        assert result[market]['n'] == 0
+        assert result[market]['total_n'] == 2
+        assert result[market]['pending_active'] == 1
+        assert result[market]['pending_no_bet'] == 1
+        assert len(result[market]['pending_matches']) == 2
+        for variant in ('model_raw', 'market', 'blend80_20', 'shadow'):
+            metrics = result[market]['variants'][variant]
+            assert metrics['n'] == 0
+            assert metrics['brier'] is None
+            assert metrics['log_loss'] is None
+            assert metrics['ece'] is None
+            assert metrics['bins'] == []
+    assert result['ou']['pending_matches'][0]['match'] == 'Home vs Away'
+    assert result['ou']['pending_matches'][0]['confidence_production'] == 0.71
+    assert result['ou']['pending_matches'][0]['confidence_shadow'] == 0.55
+    assert result['ah']['pending_matches'][0]['status'] == 'NO BET'
+
+
+def test_evaluator_campuran_settle_pending_dedupe_dan_no_bet():
+    settled = {
+        **_history_row(2, 1, 0.55, 0.54),
+        **_pending_row(),
+        'home_goals': 2, 'away_goals': 1,
+        'cc_ou_p_model_raw': 0.73, 'cc_ou_p_market_devig': 0.55,
+        'cc_ou_p_blend80_20': 0.59,
+        'cc_ah_p_model_raw': 0.65, 'cc_ah_p_market_devig': 0.60,
+        'cc_ah_p_blend80_20': 0.57,
+    }
+    pending = pd.DataFrame([
+        _pending_row(),  # salinan match yang sudah settle
+        _pending_row(
+            uid='E|F|2026-12-12 21:00:00', home_team='E', away_team='F',
+            kickoff_time='2026-12-12 21:00:00'),
+    ])
+    result = evaluate_confidence_calibration_shadow(
+        pd.DataFrame([settled]), pending_df=pending,
+        dataset_df=pd.DataFrame([settled]))
+
+    for market in ('ou', 'ah'):
+        assert result[market]['settled_n'] == 1
+        assert result[market]['pending_n'] == 1
+        assert result[market]['total_n'] == 2
+        assert result[market]['pending_matches'][0]['match'] == 'E vs F'
+        assert result[market]['variants']['shadow']['n'] == 1
+        assert result[market]['variants']['shadow']['brier'] is not None
+    assert result['ou']['settled_active'] == 1
+    assert result['ou']['settled_no_bet'] == 0
+    assert result['ah']['settled_active'] == 0
+    assert result['ah']['settled_no_bet'] == 1
+
+
+def test_evaluator_kosong_dan_baris_lama_aman():
+    for hist, pending in (
+            (None, None),
+            (pd.DataFrame(), pd.DataFrame()),
+            (pd.DataFrame([{'home_goals': 1}]),
+             pd.DataFrame([{'home_team': 'Home'}])),
+            (pd.DataFrame([{'cc_version': 'lama', 'home_goals': 1,
+                            'away_goals': 0}]),
+             pd.DataFrame([{'cc_version': 'lama'}]))):
+        result = evaluate_confidence_calibration_shadow(
+            hist, pending_df=pending, dataset_df=pd.DataFrame())
+        for market in ('ou', 'ah'):
+            assert result[market]['pending_n'] == 0
+            assert result[market]['settled_n'] == 0
+            assert result[market]['total_n'] == 0
+            assert result[market]['pending_matches'] == []
+
+
+def test_evaluator_compat_modul_lama_tetap_hitung_pending():
+    from unittest.mock import MagicMock
+    sys.modules.setdefault('streamlit', MagicMock())
+    from app import evaluate_confidence_calibration_shadow_compat
+
+    def evaluator_lama(history_df):
+        return {
+            market: {'n': 0, 'variants': {}}
+            for market in ('ah', 'ou')
+        }
+
+    result = evaluate_confidence_calibration_shadow_compat(
+        evaluator_lama, pd.DataFrame(),
+        pending_df=pd.DataFrame([_pending_row()]),
+        dataset_df=pd.DataFrame())
+    assert result['ou']['pending_n'] == 1
+    assert result['ou']['pending_active'] == 1
+    assert result['ah']['pending_n'] == 1
+    assert result['ah']['pending_no_bet'] == 1
+    assert result['ou']['pending_matches'][0]['match'] == 'Home vs Away'
+
+    tanpa_modul = evaluate_confidence_calibration_shadow_compat(
+        None, pd.DataFrame(),
+        pending_df=pd.DataFrame([_pending_row()]))
+    assert tanpa_modul['ou']['pending_n'] == 1
+    assert tanpa_modul['ah']['settled_n'] == 0

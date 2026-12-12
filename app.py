@@ -2425,6 +2425,146 @@ def confidence_calibration_text(row, market):
             f"shadow terkalibrasi {shadow_txt} (shadow, tidak memengaruhi taruhan)")
 
 
+def _confidence_pending_fallback(pending_df):
+    """Ringkasan snapshot Pending bila evaluator lama ter-cache.
+
+    Redeploy Streamlit tidak atomik: app.py baru dapat berjalan dengan
+    services.confidence_calibration_shadow lama yang hanya menerima
+    history. Fallback ini hanya menghitung/mendaftar Pending; metrik
+    settle tetap berasal dari evaluator lama.
+    """
+    result = {
+        market: {
+            'pending_n': 0, 'pending_active': 0, 'pending_no_bet': 0,
+            'pending_unknown': 0, 'pending_matches': [],
+        }
+        for market in ('ah', 'ou')
+    }
+    if pending_df is None or getattr(pending_df, 'empty', True):
+        return result
+    if 'cc_version' not in getattr(pending_df, 'columns', []):
+        return result
+    seen = {market: set() for market in result}
+    for _, row in pending_df.iterrows():
+        if str(row.get('cc_version') or '').strip() != (
+                'confidence-calibration-shadow-v1'):
+            continue
+        home = str(row.get('home_team') or '').strip()
+        away = str(row.get('away_team') or '').strip()
+        uid = str(row.get('match_uid') or '').strip()
+        match = f'{home} vs {away}' if home and away else (
+            uid or 'Match tanpa nama')
+        for market in ('ah', 'ou'):
+            side = str(row.get(f'cc_{market}_side') or '').strip().upper()
+            valid = ('HOME', 'AWAY') if market == 'ah' else ('OVER', 'UNDER')
+            line = _safe_float(row.get(f'cc_{market}_line'))
+            if side not in valid or line is None:
+                continue
+            identity = uid or f'{match}|{row.get("kickoff_time") or ""}'
+            if identity in seen[market]:
+                continue
+            seen[market].add(identity)
+            raw_active = row.get(f'cc_{market}_active')
+            stake = _safe_float(row.get(f'cc_{market}_stake'))
+            if isinstance(raw_active, bool):
+                active = raw_active
+            elif str(raw_active).strip().lower() in (
+                    'true', '1', 'yes', 'aktif', 'active'):
+                active = True
+            elif str(raw_active).strip().lower() in (
+                    'false', '0', 'no', 'no bet', 'nobet'):
+                active = False
+            elif stake is not None:
+                active = stake > 0
+            else:
+                active = None
+            entry = {
+                'match': match,
+                'kickoff_time': row.get('kickoff_time'),
+                'side': side,
+                'line': line,
+                'display_line': _safe_float(
+                    row.get(f'cc_{market}_display_line')),
+                'active': active,
+                'status': ('Aktif' if active is True else
+                           'NO BET' if active is False else
+                           'Tidak diketahui'),
+                'stake': stake,
+                'odds': _safe_float(row.get(f'cc_{market}_odds')),
+                'ev': _safe_float(row.get(f'cc_{market}_ev')),
+                'confidence_production': _safe_float(
+                    row.get(f'cc_{market}_confidence_production')),
+                'confidence_shadow': _safe_float(
+                    row.get(f'cc_{market}_confidence_shadow')),
+            }
+            result[market]['pending_matches'].append(entry)
+    for market in result:
+        entries = sorted(
+            result[market]['pending_matches'],
+            key=lambda entry: (
+                str(entry.get('kickoff_time') or ''),
+                entry.get('match') or ''))
+        result[market]['pending_matches'] = entries
+        result[market]['pending_n'] = len(entries)
+        result[market]['pending_active'] = sum(
+            1 for entry in entries if entry['active'] is True)
+        result[market]['pending_no_bet'] = sum(
+            1 for entry in entries if entry['active'] is False)
+        result[market]['pending_unknown'] = sum(
+            1 for entry in entries if entry['active'] is None)
+    return result
+
+
+def evaluate_confidence_calibration_shadow_compat(
+        func, history_df, pending_df=None, dataset_df=None):
+    """Evaluator confidence tahan redeploy sebagian.
+
+    Fungsi baru menerima Pending + dataset settle. Fungsi lama hanya
+    menerima history; dalam keadaan itu hitungan Pending dilengkapi
+    fallback lokal, tanpa mengubah metrik settle dari fungsi lama.
+    """
+    if func is None:
+        result = {
+            market: {'n': 0, 'settled_n': 0, 'variants': {}}
+            for market in ('ah', 'ou')
+        }
+    else:
+        try:
+            params = inspect.signature(func).parameters
+            supports_new = (
+                'pending_df' in params
+                or any(p.kind == inspect.Parameter.VAR_KEYWORD
+                       for p in params.values()))
+        except (TypeError, ValueError):
+            supports_new = True
+        if supports_new:
+            try:
+                return func(
+                    history_df, pending_df=pending_df,
+                    dataset_df=dataset_df)
+            except TypeError as exc:
+                if 'unexpected keyword argument' not in str(exc):
+                    raise
+        result = func(history_df) or {}
+
+    fallback = _confidence_pending_fallback(pending_df)
+    merged = {}
+    for market in ('ah', 'ou'):
+        market_result = dict(result.get(market) or {})
+        settled_n = market_result.get('settled_n', market_result.get('n', 0))
+        market_result.setdefault('n', settled_n)
+        market_result.setdefault('settled_n', settled_n)
+        market_result.setdefault('variants', {})
+        for key, value in fallback[market].items():
+            market_result.setdefault(key, value)
+        market_result.setdefault(
+            'total_n',
+            int(market_result.get('settled_n') or 0)
+            + int(market_result.get('pending_n') or 0))
+        merged[market] = market_result
+    return merged
+
+
 def ah_confidence_text(row, side):
     """Confidence AH dari field tersimpan, tanpa mengarang.
 
@@ -3776,57 +3916,118 @@ def render_learning(session: SessionManager, storage: StorageProvider):
 
     # Kalibrasi confidence shadow AH/OU terpisah (prospektif).
     st.markdown("**Kalibrasi Confidence Shadow (AH dan OU terpisah)**")
-    if evaluate_confidence_calibration_shadow is None:
-        st.info("Modul kalibrasi confidence shadow belum tersedia.")
+    try:
+        pending_cc = storage.load_dataframe(ResourceRegistry.PENDING)
+    except Exception:
+        pending_cc = pd.DataFrame()
+    try:
+        dataset_cc = storage.load_dataframe(ResourceRegistry.DATASET_WITH_GOAL)
+    except Exception:
+        dataset_cc = pd.DataFrame()
+    cc_eval = evaluate_confidence_calibration_shadow_compat(
+        evaluate_confidence_calibration_shadow, hist,
+        pending_df=pending_cc, dataset_df=dataset_cc)
+    cc_total = sum(
+        int(cc_eval.get(market, {}).get("total_n") or 0)
+        for market in ("ah", "ou"))
+    if not cc_total:
+        st.info(
+            "Belum ada snapshot kalibrasi confidence shadow. "
+            "Snapshot mulai tersimpan pada Save Pending berikutnya; "
+            "shadow tidak memengaruhi taruhan.")
     else:
-        cc_eval = evaluate_confidence_calibration_shadow(hist)
-        if not cc_eval.get("ah", {}).get("n") and not cc_eval.get("ou", {}).get("n"):
-            st.info(
-                "Belum ada match kalibrasi confidence shadow yang settle. "
-                "Snapshot mulai tersimpan pada Save Pending berikutnya; "
-                "shadow tidak memengaruhi taruhan.")
-        else:
-            variant_labels = {
-                "model_raw": "Model mentah",
-                "market": "Pasar de-vig",
-                "blend80_20": "Blend pasar 80/model 20",
-                "shadow": "Confidence shadow terkalibrasi",
-            }
-            for market in ("ou", "ah"):
-                market_eval = cc_eval.get(market, {})
-                st.markdown(
-                    f"**{market.upper()} — {market_eval.get('n', 0)} match settle**")
-                rows = []
-                for variant, label in variant_labels.items():
-                    values = market_eval.get("variants", {}).get(variant, {})
-                    rows.append({
-                        "Varian": label,
-                        "n": values.get("n"),
-                        "Brier": values.get("brier"),
-                        "Log loss": values.get("log_loss"),
-                        "Mean confidence": values.get("mean_confidence"),
-                        "Akurasi fraksional": values.get("accuracy"),
-                        "ECE": values.get("ece"),
-                    })
-                st.dataframe(pd.DataFrame(rows), hide_index=True)
-                shadow_bins = (
-                    market_eval.get("variants", {})
-                    .get("shadow", {}).get("bins", []))
-                if shadow_bins:
-                    st.caption(
-                        f"Calibration bins confidence shadow {market.upper()}: "
-                        "mean confidence harus mendekati akurasi fraksional.")
-                    st.dataframe(pd.DataFrame([{
-                        "Bin": b.get("label"),
-                        "n": b.get("n"),
-                        "Mean confidence": b.get("mean_confidence"),
-                        "Akurasi fraksional": b.get("accuracy"),
-                    } for b in shadow_bins]), hide_index=True)
+        variant_labels = {
+            "model_raw": "Model mentah",
+            "market": "Pasar de-vig",
+            "blend80_20": "Blend pasar 80/model 20",
+            "shadow": "Confidence shadow terkalibrasi",
+        }
+        for market in ("ou", "ah"):
+            market_eval = cc_eval.get(market, {})
+            pending_n = int(market_eval.get("pending_n") or 0)
+            settled_n = int(
+                market_eval.get("settled_n", market_eval.get("n", 0)) or 0)
+            st.markdown(
+                f"**{market.upper()} — {pending_n} snapshot Pending "
+                f"menunggu settlement · {settled_n} snapshot settle**")
             st.caption(
-                "Outcome garis kuarter fraksional (half win 0,75, push 0,5, "
-                "half lose 0,25). Promosi hanya setelah sampel prospektif "
-                "cukup dan shadow mengalahkan pasar/blend pada Brier, "
-                "log-loss, bins/ECE, ROI flat, dan CLV.")
+                f"Pending: {int(market_eval.get('pending_active') or 0)} aktif · "
+                f"{int(market_eval.get('pending_no_bet') or 0)} NO BET"
+                + (f" · {int(market_eval.get('pending_unknown') or 0)} "
+                   "status tidak diketahui"
+                   if market_eval.get("pending_unknown") else "")
+                + f". Settle: {int(market_eval.get('settled_active') or 0)} aktif · "
+                f"{int(market_eval.get('settled_no_bet') or 0)} NO BET"
+                + (f" · {int(market_eval.get('settled_unknown') or 0)} "
+                   "status tidak diketahui"
+                   if market_eval.get("settled_unknown") else "")
+                + ".")
+            pending_matches = market_eval.get("pending_matches") or []
+            if pending_matches:
+                pending_rows = []
+                for entry in pending_matches:
+                    display_line = entry.get("display_line")
+                    if market == "ah" and display_line is not None:
+                        side_line = f"{entry.get('side')} {display_line:+.2f}"
+                    elif entry.get("line") is not None:
+                        side_line = f"{entry.get('side')} {entry['line']:.2f}"
+                    else:
+                        side_line = entry.get("side")
+                    production = entry.get("confidence_production")
+                    shadow = entry.get("confidence_shadow")
+                    stake = entry.get("stake")
+                    pending_rows.append({
+                        "Match Pending": entry.get("match"),
+                        "Kickoff": entry.get("kickoff_time"),
+                        "Status": entry.get("status"),
+                        "Sisi/garis": side_line,
+                        "Confidence produksi": (
+                            f"{production:.0%}" if production is not None
+                            else "-"),
+                        "Confidence shadow": (
+                            f"{shadow:.0%}" if shadow is not None else "-"),
+                        "Stake": (
+                            f"Rp{stake:,.0f}" if stake is not None else "-"),
+                    })
+                st.dataframe(pd.DataFrame(pending_rows), hide_index=True)
+            if not settled_n:
+                st.info(
+                    f"Metrik kalibrasi {market.upper()} menunggu settlement; "
+                    "Brier, log-loss, ECE, dan calibration bins belum "
+                    "dihitung dari snapshot Pending.")
+                continue
+            rows = []
+            for variant, label in variant_labels.items():
+                values = market_eval.get("variants", {}).get(variant, {})
+                rows.append({
+                    "Varian": label,
+                    "n": values.get("n"),
+                    "Brier": values.get("brier"),
+                    "Log loss": values.get("log_loss"),
+                    "Mean confidence": values.get("mean_confidence"),
+                    "Akurasi fraksional": values.get("accuracy"),
+                    "ECE": values.get("ece"),
+                })
+            st.dataframe(pd.DataFrame(rows), hide_index=True)
+            shadow_bins = (
+                market_eval.get("variants", {})
+                .get("shadow", {}).get("bins", []))
+            if shadow_bins:
+                st.caption(
+                    f"Calibration bins confidence shadow {market.upper()}: "
+                    "mean confidence harus mendekati akurasi fraksional.")
+                st.dataframe(pd.DataFrame([{
+                    "Bin": b.get("label"),
+                    "n": b.get("n"),
+                    "Mean confidence": b.get("mean_confidence"),
+                    "Akurasi fraksional": b.get("accuracy"),
+                } for b in shadow_bins]), hide_index=True)
+        st.caption(
+            "Snapshot Pending hanya dihitung sebagai menunggu settlement. "
+            "Outcome garis kuarter fraksional (half win 0,75, push 0,5, "
+            "half lose 0,25). Promosi hanya setelah sampel prospektif "
+            "cukup dan shadow mengalahkan pasar/blend pada Brier, "
+            "log-loss, bins/ECE, ROI flat, dan CLV.")
 
 
 def render_database(session: SessionManager, storage: StorageProvider):
