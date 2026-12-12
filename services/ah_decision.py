@@ -169,6 +169,14 @@ def decide_ah(score_probs: List[Tuple[int, int, float]],
       ev_home, ev_away, ah_line (bertanda, sudah disesuaikan dengan voor),
       ah_voor ('home'/'away'/None), ah_home_odds, ah_away_odds,
       p_home_cover, p_away_cover, p_push.
+
+    Field evaluasi NO BET (2026-12-12, permintaan Ery): sisi model
+    terbaik tetap dicatat walau prediction_ah='NO BET' dan stake_ah=0,
+    agar profit hipotetis/pembelajaran bisa dihitung exact sesudah FT.
+    ah_model_side, ah_display_line (konvensi bandar), ah_selected_odds,
+    ah_selected_ev, ah_p_cover/ah_p_push/ah_p_lose (sisi terpilih),
+    ah_no_bet_reason ('ev_threshold'/'incomplete_data'/None bila aktif),
+    ah_ev_threshold. Field ini tidak mengubah keputusan produksi.
     """
     empty = {
         "prediction_ah": None, "stake_ah": 0.0,
@@ -176,6 +184,11 @@ def decide_ah(score_probs: List[Tuple[int, int, float]],
         "ah_line": None, "ah_voor": None,
         "ah_home_odds": None, "ah_away_odds": None,
         "p_home_cover": None, "p_away_cover": None, "p_push": None,
+        "ah_model_side": None, "ah_display_line": None,
+        "ah_selected_odds": None, "ah_selected_ev": None,
+        "ah_p_cover": None, "ah_p_push": None, "ah_p_lose": None,
+        "ah_no_bet_reason": "incomplete_data",
+        "ah_ev_threshold": ev_threshold,
     }
     if not ah_odds or not score_probs:
         return empty
@@ -204,12 +217,41 @@ def decide_ah(score_probs: List[Tuple[int, int, float]],
         elif ev_away > ev_threshold and ev_away > ev_home:
             prediction = "AWAY"
             stake = round_stake(target_net_profit / (away_odds - 1.0)) if away_odds > 1.0 else 0.0
+    # Sisi model terbaik untuk evaluasi: sisi taruhan bila aktif, sisi
+    # EV tertinggi bila NO BET (seri -> HOME, konsisten ah_top_pick).
+    if prediction in ("HOME", "AWAY"):
+        model_side = prediction
+        no_bet_reason = None
+    elif ev_home is not None and ev_away is not None:
+        model_side = "HOME" if ev_home >= ev_away else "AWAY"
+        no_bet_reason = "ev_threshold"
+    else:
+        model_side = None
+        no_bet_reason = "incomplete_data"
+    if model_side == "HOME":
+        selected_odds, selected_ev = home_odds, ev_home
+        p_cover, p_lose = p_home, p_away
+    elif model_side == "AWAY":
+        selected_odds, selected_ev = away_odds, ev_away
+        p_cover, p_lose = p_away, p_home
+    else:
+        selected_odds = selected_ev = p_cover = p_lose = None
     return {
         "prediction_ah": prediction, "stake_ah": float(stake),
         "ev_home": ev_home, "ev_away": ev_away,
         "ah_line": line, "ah_voor": voor,
         "ah_home_odds": home_odds, "ah_away_odds": away_odds,
         "p_home_cover": p_home, "p_away_cover": p_away, "p_push": p_push,
+        "ah_model_side": model_side,
+        "ah_display_line": (
+            display_ah_line(line, model_side) if model_side else None),
+        "ah_selected_odds": selected_odds,
+        "ah_selected_ev": selected_ev,
+        "ah_p_cover": p_cover,
+        "ah_p_push": p_push if model_side else None,
+        "ah_p_lose": p_lose,
+        "ah_no_bet_reason": no_bet_reason,
+        "ah_ev_threshold": ev_threshold,
     }
 
 

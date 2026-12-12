@@ -151,6 +151,19 @@ class PendingContract:
         # Asian Handicap — pasar sisi pengganti 1X2.
         "prediction_ah","stake_ah","ah_line","ah_voor",
         "ev_ah_home","ev_ah_away","ah_home_odds","ah_away_odds",
+        # Evaluasi AH NO BET (2026-12-12): sisi model terbaik + garis
+        # tampil/internal + odds/EV/probabilitas tetap disimpan walau
+        # prediction_ah=NO BET dan stake_ah=0. Baris lama kosong.
+        "ah_model_side","ah_display_line","ah_selected_odds",
+        "ah_selected_ev","ah_p_home_cover","ah_p_away_cover",
+        "ah_p_cover","ah_p_push","ah_p_lose","ah_no_bet_reason",
+        "ah_ev_threshold",
+        # Evaluasi OU NO BET: arah/garis/odds/EV/probabilitas/alasan.
+        "ou_model_direction","ou_model_line","ou_over_odds",
+        "ou_under_odds","ou_selected_odds","ou_ev_over","ou_ev_under",
+        "ou_selected_ev","ou_prob_over","ou_prob_under",
+        "ou_prob_selected","ou_no_bet_reason","ou_ev_threshold_over",
+        "ou_ev_threshold_under",
         # Kartu prediksi lengkap (JSON summary) — agar Pending Manager bisa
         # menampilkan kartu yang sama seperti saat upload (tombol Lihat Kartu).
         "summary_json",
@@ -757,7 +770,8 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
     # --- OU decision via decision engine ---
     ou_decision = evaluate_ou_decision(
         prob_over, ev_over, ev_under,
-        ev_th_over=ev_th_over, ev_th_under=ev_th_under
+        ev_th_over=ev_th_over, ev_th_under=ev_th_under,
+        ou_line=ou_line, over_odds=over_odds, under_odds=under_odds
     )
     ou_pred = ou_decision['ou_pred']
     rec = ou_decision['recommendation']
@@ -958,6 +972,7 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
             rec = "NO BET"
             rec_color = "d"
             stake = 0.0
+            ou_decision["ou_no_bet_reason"] = "coherence_veto"
         if "1x2" in vetoed:
             prediction_1x2 = "NO BET"
             stake_1x2 = 0.0
@@ -1033,6 +1048,21 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
         "ev_over": ev_over, "ev_under": ev_under,
         "kelly_over": r['kelly_over'], "kelly_under": r['kelly_under'],
         "recommendation": rec, "rec_color": rec_color, "stake": stake,
+        # Evaluasi OU NO BET: arah/garis/odds/EV/probabilitas/alasan.
+        "ou_model_direction": ou_decision.get("ou_model_direction"),
+        "ou_model_line": ou_decision.get("ou_model_line"),
+        "ou_over_odds": ou_decision.get("ou_over_odds"),
+        "ou_under_odds": ou_decision.get("ou_under_odds"),
+        "ou_selected_odds": ou_decision.get("ou_selected_odds"),
+        "ou_ev_over": ou_decision.get("ou_ev_over"),
+        "ou_ev_under": ou_decision.get("ou_ev_under"),
+        "ou_selected_ev": ou_decision.get("ou_selected_ev"),
+        "ou_prob_over": ou_decision.get("ou_prob_over"),
+        "ou_prob_under": ou_decision.get("ou_prob_under"),
+        "ou_prob_selected": ou_decision.get("ou_prob_selected"),
+        "ou_no_bet_reason": ou_decision.get("ou_no_bet_reason"),
+        "ou_ev_threshold_over": ou_decision.get("ou_ev_threshold_over"),
+        "ou_ev_threshold_under": ou_decision.get("ou_ev_threshold_under"),
         "btts_pred": "YES" if r.get('prediction_btts', -1) == 1 else ("NO" if r.get('prediction_btts', -1) == 0 else "N/A"),
         "confidence_btts": r.get('confidence_btts'),
         "prob_btts": r.get('prob_btts'),
@@ -1064,6 +1094,18 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
         "p_home_cover": ah_decision["p_home_cover"],
         "p_away_cover": ah_decision["p_away_cover"],
         "p_ah_push": ah_decision["p_push"],
+        # Evaluasi AH NO BET: sisi model terbaik tetap dicatat.
+        "ah_model_side": ah_decision.get("ah_model_side"),
+        "ah_display_line": ah_decision.get("ah_display_line"),
+        "ah_selected_odds": ah_decision.get("ah_selected_odds"),
+        "ah_selected_ev": ah_decision.get("ah_selected_ev"),
+        "ah_p_home_cover": ah_decision.get("p_home_cover"),
+        "ah_p_away_cover": ah_decision.get("p_away_cover"),
+        "ah_p_cover": ah_decision.get("ah_p_cover"),
+        "ah_p_push": ah_decision.get("ah_p_push"),
+        "ah_p_lose": ah_decision.get("ah_p_lose"),
+        "ah_no_bet_reason": ah_decision.get("ah_no_bet_reason"),
+        "ah_ev_threshold": ah_decision.get("ah_ev_threshold"),
         "movement": movement,
         "btts_movement": btts_movement,
         "ah_movement": ah_movement,
@@ -1518,7 +1560,7 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                     else:
                         lines.append(f"{pred_str} ({rec_str} - Rp{int(float(stake_val)):,}){_ou_wpl_txt}")
                 elif pred_str:
-                    lines.append(f"{pred_str} (NO BET)")
+                    lines.append(ou_no_bet_text(row))
 
                 pred_1x2 = row.get('prediction_1x2')
                 stake_1x2 = row.get('stake_1x2')
@@ -1581,8 +1623,11 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                         lines.append(f"AH (TARUHAN {pred_ah}{line_txt} @{float(odds_ah):.2f} - Rp{int(float(stake_ah)):,}){_wpl_txt}")
                     else:
                         lines.append(f"AH (TARUHAN {pred_ah}{line_txt} - Rp{int(float(stake_ah)):,}){_wpl_txt}")
-                elif pred_ah == 'NO BET':
-                    lines.append("AH (NO BET)")
+                elif pred_ah == 'NO BET' or (
+                        not pred_ah
+                        and str(row.get('ah_no_bet_reason') or '')
+                        == 'incomplete_data'):
+                    lines.append(ah_no_bet_text(row))
 
                 rec_btts = row.get('recommendation_btts')
                 stake_btts = row.get('stake_btts')
@@ -2193,6 +2238,63 @@ def format_no_bet_status(verdict):
     return 'NO BET'
 
 
+def ah_no_bet_text(row):
+    """Ringkasan AH NO BET dari field tersimpan; kosong tidak dikarang."""
+    side = str(row.get('ah_model_side') or '').strip().upper()
+    if side not in ('HOME', 'AWAY'):
+        side = ah_top_pick(row if isinstance(row, dict) else row.to_dict()) or ''
+    line = _safe_float(row.get('ah_display_line'))
+    if line is None and side in ('HOME', 'AWAY'):
+        internal = _safe_float(row.get('ah_line'))
+        line = display_ah_line(internal, side) if internal is not None else None
+    odds = _safe_float(row.get('ah_selected_odds'))
+    if odds is None and side in ('HOME', 'AWAY'):
+        odds = _safe_float(row.get(
+            'ah_home_odds' if side == 'HOME' else 'ah_away_odds'))
+    ev = _safe_float(row.get('ah_selected_ev'))
+    if ev is None and side in ('HOME', 'AWAY'):
+        ev = _safe_float(row.get(
+            'ev_ah_home' if side == 'HOME' else 'ev_ah_away'))
+    reason = str(row.get('ah_no_bet_reason') or '').strip()
+    if side not in ('HOME', 'AWAY'):
+        return ('AH (NO BET — data tidak lengkap, stake Rp0)'
+                if reason == 'incomplete_data' else 'AH (NO BET)')
+    line_txt = f" {line:+.2f}" if line is not None else ''
+    odds_txt = f" @{odds:.2f}" if odds is not None and odds > 1 else ''
+    ev_txt = f" EV {ev:+.1%}" if ev is not None else ''
+    return f"AH (NO BET {side}{line_txt}{odds_txt}{ev_txt}, stake Rp0)"
+
+
+def ou_no_bet_text(row):
+    """Ringkasan OU NO BET dari field tersimpan; kosong tidak dikarang."""
+    direction = str(row.get('ou_model_direction') or '').strip().upper()
+    if direction not in ('OVER', 'UNDER'):
+        pred = str(row.get('prediction') or '').strip().upper()
+        direction = ('OVER' if pred.startswith('OVER')
+                     else 'UNDER' if pred.startswith('UNDER') else '')
+    line = _safe_float(row.get('ou_model_line'))
+    if line is None:
+        line = _safe_float(row.get('current_ou'))
+    odds = _safe_float(row.get('ou_selected_odds'))
+    if odds is None and direction in ('OVER', 'UNDER'):
+        odds = _safe_float(row.get(
+            'ou_over_odds' if direction == 'OVER' else 'ou_under_odds'))
+        if odds is None:
+            odds = _safe_float(row.get(
+                'current_over_odds' if direction == 'OVER'
+                else 'current_under_odds'))
+    ev = _safe_float(row.get('ou_selected_ev'))
+    if ev is None and direction in ('OVER', 'UNDER'):
+        ev = _safe_float(row.get(
+            'ou_ev_over' if direction == 'OVER' else 'ou_ev_under'))
+    if direction not in ('OVER', 'UNDER'):
+        return 'OU (NO BET)'
+    line_txt = f" {line:.2f}" if line is not None else ''
+    odds_txt = f" @{odds:.2f}" if odds is not None and odds > 1 else ''
+    ev_txt = f" EV {ev:+.1%}" if ev is not None else ''
+    return f"{direction}{line_txt} (NO BET{odds_txt}{ev_txt}, stake Rp0)"
+
+
 def ah_confidence_text(row, side):
     """Confidence AH dari field tersimpan, tanpa mengarang.
 
@@ -2203,7 +2305,11 @@ def ah_confidence_text(row, side):
     dengan backfill snapshot Pending. Bila semua kosong: '-'.
     """
     side = str(side or '').strip().upper()
-    model_prob = _safe_float(row.get('ah_segment_model_prob'))
+    model_prob = None
+    if side and side == str(row.get('ah_model_side') or '').strip().upper():
+        model_prob = _safe_float(row.get('ah_p_cover'))
+    if model_prob is None:
+        model_prob = _safe_float(row.get('ah_segment_model_prob'))
     if model_prob is None and side in ('HOME', 'AWAY'):
         ev = _safe_float(row.get(
             'ev_ah_home' if side == 'HOME' else 'ev_ah_away'))
@@ -2223,14 +2329,19 @@ def ah_confidence_text(row, side):
 def ou_odds_stake_text(row):
     """Odds + stake OU dari field tersimpan; kosong tampil '-'."""
     prediction = str(row.get('prediction', '')).strip().upper()
-    odds = _safe_float(row.get(
-        'current_over_odds' if prediction.startswith('OVER')
-        else 'current_under_odds'))
+    odds = _safe_float(row.get('ou_selected_odds'))
+    if odds is None:
+        odds = _safe_float(row.get(
+            'current_over_odds' if prediction.startswith('OVER')
+            else 'current_under_odds'))
     stake = _safe_float(row.get('stake'))
     odds_text = f"@{odds:.2f}" if odds is not None and odds > 1 else '@-'
-    stake_text = (
-        f"Stake: Rp{stake:,.0f}" if stake is not None and stake > 0
-        else 'Stake: -')
+    if stake is not None and stake > 0:
+        stake_text = f"Stake: Rp{stake:,.0f}"
+    elif str(row.get('recommendation', '')).strip().upper() == 'NO BET':
+        stake_text = 'Stake: Rp0'
+    else:
+        stake_text = 'Stake: -'
     return f"{odds_text} | {stake_text}"
 
 
@@ -2750,7 +2861,8 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                 if pd.isna(stake_ah):
                     stake_ah = 0.0
 
-                if pred in ('', 'NAN', 'NONE'):
+                if pred in ('', 'NAN', 'NONE') and str(
+                        row.get('ah_no_bet_reason') or '') != 'incomplete_data':
                     # Match lama sebelum AH dicatat: tampil apa adanya,
                     # bukan NO BET dan tidak dinilai benar/salah.
                     bg = "#334155"
@@ -2760,17 +2872,36 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                     # Tampilkan pilihan model (sisi + line) dan label
                     # NO BET eksplisit beserta verdict-nya.
                     top_pick = ah_top_pick(row.to_dict())
-                    try:
-                        line_nb = float(row.get('ah_line', 0) or 0)
-                    except (TypeError, ValueError):
-                        line_nb = 0.0
-                    if top_pick:
-                        pred_str = f"{top_pick} {display_ah_line(line_nb, top_pick):+.2f}"
+                    display_line = _safe_float(row.get('ah_display_line'))
+                    if display_line is None and top_pick:
+                        internal_line = _safe_float(row.get('ah_line'))
+                        display_line = (
+                            display_ah_line(internal_line, top_pick)
+                            if internal_line is not None else None)
+                    if top_pick and display_line is not None:
+                        pred_str = f"{top_pick} {display_line:+.2f}"
+                    elif top_pick:
+                        pred_str = top_pick
                     else:
                         pred_str = "NO BET"
                     # NO BET tetap dinilai benar/salah (sisi favorit EV vs FT).
                     verdict = ah_nobet(row.to_dict())
                     status_str = format_no_bet_status(verdict)
+                    _nb_odds = _safe_float(row.get('ah_selected_odds'))
+                    if _nb_odds is None and top_pick:
+                        _nb_odds = _safe_float(row.get(
+                            'ah_home_odds' if top_pick == 'HOME'
+                            else 'ah_away_odds'))
+                    _nb_ev = _safe_float(row.get('ah_selected_ev'))
+                    if _nb_ev is None and top_pick:
+                        _nb_ev = _safe_float(row.get(
+                            'ev_ah_home' if top_pick == 'HOME'
+                            else 'ev_ah_away'))
+                    if _nb_odds is not None and _nb_odds > 1:
+                        status_str += f" | @{_nb_odds:.2f}"
+                    if _nb_ev is not None:
+                        status_str += f" | EV {_nb_ev:+.1%}"
+                    status_str += " | Stake: Rp0"
                     if verdict == "BENAR":
                         bg = "#16a34a"
                     elif verdict == "SALAH":
@@ -3965,6 +4096,17 @@ def main():
                             row['prediction'] = f"{summary['ou_pred']} {summary['ou_line']}"
                             row['recommendation'] = summary['recommendation']
                             row['stake'] = summary['stake']
+                            # Evaluasi OU NO BET tetap disimpan lengkap.
+                            for _col in (
+                                    'ou_model_direction', 'ou_model_line',
+                                    'ou_over_odds', 'ou_under_odds',
+                                    'ou_selected_odds', 'ou_ev_over',
+                                    'ou_ev_under', 'ou_selected_ev',
+                                    'ou_prob_over', 'ou_prob_under',
+                                    'ou_prob_selected', 'ou_no_bet_reason',
+                                    'ou_ev_threshold_over',
+                                    'ou_ev_threshold_under'):
+                                row[_col] = summary.get(_col)
                             for col in EXPECTED_FEATURES + ['league_name']:
                                 if col not in row: row[col] = np.nan
 
@@ -4043,6 +4185,15 @@ def main():
                             row['ev_ah_away'] = summary.get('ev_ah_away')
                             row['ah_home_odds'] = summary.get('ah_home_odds')
                             row['ah_away_odds'] = summary.get('ah_away_odds')
+                            # Evaluasi AH NO BET: sisi model terbaik,
+                            # garis tampil, odds/EV/probabilitas, alasan.
+                            for _col in (
+                                    'ah_model_side', 'ah_display_line',
+                                    'ah_selected_odds', 'ah_selected_ev',
+                                    'ah_p_home_cover', 'ah_p_away_cover',
+                                    'ah_p_cover', 'ah_p_push', 'ah_p_lose',
+                                    'ah_no_bet_reason', 'ah_ev_threshold'):
+                                row[_col] = summary.get(_col)
                             # Kartu prediksi lengkap (JSON) — agar Pending Manager bisa
                             # menampilkan kartu yang sama seperti saat upload.
                             row['summary_json'] = summary_to_json(summary)
@@ -4135,10 +4286,7 @@ def main():
                             # Snapshot shadow segmen dibekukan dari history saat
                             # match disimpan, sebelum match ini masuk Pending.
                             _ah_wpl, _ou_wpl = compute_segment_wpl(existing_hist)
-                            _ah_model_prob = summary.get(
-                                'p_home_cover'
-                                if str(row.get('prediction_ah', '')).upper() == 'HOME'
-                                else 'p_away_cover')
+                            _ah_model_prob = summary.get('ah_p_cover')
                             row.update(build_segment_snapshot(
                                 row, _ah_wpl, _ou_wpl,
                                 score_probs=(

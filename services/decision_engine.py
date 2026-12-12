@@ -13,6 +13,9 @@ def evaluate_ou_decision(
     ev_th_over: float = DEFAULT_EV_OVER,
     ev_th_under: float = DEFAULT_EV_UNDER,
     default_stake: float = 100000.0,
+    ou_line: Optional[float] = None,
+    over_odds: Optional[float] = None,
+    under_odds: Optional[float] = None,
 ) -> Dict:
     """
     Tentukan rekomendasi Over/Under berdasarkan probabilitas dan EV.
@@ -24,29 +27,63 @@ def evaluate_ou_decision(
         recommendation (str): "TARUHAN OVER"/"TARUHAN UNDER"/"NO BET"
         rec_color (str): "a" untuk taruhan, "d" untuk NO BET
         stake (float): 0 jika NO BET
+
+    Field evaluasi NO BET (2026-12-12): arah model, garis, odds kedua
+    sisi, EV kedua sisi, probabilitas, dan alasan NO BET tetap dicatat
+    walau stake=0, untuk profit hipotetis/pembelajaran. Tidak mengubah
+    keputusan produksi.
     """
-    prob_under = 1.0 - prob_over
-    if prob_over >= 0.5 and ev_over > ev_th_over:
-        return {
-            "ou_pred": "OVER",
-            "recommendation": "TARUHAN OVER",
-            "rec_color": "a",
-            "stake": default_stake,
-        }
-    elif prob_under >= 0.5 and ev_under > ev_th_under:
-        return {
-            "ou_pred": "UNDER",
-            "recommendation": "TARUHAN UNDER",
-            "rec_color": "a",
-            "stake": default_stake,
-        }
+    def _num(value):
+        try:
+            x = float(value)
+        except (TypeError, ValueError):
+            return None
+        return x if x == x else None
+
+    p_over = _num(prob_over)
+    ev_o = _num(ev_over)
+    ev_u = _num(ev_under)
+    line = _num(ou_line)
+    o_odds = _num(over_odds)
+    u_odds = _num(under_odds)
+    incomplete = (
+        p_over is None or ev_o is None or ev_u is None
+        or line is None or o_odds is None or u_odds is None
+        or o_odds <= 1.0 or u_odds <= 1.0)
+    prob_under = 1.0 - p_over if p_over is not None else None
+    if p_over is not None and ev_o is not None and p_over >= 0.5 and ev_o > ev_th_over:
+        direction, recommendation, stake = "OVER", "TARUHAN OVER", default_stake
+        reason = None
+    elif prob_under is not None and ev_u is not None and prob_under >= 0.5 and ev_u > ev_th_under:
+        direction, recommendation, stake = "UNDER", "TARUHAN UNDER", default_stake
+        reason = None
     else:
-        return {
-            "ou_pred": "OVER" if prob_over >= 0.5 else "UNDER",
-            "recommendation": "NO BET",
-            "rec_color": "d",
-            "stake": 0.0,
-        }
+        direction = "OVER" if (p_over is not None and p_over >= 0.5) else "UNDER"
+        recommendation, stake = "NO BET", 0.0
+        reason = "incomplete_data" if incomplete else "ev_threshold"
+    selected_odds = o_odds if direction == "OVER" else u_odds
+    selected_ev = ev_o if direction == "OVER" else ev_u
+    selected_prob = p_over if direction == "OVER" else prob_under
+    return {
+        "ou_pred": direction,
+        "recommendation": recommendation,
+        "rec_color": "a" if stake > 0 else "d",
+        "stake": float(stake),
+        "ou_model_direction": direction,
+        "ou_model_line": line,
+        "ou_over_odds": o_odds,
+        "ou_under_odds": u_odds,
+        "ou_selected_odds": selected_odds,
+        "ou_ev_over": ev_o,
+        "ou_ev_under": ev_u,
+        "ou_selected_ev": selected_ev,
+        "ou_prob_over": p_over,
+        "ou_prob_under": prob_under,
+        "ou_prob_selected": selected_prob,
+        "ou_no_bet_reason": reason,
+        "ou_ev_threshold_over": ev_th_over,
+        "ou_ev_threshold_under": ev_th_under,
+    }
 
 
 def compute_1x2_hybrid_and_ev(

@@ -64,7 +64,10 @@ def x12_nobet(row: dict) -> Optional[str]:
 
 
 def ah_top_pick(row: dict) -> Optional[str]:
-    """Sisi AH pilihan model (EV tertinggi)."""
+    """Sisi AH pilihan model (field tersimpan, fallback EV tertinggi)."""
+    side = str(row.get("ah_model_side") or "").strip().upper()
+    if side in ("HOME", "AWAY"):
+        return side
     ev_h = _fnum(row.get("ev_ah_home"))
     ev_a = _fnum(row.get("ev_ah_away"))
     if ev_h is None or ev_a is None:
@@ -82,7 +85,9 @@ def ah_nobet(row: dict) -> Optional[str]:
     side = ah_top_pick(row)
     if side is None:
         return None
-    odds = _fnum(row.get("ah_home_odds")) if side == "HOME" else _fnum(row.get("ah_away_odds"))
+    odds = _fnum(row.get("ah_selected_odds"))
+    if odds is None:
+        odds = _fnum(row.get("ah_home_odds")) if side == "HOME" else _fnum(row.get("ah_away_odds"))
     if odds is None or odds <= 1:
         odds = 1.90  # odds tidak memengaruhi hasil settle, hanya profit
     _profit, result = settle_ah(int(hg), int(ag), line, side, 100000.0, odds)
@@ -101,15 +106,24 @@ def ou_nobet(row: dict) -> Optional[str]:
     ag = _fnum(row.get("away_goals"))
     if hg is None or ag is None:
         return None
+    direction = str(row.get("ou_model_direction") or "").strip().upper()
     pred = str(row.get("prediction", "")).strip().upper()
     total = int(hg) + int(ag)
-    if pred.startswith("OVER"):
-        side, odds = "OVER", _fnum(row.get("current_over_odds"))
+    if direction in ("OVER", "UNDER"):
+        side = direction
+    elif pred.startswith("OVER"):
+        side = "OVER"
     elif pred.startswith("UNDER"):
-        side, odds = "UNDER", _fnum(row.get("current_under_odds"))
+        side = "UNDER"
     else:
         return None
-    line = _fnum(row.get("current_ou"))
+    odds = _fnum(row.get("ou_selected_odds"))
+    if odds is None:
+        odds = _fnum(row.get(
+            "current_over_odds" if side == "OVER" else "current_under_odds"))
+    line = _fnum(row.get("ou_model_line"))
+    if line is None:
+        line = _fnum(row.get("current_ou"))
     if line is None:
         return None
     if odds is None or odds <= 1:
