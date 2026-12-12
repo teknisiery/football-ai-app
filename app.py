@@ -5,6 +5,7 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 import ast
+import inspect
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -114,6 +115,92 @@ except ImportError:  # redeploy sebagian: shadow market_anchor belum tersedia
     MARKET_ANCHOR_COLUMNS = []
     compute_market_anchor_shadow = None
     evaluate_market_anchor_shadow = None
+
+
+def evaluate_ou_decision_compat(func, prob_over, ev_over, ev_under,
+                                ev_th_over, ev_th_under,
+                                ou_line=None, over_odds=None,
+                                under_odds=None):
+    """Panggil evaluate_ou_decision tahan redeploy sebagian Streamlit.
+
+    Commit 7ddcb8e menambah kwarg ou_line/over_odds/under_odds ke
+    services.decision_engine. Bila app.py baru ter-deploy sebelum modul
+    itu (atau modul lama masih ter-cache), panggilan baru melempar
+    TypeError: got an unexpected keyword argument 'ou_line' dan upload
+    gagal sebelum kartu prediksi. Di sini signature diperiksa dulu;
+    fungsi lama dipanggil dengan argumen lama persis (keputusan/stake
+    tidak berubah), lalu field evaluasi NO BET dilengkapi dari input
+    yang sama. TypeError tak terduga dari kwarg juga ditangkap sebagai
+    pengaman kedua.
+    """
+    kwargs = {
+        'ev_th_over': ev_th_over,
+        'ev_th_under': ev_th_under,
+        'ou_line': ou_line,
+        'over_odds': over_odds,
+        'under_odds': under_odds,
+    }
+    try:
+        params = inspect.signature(func).parameters
+        supports_new = (
+            'ou_line' in params
+            or any(p.kind == inspect.Parameter.VAR_KEYWORD
+                   for p in params.values()))
+    except (TypeError, ValueError):
+        supports_new = True
+    if supports_new:
+        try:
+            return func(prob_over, ev_over, ev_under, **kwargs)
+        except TypeError as exc:
+            if 'unexpected keyword argument' not in str(exc):
+                raise
+    result = dict(func(
+        prob_over, ev_over, ev_under,
+        ev_th_over=ev_th_over, ev_th_under=ev_th_under))
+
+    def _num(value):
+        try:
+            x = float(value)
+        except (TypeError, ValueError):
+            return None
+        return x if x == x else None
+
+    p_over = _num(prob_over)
+    ev_o = _num(ev_over)
+    ev_u = _num(ev_under)
+    line = _num(ou_line)
+    o_odds = _num(over_odds)
+    u_odds = _num(under_odds)
+    direction = str(result.get('ou_pred') or '').strip().upper()
+    if direction not in ('OVER', 'UNDER'):
+        direction = 'OVER' if (p_over is not None and p_over >= 0.5) else 'UNDER'
+    prob_under = 1.0 - p_over if p_over is not None else None
+    incomplete = (
+        p_over is None or ev_o is None or ev_u is None
+        or line is None or o_odds is None or u_odds is None
+        or o_odds <= 1.0 or u_odds <= 1.0)
+    stake = _num(result.get('stake')) or 0.0
+    result.setdefault('ou_model_direction', direction)
+    result.setdefault('ou_model_line', line)
+    result.setdefault('ou_over_odds', o_odds)
+    result.setdefault('ou_under_odds', u_odds)
+    result.setdefault(
+        'ou_selected_odds', o_odds if direction == 'OVER' else u_odds)
+    result.setdefault('ou_ev_over', ev_o)
+    result.setdefault('ou_ev_under', ev_u)
+    result.setdefault(
+        'ou_selected_ev', ev_o if direction == 'OVER' else ev_u)
+    result.setdefault('ou_prob_over', p_over)
+    result.setdefault('ou_prob_under', prob_under)
+    result.setdefault(
+        'ou_prob_selected', p_over if direction == 'OVER' else prob_under)
+    result.setdefault(
+        'ou_no_bet_reason',
+        None if stake > 0 else (
+            'incomplete_data' if incomplete else 'ev_threshold'))
+    result.setdefault('ou_ev_threshold_over', ev_th_over)
+    result.setdefault('ou_ev_threshold_under', ev_th_under)
+    return result
 
 # ============================================================
 # CONFIGURATION (local overrides)
@@ -768,7 +855,8 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
     ev_th_over, ev_th_under = ThresholdService.get_thresholds(storage)
 
     # --- OU decision via decision engine ---
-    ou_decision = evaluate_ou_decision(
+    ou_decision = evaluate_ou_decision_compat(
+        evaluate_ou_decision,
         prob_over, ev_over, ev_under,
         ev_th_over=ev_th_over, ev_th_under=ev_th_under,
         ou_line=ou_line, over_odds=over_odds, under_odds=under_odds

@@ -215,3 +215,59 @@ def test_pending_contract_dan_teks_kartu_nobet():
 
     assert ah_no_bet_text({'ah_no_bet_reason': 'incomplete_data'}) == \
         'AH (NO BET — data tidak lengkap, stake Rp0)'
+
+
+def test_ou_decision_compat_modul_lama_redeploy_sebagian():
+    """Regresi TypeError produksi 12 Des 2026 setelah commit 7ddcb8e.
+
+    app.py baru memanggil evaluate_ou_decision(..., ou_line=...),
+    tetapi services.decision_engine lama yang masih ter-cache/ter-deploy
+    sebagian tidak mengenal kwarg itu:
+    TypeError: got an unexpected keyword argument 'ou_line'.
+    Wrapper compat harus memanggil fungsi lama tanpa kwarg baru,
+    keputusan/stake persis sama, field NO BET tetap lengkap.
+    """
+    from unittest.mock import MagicMock
+    sys.modules.setdefault('streamlit', MagicMock())
+    from app import evaluate_ou_decision_compat
+
+    def evaluate_ou_decision_lama(prob_over, ev_over, ev_under,
+                                  ev_th_over=0.02, ev_th_under=0.02,
+                                  default_stake=100000.0):
+        if prob_over >= 0.5 and ev_over > ev_th_over:
+            return {'ou_pred': 'OVER', 'recommendation': 'TARUHAN OVER',
+                    'rec_color': 'a', 'stake': default_stake}
+        if 1.0 - prob_over >= 0.5 and ev_under > ev_th_under:
+            return {'ou_pred': 'UNDER', 'recommendation': 'TARUHAN UNDER',
+                    'rec_color': 'a', 'stake': default_stake}
+        return {'ou_pred': 'OVER' if prob_over >= 0.5 else 'UNDER',
+                'recommendation': 'NO BET', 'rec_color': 'd', 'stake': 0.0}
+
+    no_bet = evaluate_ou_decision_compat(
+        evaluate_ou_decision_lama, 0.55, -0.01, -0.08,
+        ev_th_over=0.02, ev_th_under=0.02,
+        ou_line=2.5, over_odds=1.80, under_odds=2.00)
+    assert no_bet['recommendation'] == 'NO BET'
+    assert no_bet['stake'] == 0.0
+    assert no_bet['ou_model_direction'] == 'OVER'
+    assert no_bet['ou_model_line'] == 2.5
+    assert no_bet['ou_selected_odds'] == 1.80
+    assert no_bet['ou_selected_ev'] == -0.01
+    assert no_bet['ou_prob_selected'] == 0.55
+    assert no_bet['ou_no_bet_reason'] == 'ev_threshold'
+
+    aktif = evaluate_ou_decision_compat(
+        evaluate_ou_decision_lama, 0.60, 0.10, -0.20,
+        ev_th_over=0.02, ev_th_under=0.02,
+        ou_line=2.5, over_odds=1.90, under_odds=1.90)
+    assert aktif['recommendation'] == 'TARUHAN OVER'
+    assert aktif['stake'] == 100000.0
+    assert aktif['ou_no_bet_reason'] is None
+
+    # Fungsi baru tetap dipakai apa adanya.
+    baru = evaluate_ou_decision_compat(
+        evaluate_ou_decision, 0.55, -0.01, -0.08,
+        ev_th_over=0.02, ev_th_under=0.02,
+        ou_line=2.5, over_odds=1.80, under_odds=2.00)
+    assert baru['recommendation'] == 'NO BET'
+    assert baru['ou_selected_odds'] == 1.80
