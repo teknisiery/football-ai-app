@@ -125,6 +125,16 @@ except ImportError:  # redeploy sebagian: kalibrasi confidence belum tersedia
     CONFIDENCE_CALIBRATION_COLUMNS = []
     compute_confidence_calibration_shadow = None
     evaluate_confidence_calibration_shadow = None
+try:
+    from services.excel_table import (
+        EXCEL_TABLE_COLUMNS,
+        build_excel_table_with_metadata,
+        style_excel_table,
+    )
+except ImportError:  # redeploy sebagian: tabel Excel belum tersedia
+    EXCEL_TABLE_COLUMNS = []
+    build_excel_table_with_metadata = None
+    style_excel_table = None
 
 
 def evaluate_ou_decision_compat(func, prob_over, ev_over, ev_under,
@@ -2615,6 +2625,128 @@ def ou_odds_stake_text(row):
     return f"{odds_text} | {stake_text}"
 
 
+def render_excel_table(session: SessionManager, storage: StorageProvider):
+    """Tab tabel seperti Excel: Pending + History, satu match satu baris.
+
+    Tampilan tambahan (permintaan Ery 2026-12-12); kartu Pending dan
+    History lama tetap ada. Kolom exact: Tanggal, Match, Tips OU,
+    Odds OU, Stake OU, Tips AH, Odds AH, Stake AH, Result HT:FT,
+    Tips Result OU, Profit OU, Tips Result AH, Profit AH.
+    """
+    st.subheader("📊 Tabel Excel")
+    if build_excel_table_with_metadata is None:
+        st.info(
+            "Tabel Excel belum tersedia pada deploy ini. "
+            "Tab Pending dan History tetap bisa dipakai.")
+        return
+
+    db = DatabaseManager(storage)
+    try:
+        pending_df = db.load_pending()
+    except Exception:
+        pending_df = pd.DataFrame()
+    try:
+        history_df = storage.load_dataframe(ResourceRegistry.HISTORY)
+    except Exception:
+        history_df = pd.DataFrame()
+
+    table = build_excel_table_with_metadata(pending_df, history_df)
+    if table.empty:
+        st.info("Belum ada data Pending atau History.")
+        return
+
+    st.caption(
+        "Pending kickoff terdekat di atas, lalu match settle terbaru. "
+        "Klik judul kolom untuk sortir. NO BET stake/profit Rp0; "
+        "sel kosong berarti data tidak tercatat.")
+
+    filter_cols = st.columns([1, 2, 2])
+    with filter_cols[0]:
+        status = st.selectbox(
+            "Status", ["Semua", "Pending", "Settle"],
+            key="excel_table_status")
+    with filter_cols[1]:
+        search = st.text_input(
+            "Cari match / liga", key="excel_table_search",
+            placeholder="mis. Persija atau A-League")
+    kickoff_dates = pd.to_datetime(
+        table["_kickoff_dt"], errors="coerce").dropna().dt.date
+    date_range = None
+    if not kickoff_dates.empty:
+        with filter_cols[2]:
+            date_range = st.date_input(
+                "Rentang tanggal kickoff",
+                value=(kickoff_dates.min(), kickoff_dates.max()),
+                min_value=kickoff_dates.min(),
+                max_value=kickoff_dates.max(),
+                key="excel_table_dates")
+
+    filtered = table
+    if status != "Semua":
+        filtered = filtered[filtered["_status"] == status]
+    if search and search.strip():
+        needle = search.strip().lower()
+        filtered = filtered[
+            filtered["_search"].str.contains(needle, regex=False, na=False)]
+    if isinstance(date_range, (list, tuple)) and len(date_range) == 2:
+        start_date, end_date = date_range
+        dates = pd.to_datetime(
+            filtered["_kickoff_dt"], errors="coerce").dt.date
+        filtered = filtered[
+            dates.notna() & (dates >= start_date) & (dates <= end_date)]
+
+    display = filtered[EXCEL_TABLE_COLUMNS].reset_index(drop=True)
+    st.caption(
+        f"{len(display)} match tampil "
+        f"({int((filtered['_status'] == 'Pending').sum())} Pending, "
+        f"{int((filtered['_status'] == 'Settle').sum())} Settle).")
+    if display.empty:
+        st.info("Tidak ada match yang cocok dengan filter.")
+        return
+
+    styled = (
+        style_excel_table(display)
+        if style_excel_table is not None else display)
+    st.dataframe(
+        styled,
+        use_container_width=True,
+        hide_index=True,
+        height=min(720, 80 + 36 * len(display)),
+        column_config={
+            "Tanggal": st.column_config.TextColumn(
+                "Tanggal", width="medium"),
+            "Match": st.column_config.TextColumn("Match", width="large"),
+            "Tips OU": st.column_config.TextColumn("Tips OU", width="medium"),
+            "Odds OU": st.column_config.NumberColumn(
+                "Odds OU", format="%.2f", width="small"),
+            "Stake OU": st.column_config.NumberColumn(
+                "Stake OU", format="Rp%,.0f", width="small"),
+            "Tips AH": st.column_config.TextColumn("Tips AH", width="medium"),
+            "Odds AH": st.column_config.NumberColumn(
+                "Odds AH", format="%.2f", width="small"),
+            "Stake AH": st.column_config.NumberColumn(
+                "Stake AH", format="Rp%,.0f", width="small"),
+            "Result HT:FT": st.column_config.TextColumn(
+                "Result HT:FT", width="medium"),
+            "Tips Result OU": st.column_config.TextColumn(
+                "Tips Result OU", width="medium"),
+            "Profit OU": st.column_config.NumberColumn(
+                "Profit OU", format="Rp%+,.0f", width="small"),
+            "Tips Result AH": st.column_config.TextColumn(
+                "Tips Result AH", width="medium"),
+            "Profit AH": st.column_config.NumberColumn(
+                "Profit AH", format="Rp%+,.0f", width="small"),
+        },
+    )
+    st.download_button(
+        "⬇️ Unduh CSV",
+        data=display.to_csv(index=False).encode("utf-8-sig"),
+        file_name="football-ai-tabel-excel.csv",
+        mime="text/csv",
+        key="excel_table_download",
+    )
+
+
 def render_settlement(session: SessionManager, storage: StorageProvider):
     """Tab Settlement: total akumulasi profit AH + OU (2026-12-06).
 
@@ -4253,9 +4385,9 @@ def main():
     # Home lengkap sejak aplikasi dibuka: semua tab langsung tersedia
     # tanpa upload CSV. Upload dan prediksi baru ada di tab pertama.
     summary = None
-    tab_shadow, tab1, tab2, tab2_5, tab_ah, tab_ou, tab2_6, tab3, tab4, tab5, tab6, tab7, tab8, tab9 = st.tabs([
+    tab_shadow, tab1, tab_excel, tab2, tab2_5, tab_ah, tab_ou, tab2_6, tab3, tab4, tab5, tab6, tab7, tab8, tab9 = st.tabs([
         "🆕 Prediksi Baru",
-        "📋 Pending", "📝 Settlement", "🎯 1X2",
+        "📋 Pending", "📊 Tabel Excel", "📝 Settlement", "🎯 1X2",
         "🎯 AH", "📈 OU",
         "🤝 BTTS", "🎯 Correct Score", "📜 History", "🧠 Learning",
         "🗄️ Database", "📋 Trans Log", "🐞 Debug", "📊 Perf"
@@ -4733,6 +4865,8 @@ def main():
                     "tetap bisa dibuka tanpa upload.")
     if tab1.open:
         with tab1: render_pending(session, db_storage)
+    if tab_excel.open:
+        with tab_excel: render_excel_table(session, db_storage)
     if tab2.open:
         with tab2: render_settlement(session, db_storage)
     if tab2_5.open:

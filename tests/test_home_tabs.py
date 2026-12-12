@@ -15,7 +15,7 @@ def test_home_tabs_render_before_upload_requirement():
     # tab Prediksi Baru, sedangkan Pending tetap bisa dibuka langsung.
     assert tabs_at < upload_at
     assert tabs_at < pending_at
-    assert '"📋 Pending", "📝 Settlement", "🎯 1X2"' in main_source
+    assert '"📋 Pending", "📊 Tabel Excel", "📝 Settlement", "🎯 1X2"' in main_source
     assert '"🗄️ Database", "📋 Trans Log", "🐞 Debug", "📊 Perf"' in main_source
 
 
