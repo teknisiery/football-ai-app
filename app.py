@@ -1936,7 +1936,8 @@ def format_kickoff_wib(kickoff_raw):
     """Format jam kickoff (WIB) untuk judul kartu Pending.
 
     kickoff_time tersimpan sudah dalam WIB (format 'YYYY-MM-DD HH:MM').
-    Bila kickoff hari ini: '18:30 WIB'. Bila hari lain: '06 Des 18:30 WIB'.
+    Selalu '06 Dec 2026 18:30 WIB' agar match live hari ini tetap
+    mempunyai tanggal kickoff yang jelas.
     Mengembalikan None bila tidak bisa diparse.
     """
     if kickoff_raw is None or pd.isna(kickoff_raw):
@@ -1947,11 +1948,9 @@ def format_kickoff_wib(kickoff_raw):
         return None
     if ts is pd.NaT:
         return None
-    now_wib = datetime.now(timezone(timedelta(hours=7))).replace(tzinfo=None)
-    jam = ts.strftime('%H:%M')
-    if ts.date() == now_wib.date():
-        return f"{jam} WIB"
-    return ts.strftime('%d %b %H:%M WIB')
+    # Tanggal selalu ditampilkan, termasuk match live hari ini, agar
+    # kartu Pending tidak hanya terbaca jam tanpa konteks tanggal.
+    return ts.strftime('%d %b %Y %H:%M WIB')
 
 
 def is_likely_live(kickoff_raw):
@@ -2147,6 +2146,94 @@ def cumulative_profit_series(history_df, baseline=None):
     return pd.DataFrame(rows).set_index("Waktu")
 
 
+def cumulative_profit_chart(series):
+    """Grafik kumulatif dengan domain rapat mengikuti data aktual.
+
+    st.line_chart membiarkan domain waktu/nilai melebar jauh melampaui
+    data (evaluasi 12 Des 2026: sekitar Oct 2026-Feb 2027 dan nilai
+    sampai -10 juta), sehingga kurva terkompresi. Plotly di sini
+    membatasi sumbu ke rentang series + padding wajar dan membulatkan
+    tooltip ke Rupiah penuh.
+    """
+    melted = series.reset_index().melt(
+        id_vars='Waktu', value_vars=['AH', 'OU', 'Total AH+OU'],
+        var_name='Pasar', value_name='Profit kumulatif')
+    x_min = pd.Timestamp(series.index.min())
+    x_max = pd.Timestamp(series.index.max())
+    x_pad = pd.Timedelta(seconds=max((x_max - x_min).total_seconds() * 0.03, 12 * 3600))
+    y_min = min(float(series.min().min()), 0.0)
+    y_max = max(float(series.max().max()), 0.0)
+    y_pad = max((y_max - y_min) * 0.10, 100000.0)
+    fig = px.line(
+        melted, x='Waktu', y='Profit kumulatif', color='Pasar',
+        range_x=[(x_min - x_pad).isoformat(), (x_max + x_pad).isoformat()],
+        range_y=[y_min - y_pad, y_max + y_pad],
+    )
+    fig.update_traces(
+        hovertemplate='%{x|%d %b %Y %H:%M}<br>%{fullData.name}: '
+                      'Rp %{y:+,.0f}<extra></extra>')
+    fig.update_layout(
+        xaxis_title='Waktu settlement (UTC)',
+        yaxis_title='Profit kumulatif (Rp)',
+        yaxis_tickformat=',.0f',
+        margin=dict(l=10, r=10, t=10, b=10),
+    )
+    return fig
+
+
+def format_no_bet_status(verdict):
+    """Label NO BET eksplisit; verdict kosong tetap NO BET."""
+    verdict = str(verdict or '').strip().upper()
+    if verdict == 'BENAR':
+        return 'NO BET ✓ BENAR'
+    if verdict == 'SALAH':
+        return 'NO BET ✗ SALAH'
+    if verdict == 'PUSH':
+        return 'NO BET — PUSH'
+    return 'NO BET'
+
+
+def ah_confidence_text(row, side):
+    """Confidence AH dari field tersimpan, tanpa mengarang.
+
+    Tidak ada kolom confidence_ah khusus. Snapshot segmen menyimpan
+    ah_segment_model_prob (probabilitas model sisi terpilih) dan
+    ah_conf_segment (shadow). Bila snapshot tidak ada, probabilitas
+    diturunkan dari EV tersimpan + odds sisi terpilih, pola yang sama
+    dengan backfill snapshot Pending. Bila semua kosong: '-'.
+    """
+    side = str(side or '').strip().upper()
+    model_prob = _safe_float(row.get('ah_segment_model_prob'))
+    if model_prob is None and side in ('HOME', 'AWAY'):
+        ev = _safe_float(row.get(
+            'ev_ah_home' if side == 'HOME' else 'ev_ah_away'))
+        odds = _safe_float(row.get(
+            'ah_home_odds' if side == 'HOME' else 'ah_away_odds'))
+        if ev is not None and odds is not None and odds > 1:
+            model_prob = min(max((ev + 1.0) / odds, 0.0), 1.0)
+    parts = []
+    if model_prob is not None:
+        parts.append(f"Conf AH: {model_prob:.0%}")
+    conf_segment = _safe_float(row.get('ah_conf_segment'))
+    if conf_segment is not None:
+        parts.append(f"Conf segmen AH: {conf_segment:.0%}")
+    return ' | '.join(parts) if parts else 'Conf AH: -'
+
+
+def ou_odds_stake_text(row):
+    """Odds + stake OU dari field tersimpan; kosong tampil '-'."""
+    prediction = str(row.get('prediction', '')).strip().upper()
+    odds = _safe_float(row.get(
+        'current_over_odds' if prediction.startswith('OVER')
+        else 'current_under_odds'))
+    stake = _safe_float(row.get('stake'))
+    odds_text = f"@{odds:.2f}" if odds is not None and odds > 1 else '@-'
+    stake_text = (
+        f"Stake: Rp{stake:,.0f}" if stake is not None and stake > 0
+        else 'Stake: -')
+    return f"{odds_text} | {stake_text}"
+
+
 def render_settlement(session: SessionManager, storage: StorageProvider):
     """Tab Settlement: total akumulasi profit AH + OU (2026-12-06).
 
@@ -2192,7 +2279,8 @@ def render_settlement(session: SessionManager, storage: StorageProvider):
     st.metric("Taruhan AH", f"{int(baseline.get('ah', {}).get('n_bets', 0)) + live['n_ah_bets'] if baseline else live['n_ah_bets']}")
     st.metric("Taruhan OU", f"{int(baseline.get('ou', {}).get('n_bets', 0)) + live['n_ou_bets'] if baseline else live['n_ou_bets']}")
     st.markdown("**Grafik Profit Kumulatif AH dan OU**")
-    st.line_chart(cumulative_profit_series(raw, baseline))
+    st.plotly_chart(cumulative_profit_chart(
+        cumulative_profit_series(raw, baseline)), use_container_width=True)
     st.caption(
         "Baseline 109 match: AH+OU dihitung ulang dari model (backtest, "
         "logika Des 2026) karena match lama itu tidak punya taruhan AH "
@@ -2222,7 +2310,8 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
     raw['profit'] = [pc.calculate(row.to_dict(), 100000)[0] for _, row in raw.iterrows()]
     raw['status'] = [pc.calculate(row.to_dict(), 100000)[1] for _, row in raw.iterrows()]
     accumulated_profit_ou = market_accumulated_profit(raw, 'ou')
-    st.metric("Profit Akumulasi OU", f"Rp {accumulated_profit_ou:+,.0f}")
+    st.caption("Akumulasi = baseline 109 + dataset seragam mulai 4 Des 2026. Metrik 7 hari di bawah hanya settlement 6 hari lalu sampai hari ini.")
+    st.metric("Profit Akumulasi OU (baseline + dataset seragam)", f"Rp {accumulated_profit_ou:+,.0f}")
 
     start_date = hari_ini - timedelta(days=6)
     mask = (raw['tanggal'] >= start_date) & (raw['tanggal'] <= hari_ini)
@@ -2234,7 +2323,10 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
     st.metric("Total Profit OU (7 Hari)", f"Rp {df_recent['profit'].sum():+,.0f}")
     today_mask = df_recent['tanggal'] == hari_ini
     total_profit_hari_ini = df_recent.loc[today_mask, 'profit'].sum() if today_mask.any() else 0.0
-    st.metric("Total Profit Hari Ini", f"Rp {total_profit_hari_ini:+,.0f}")
+    st.metric("Total Profit Hari Ini (dalam 7 Hari)", f"Rp {total_profit_hari_ini:+,.0f}")
+    yesterday_mask = df_recent['tanggal'] == hari_ini - timedelta(days=1)
+    total_profit_kemarin = df_recent.loc[yesterday_mask, 'profit'].sum() if yesterday_mask.any() else 0.0
+    st.metric("Total Profit Kemarin (dalam 7 Hari)", f"Rp {total_profit_kemarin:+,.0f}")
     _ou_bets = df_recent[df_recent['status'] != 'NO BET']
     _ou_wins = (_ou_bets['status'].astype(str).str.upper()
                 .isin(['FULL WIN', 'HALF WIN'])).sum()
@@ -2293,15 +2385,13 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
                 elif status == "NO BET":
                     # NO BET tetap dinilai benar/salah (arah OU vs total gol).
                     verdict = ou_nobet(row.to_dict())
+                    status = format_no_bet_status(verdict)
                     if verdict == "BENAR":
                         bg = "#16a34a"
-                        status = "✓ BENAR"
                     elif verdict == "SALAH":
                         bg = "#ef4444"
-                        status = "✗ SALAH"
                     elif verdict == "PUSH":
                         bg = "#eab308"
-                        status = "— PUSH"
                     else:
                         bg = "#334155"
                 else: bg = "#334155"
@@ -2310,7 +2400,7 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
                     f"<div style='background-color:{bg}; padding:8px; border-radius:8px; "
                     f"margin:4px 0; color:white;'>"
                     f"<strong>{home} vs {away}</strong> | {league} | Pred: {prediction} | "
-                    f"Skor: {score} | {confidence_text}{status} | {profit_str}"
+                    f"Skor: {score} | {confidence_text}{ou_odds_stake_text(row)} | {status} | {profit_str}"
                     f"</div>", unsafe_allow_html=True
                 )
 
@@ -2576,7 +2666,8 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
         else:
             bets_df['profit_ah'] = pd.to_numeric(bets_df['profit_ah'], errors='coerce').fillna(0.0)
             accumulated_profit_ah = market_accumulated_profit(raw, 'ah')
-            st.metric("Profit Akumulasi AH", f"Rp {accumulated_profit_ah:+,.0f}")
+            st.caption("Akumulasi = baseline 109 + dataset seragam mulai 4 Des 2026. Metrik 7 hari di bawah hanya settlement 6 hari lalu sampai hari ini.")
+            st.metric("Profit Akumulasi AH (baseline + dataset seragam)", f"Rp {accumulated_profit_ah:+,.0f}")
 
             hari_ini = datetime.now().date()
             start_date = hari_ini - timedelta(days=6)
@@ -2591,9 +2682,9 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                 st.metric("Total Profit AH (7 Hari)", f"Rp {total_profit:+,.0f}")
                 _today = bets_df_7d[bets_df_7d['tanggal'] == hari_ini]
                 _yday = bets_df_7d[bets_df_7d['tanggal'] == hari_ini - timedelta(days=1)]
-                st.metric("Total Profit Hari Ini",
+                st.metric("Total Profit Hari Ini (dalam 7 Hari)",
                           f"Rp {_today['profit_ah'].sum() if not _today.empty else 0:+,.0f}")
-                st.metric("Total Profit Kemarin",
+                st.metric("Total Profit Kemarin (dalam 7 Hari)",
                           f"Rp {_yday['profit_ah'].sum() if not _yday.empty else 0:+,.0f}")
                 st.metric("Taruhan AH (7 Hari)", f"{total_bets} (menang {win_count})")
                 st.metric("Total Pertandingan (7 Hari)",
@@ -2666,8 +2757,8 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                     pred_str = "AH tidak tersedia"
                     status_str = ""
                 elif pred == 'NO BET' or stake_ah <= 0:
-                    # Tampilkan pilihan model (sisi + line) saja —
-                    # tanpa tulisan NO BET, verdict cukup ✓ BENAR / ✗ SALAH.
+                    # Tampilkan pilihan model (sisi + line) dan label
+                    # NO BET eksplisit beserta verdict-nya.
                     top_pick = ah_top_pick(row.to_dict())
                     try:
                         line_nb = float(row.get('ah_line', 0) or 0)
@@ -2679,18 +2770,15 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                         pred_str = "NO BET"
                     # NO BET tetap dinilai benar/salah (sisi favorit EV vs FT).
                     verdict = ah_nobet(row.to_dict())
+                    status_str = format_no_bet_status(verdict)
                     if verdict == "BENAR":
                         bg = "#16a34a"
-                        status_str = "✓ BENAR"
                     elif verdict == "SALAH":
                         bg = "#ef4444"
-                        status_str = "✗ SALAH"
                     elif verdict == "PUSH":
                         bg = "#eab308"
-                        status_str = "— PUSH"
                     else:
                         bg = "#334155"
-                        status_str = ""
                 else:
                     try:
                         line = float(row.get('ah_line', 0) or 0)
@@ -2721,11 +2809,13 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                     else:
                         status_str = f"Stake: Rp{stake_ah:,.0f} | {result} | {profit_str}"
 
+                _conf_side = pred if pred in ('HOME', 'AWAY') else ah_top_pick(row.to_dict())
+                _conf_text = ah_confidence_text(row, _conf_side)
                 st.markdown(
                     f"<div style='background-color:{bg}; padding:8px; border-radius:8px; "
                     f"margin:4px 0; color:white;'>"
                     f"<strong>{home} vs {away}</strong> | {league} | Pred: {pred_str} | "
-                    f"Skor: {score} | {status_str}"
+                    f"Skor: {score} | {_conf_text} | {status_str}"
                     f"</div>", unsafe_allow_html=True
                 )
 
@@ -2957,7 +3047,7 @@ def render_history(session: SessionManager, storage: StorageProvider):
                     continue
                 options.append(uid)
                 labels[uid] = (
-                    f"{row.get('settlement_time')} — "
+                    f"{row.get('settlement_time')} UTC — "
                     f"{row.get('home_team')} vs {row.get('away_team')} "
                     f"(FT {row.get('home_goals')}-{row.get('away_goals')})")
             selected_uid = st.selectbox(
@@ -3124,7 +3214,24 @@ def render_history(session: SessionManager, storage: StorageProvider):
                 except Exception as exc:
                     st.error(f"Koreksi gagal: {exc}")
 
-    st.dataframe(raw.head(20)[['settlement_time','home_team','away_team','prediction','home_goals','away_goals']])
+    st.caption(
+        "settlement_time tersimpan sebagai waktu server UTC "
+        "(pd.Timestamp.now() di Streamlit Cloud); label UTC ditampilkan "
+        "eksplisit agar tidak terbaca sebagai WIB.")
+    _hist_view = raw.head(20).copy()
+    _pc = ProfitCalculator()
+    _statuses = []
+    for _, _row in _hist_view.iterrows():
+        _status = _pc.calculate(_row.to_dict(), 100000)[1]
+        if _status == 'NO BET':
+            _status = format_no_bet_status(ou_nobet(_row.to_dict()))
+        _statuses.append(_status)
+    _hist_view['status_ou'] = _statuses
+    _hist_view = _hist_view.rename(columns={
+        'settlement_time': 'settlement_time (UTC)'})
+    st.dataframe(_hist_view[[
+        'settlement_time (UTC)', 'home_team', 'away_team', 'prediction',
+        'recommendation', 'status_ou', 'home_goals', 'away_goals']])
 
 
 def render_cs_history(session: SessionManager, storage: StorageProvider):

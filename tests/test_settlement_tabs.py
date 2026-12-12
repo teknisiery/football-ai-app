@@ -139,12 +139,12 @@ def test_format_kickoff_wib_today():
     from datetime import datetime, timedelta, timezone
     now_wib = datetime.now(timezone(timedelta(hours=7)))
     ko = now_wib.strftime('%Y-%m-%d 20:00')
-    assert format_kickoff_wib(ko) == '20:00 WIB'
+    assert format_kickoff_wib(ko) == now_wib.strftime('%d %b %Y 20:00 WIB')
 
 
 def test_format_kickoff_wib_other_day():
     from app import format_kickoff_wib
-    assert format_kickoff_wib('2026-12-07 18:30') == '07 Dec 18:30 WIB'
+    assert format_kickoff_wib('2026-12-07 18:30') == '07 Dec 2026 18:30 WIB'
 
 
 def test_format_kickoff_wib_invalid():

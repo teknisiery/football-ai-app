@@ -33,6 +33,9 @@ class _FakeSt:
     def subheader(self, text):
         self.calls.append(f"SUBHEADER: {text}")
 
+    def caption(self, text):
+        self.calls.append(f"CAPTION: {text}")
+
     def metric(self, label, value):
         self.calls.append(f"METRIC: {label} = {value}")
 
@@ -130,7 +133,7 @@ def test_ah_history_metrics_still_present(fake_st):
     storage = _FakeStorage(_history_df())
     app_module.render_ah_history(None, storage)
     text = "\n".join(st.calls)
-    assert "Profit Akumulasi AH" in text
+    assert "Profit Akumulasi AH (baseline + dataset seragam)" in text
     assert "Total Profit AH (7 Hari)" in text
     assert "Taruhan AH (7 Hari)" in text
     assert "ROI AH (7 Hari)" in text
