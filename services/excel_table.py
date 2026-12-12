@@ -61,6 +61,25 @@ def _num(value) -> Optional[float]:
     return number if number == number else None
 
 
+def _money(value) -> Optional[float]:
+    """Rupiah tampilan dibulatkan ke rupiah penuh.
+
+    Profit tersimpan bisa membawa artefak float seperti
+    85000.00000000001; tanpa pembulatan artefak itu bocor ke
+    tampilan/CSV meski format kolom sudah 0 desimal.
+    """
+    number = _num(value)
+    if number is None:
+        return None
+    rounded = float(round(number))
+    return 0.0 if rounded == 0 else rounded
+
+
+def _odds(value) -> Optional[float]:
+    number = _num(value)
+    return None if number is None else round(number, 2)
+
+
 def _text(value) -> str:
     if _is_missing(value):
         return ""
@@ -318,16 +337,16 @@ def _row_to_excel(row: dict, status: str) -> dict:
         "Tanggal": _format_tanggal(kickoff),
         "Match": match,
         "Tips OU": tips_ou,
-        "Odds OU": _ou_odds(row, ou_direction),
-        "Stake OU": stake_ou,
+        "Odds OU": _odds(_ou_odds(row, ou_direction)),
+        "Stake OU": _money(stake_ou),
         "Tips AH": tips_ah,
-        "Odds AH": _ah_odds(row, ah_side),
-        "Stake AH": stake_ah,
+        "Odds AH": _odds(_ah_odds(row, ah_side)),
+        "Stake AH": _money(stake_ah),
         "Result HT:FT": result_ht_ft,
         "Tips Result OU": result_ou,
-        "Profit OU": profit_ou,
+        "Profit OU": _money(profit_ou),
         "Tips Result AH": result_ah,
-        "Profit AH": profit_ah,
+        "Profit AH": _money(profit_ah),
         "_status": status,
         "_league": league,
         "_kickoff_dt": kickoff,

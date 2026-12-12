@@ -238,3 +238,26 @@ def test_style_and_app_tab_defensive_import():
     assert "def render_excel_table" in app_source
     assert "build_excel_table_with_metadata = None" in app_source
     assert "st.download_button" in app_source
+
+
+def test_float_artifacts_rounded_in_table_and_csv():
+    history = pd.DataFrame([_history_row(
+        profit=85000.00000000001,
+        profit_ah=-0.00000000001,
+        stake=100000.00000000001,
+        stake_ah=99999.99999999999,
+        current_under_odds=1.9500000001,
+        ah_away_odds=2.0000000001,
+    )])
+
+    table = build_excel_table(pd.DataFrame(), history)
+    row = table.iloc[0]
+    assert row["Profit OU"] == 85000
+    assert row["Profit AH"] == 0
+    assert row["Stake OU"] == 100000
+    assert row["Stake AH"] == 100000
+    assert row["Odds OU"] == 1.95
+    assert row["Odds AH"] == 2.00
+    csv = table.to_csv(index=False)
+    assert "85000.00000000001" not in csv
+    assert "85000.0" in csv
