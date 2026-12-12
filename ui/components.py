@@ -129,6 +129,28 @@ def render_prediction_card(summary: dict):
     ]
     _render_horizontal_metric_row(cards_row2, allow_html=True)
 
+    # Confidence produksi vs shadow terkalibrasi AH/OU. Shadow hanya
+    # dicatat untuk evaluasi prospektif dan tidak memengaruhi taruhan.
+    cc = summary.get('confidence_calibration_shadow') or {}
+    if isinstance(cc, dict) and 'error' not in cc:
+        parts = []
+        for market in ('ou', 'ah'):
+            production = cc.get(f'cc_{market}_confidence_production')
+            shadow = cc.get(f'cc_{market}_confidence_shadow')
+            if production is None and shadow is None:
+                continue
+            production_txt = (
+                f"{float(production):.0%}" if production is not None else '-')
+            shadow_txt = (
+                f"{float(shadow):.0%}" if shadow is not None else '-')
+            parts.append(
+                f"{market.upper()} produksi {production_txt} · "
+                f"shadow terkalibrasi {shadow_txt}")
+        if parts:
+            st.caption(
+                "Confidence shadow (tidak memengaruhi taruhan): "
+                + " | ".join(parts))
+
     # Baris ketiga: Correct Score top 3 (skor top-3 model).
     # Bila CS dijeda, 2 skor teratas tetap tampil sebagai info
     # ("2 Top kemungkinan skor") tanpa stake.

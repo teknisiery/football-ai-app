@@ -1,0 +1,239 @@
+"""Regresi kalibrasi confidence shadow AH/OU (2026-12-12).
+
+Shadow tidak mengubah keputusan/stake/threshold produksi. Confidence
+shadow v1 adalah blend pasar80/model20 yang di-logit-shrink tetap
+0,75 menuju 50%, bukan kalibrator hasil fitting post-hoc.
+"""
+import math
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from services.confidence_calibration_shadow import (
+    CONFIDENCE_CALIBRATION_COLUMNS,
+    CONFIDENCE_CALIBRATION_VERSION,
+    compute_confidence_calibration_shadow,
+    evaluate_confidence_calibration_shadow,
+    fractional_outcome,
+    shrink_probability_to_half,
+)
+import services.pending_service as pending_service
+from services.pending_service import PendingService
+
+
+def _summary(**overrides):
+    summary = {
+        'recommendation': 'TARUHAN OVER', 'stake': 100000.0,
+        'ou_pred': 'OVER', 'ou_line': 2.75,
+        'ou_model_direction': 'OVER', 'ou_model_line': 2.75,
+        'ou_selected_odds': 1.90, 'ou_selected_ev': 0.10,
+        'ou_prob_selected': 0.70, 'confidence_ou': 0.70,
+        'prediction_ah': 'AWAY', 'stake_ah': 111000.0,
+        'ah_model_side': 'AWAY', 'ah_line': 0.75,
+        'ah_display_line': 0.75, 'ah_selected_odds': 1.90,
+        'ah_selected_ev': 0.08, 'ah_p_cover': 0.60,
+        'ah_p_push': 0.10, 'ah_p_lose': 0.30,
+        'market_anchor_shadow': {
+            'ma_market_p_over': 0.50, 'ma_market_p_under': 0.40,
+            'ma_market_p_ou_push': 0.10,
+            'ma_prod_p_over': 0.68, 'ma_prod_p_under': 0.22,
+            'ma_prod_p_ou_push': 0.10,
+            'ma_prod20_p_over': 0.54, 'ma_prod20_p_under': 0.36,
+            'ma_prod20_p_ou_push': 0.10,
+            'ma_market_p_ah_home': 0.35, 'ma_market_p_ah_away': 0.55,
+            'ma_market_p_ah_push': 0.10,
+            'ma_prod20_p_ah_home': 0.38, 'ma_prod20_p_ah_away': 0.52,
+            'ma_prod20_p_ah_push': 0.10,
+        },
+    }
+    summary.update(overrides)
+    return summary
+
+
+def test_snapshot_aktif_ah_ou_blend_dan_shrink():
+    before = _summary()
+    cc = compute_confidence_calibration_shadow(before)
+
+    assert set(CONFIDENCE_CALIBRATION_COLUMNS) <= set(cc)
+    assert cc['cc_version'] == CONFIDENCE_CALIBRATION_VERSION
+    assert cc['cc_shrink_logit'] == 0.75
+    # OU: raw .68+.05, pasar .50+.05, blend .54+.05.
+    assert cc['cc_ou_side'] == 'OVER'
+    assert cc['cc_ou_active'] is True
+    assert cc['cc_ou_segment_key'] == 'OVER 2.75'
+    assert abs(cc['cc_ou_p_model_raw'] - 0.73) < 1e-9
+    assert abs(cc['cc_ou_p_market_devig'] - 0.55) < 1e-9
+    assert abs(cc['cc_ou_p_blend80_20'] - 0.59) < 1e-9
+    assert cc['cc_ou_base_source'] == 'blend80_20'
+    assert abs(cc['cc_ou_confidence_shadow']
+               - shrink_probability_to_half(0.59)) < 1e-12
+    assert 0.50 < cc['cc_ou_confidence_shadow'] < 0.59
+    # AH: raw .60+.05, pasar .55+.05, blend .52+.05.
+    assert cc['cc_ah_side'] == 'AWAY'
+    assert cc['cc_ah_active'] is True
+    assert cc['cc_ah_segment_key'] == 'AWAY +0.75'
+    assert abs(cc['cc_ah_p_model_raw'] - 0.65) < 1e-9
+    assert abs(cc['cc_ah_p_market_devig'] - 0.60) < 1e-9
+    assert abs(cc['cc_ah_p_blend80_20'] - 0.57) < 1e-9
+    # Keputusan produksi tidak disentuh.
+    assert before['recommendation'] == 'TARUHAN OVER'
+    assert before['stake'] == 100000.0
+    assert before['prediction_ah'] == 'AWAY'
+    assert before['stake_ah'] == 111000.0
+
+
+def test_snapshot_no_bet_dan_pasar_kosong():
+    cc = compute_confidence_calibration_shadow(_summary(
+        recommendation='NO BET', stake=0.0,
+        prediction_ah='NO BET', stake_ah=0.0,
+        market_anchor_shadow=None,
+    ))
+    assert cc['cc_ou_active'] is False
+    assert cc['cc_ah_active'] is False
+    assert cc['cc_ou_p_market_devig'] is None
+    assert cc['cc_ou_p_blend80_20'] is None
+    assert cc['cc_ou_base_source'] == 'model_only'
+    assert cc['cc_ah_base_source'] == 'model_only'
+    assert cc['cc_ou_confidence_shadow'] is not None
+    assert cc['cc_ah_confidence_shadow'] is not None
+
+    kosong = compute_confidence_calibration_shadow({})
+    assert kosong['cc_ah_side'] is None
+    assert kosong['cc_ou_side'] is None
+    assert kosong['cc_ah_confidence_shadow'] is None
+    assert kosong['cc_ou_confidence_shadow'] is None
+
+
+def test_shrink_tetap_konservatif():
+    assert shrink_probability_to_half(0.50) == 0.50
+    assert 0.50 < shrink_probability_to_half(0.90) < 0.90
+    assert 0.10 < shrink_probability_to_half(0.10) < 0.50
+    assert shrink_probability_to_half(None) is None
+
+
+def test_outcome_quarter_line_fraksional():
+    # Over 2,25 total 2 = half lose 0,25; Over 2,75 total 3 = 0,75.
+    assert fractional_outcome('ou', 'OVER', 2.25, 1, 1) == 0.25
+    assert fractional_outcome('ou', 'OVER', 2.75, 2, 1) == 0.75
+    assert fractional_outcome('ou', 'UNDER', 2.75, 2, 1) == 0.25
+    # AH away +0,25 (internal home memberi 0,25), FT seri = half win.
+    assert fractional_outcome('ah', 'AWAY', 0.25, 1, 1) == 0.75
+    assert fractional_outcome('ah', 'HOME', 0.25, 1, 1) == 0.25
+    assert fractional_outcome('ah', 'AWAY', 1.0, 2, 1) == 0.5
+
+
+def _history_row(home_goals, away_goals, ou_shadow, ah_shadow):
+    row = {
+        'cc_version': CONFIDENCE_CALIBRATION_VERSION,
+        'home_goals': home_goals, 'away_goals': away_goals,
+        'cc_ou_side': 'OVER', 'cc_ou_line': 2.75,
+        'cc_ou_p_model_raw': 0.73, 'cc_ou_p_market_devig': 0.55,
+        'cc_ou_p_blend80_20': 0.59,
+        'cc_ou_confidence_shadow': ou_shadow,
+        'cc_ah_side': 'AWAY', 'cc_ah_line': 0.75,
+        'cc_ah_p_model_raw': 0.65, 'cc_ah_p_market_devig': 0.60,
+        'cc_ah_p_blend80_20': 0.57,
+        'cc_ah_confidence_shadow': ah_shadow,
+    }
+    return row
+
+
+def test_evaluator_metrik_bins_ece():
+    hist = pd.DataFrame([
+        _history_row(2, 1, 0.55, 0.85),   # OU .75, AH away +0.75 menang 1
+        _history_row(1, 0, 0.65, 0.75),   # OU 0, AH menang 1
+        _history_row(0, 0, 0.95, 0.55),   # OU 0, AH menang 1
+        {**_history_row(3, 0, 0.55, 0.55), 'cc_version': 'lama'},
+        {**_history_row(None, None, 0.55, 0.55)},
+    ])
+    result = evaluate_confidence_calibration_shadow(hist)
+
+    assert result['ou']['n'] == 3
+    assert result['ah']['n'] == 3
+    ou_shadow = result['ou']['variants']['shadow']
+    expected_brier = ((0.55 - 0.75) ** 2 + 0.65 ** 2 + 0.95 ** 2) / 3
+    assert abs(ou_shadow['brier'] - expected_brier) < 1e-12
+    assert ou_shadow['log_loss'] > 0
+    assert abs(ou_shadow['mean_confidence'] - (0.55 + 0.65 + 0.95) / 3) < 1e-12
+    assert abs(ou_shadow['accuracy'] - 0.25) < 1e-12
+    bins = {b['label']: b for b in ou_shadow['bins']}
+    assert bins['50-60%']['n'] == 1
+    assert bins['50-60%']['accuracy'] == 0.75
+    assert bins['60-70%']['n'] == 1
+    assert bins['90%+']['n'] == 1
+    assert ou_shadow['ece'] is not None and ou_shadow['ece'] > 0
+    for market in ('ou', 'ah'):
+        for variant in ('model_raw', 'market', 'blend80_20', 'shadow'):
+            assert result[market]['variants'][variant]['n'] == 3
+
+    assert evaluate_confidence_calibration_shadow(pd.DataFrame())['ou']['n'] == 0
+    assert evaluate_confidence_calibration_shadow(
+        pd.DataFrame([{'home_goals': 1}]))['ah']['n'] == 0
+
+
+class _FakeStorage:
+    def __init__(self, pending):
+        self.data = {'pending': pending}
+
+    def load_dataframe(self, resource):
+        return self.data.get(resource.id, pd.DataFrame()).copy()
+
+    def save_dataframe(self, resource, df):
+        self.data[resource.id] = df.copy()
+
+
+def test_settlement_membawa_kalibrasi_ke_history_dan_dataset(monkeypatch):
+    monkeypatch.setattr(
+        pending_service, 'update_league_profile', lambda *a, **k: None)
+    cc = compute_confidence_calibration_shadow(_summary(
+        recommendation='NO BET', stake=0.0,
+        prediction_ah='NO BET', stake_ah=0.0))
+    row = {
+        'match_uid': 'Home|Away|2026-12-12 19:00:00',
+        'home_team': 'Home', 'away_team': 'Away',
+        'league_name': 'Test League', 'league_code': 999,
+        'kickoff_time': '2026-12-12 19:00:00',
+        'prediction': 'OVER 2.75', 'recommendation': 'NO BET',
+        'stake': 0.0, 'current_ou': 2.75,
+        'current_over_odds': 1.90, 'current_under_odds': 1.90,
+        'prediction_ah': 'NO BET', 'stake_ah': 0.0, 'ah_line': 0.75,
+        'ah_home_odds': 1.90, 'ah_away_odds': 1.90,
+    }
+    row.update(cc)
+    storage = _FakeStorage(pd.DataFrame([row]))
+    ok, _message, record = PendingService.process_settlement(
+        row, 1, 0, 2, 1, storage)
+    assert ok
+    assert record['recommendation'] == 'NO BET' and record['stake'] == 0.0
+    assert record['prediction_ah'] == 'NO BET' and record['stake_ah'] == 0.0
+    for resource in ('history', 'dataset_with_goal'):
+        saved = storage.data[resource]
+        assert len(saved) == 1
+        for col in CONFIDENCE_CALIBRATION_COLUMNS:
+            assert col in saved.columns, f'{resource} kehilangan {col}'
+            got = saved.iloc[0][col]
+            expected = cc[col]
+            if expected is None:
+                assert got is None or (isinstance(got, float) and math.isnan(got))
+            else:
+                assert got == expected, f'{resource}.{col} berubah'
+
+
+def test_pending_contract_dan_teks_kartu():
+    from unittest.mock import MagicMock
+    sys.modules.setdefault('streamlit', MagicMock())
+    from app import PendingContract, confidence_calibration_text
+
+    for col in CONFIDENCE_CALIBRATION_COLUMNS:
+        assert col in PendingContract.CORE_COLUMNS
+    text = confidence_calibration_text({
+        'cc_ou_confidence_production': 0.70,
+        'cc_ou_confidence_shadow': 0.57,
+    }, 'ou')
+    assert text == (
+        'Confidence OU: produksi 70% · shadow terkalibrasi 57% '
+        '(shadow, tidak memengaruhi taruhan)')
+    assert confidence_calibration_text({}, 'ah') == ''

@@ -115,6 +115,16 @@ except ImportError:  # redeploy sebagian: shadow market_anchor belum tersedia
     MARKET_ANCHOR_COLUMNS = []
     compute_market_anchor_shadow = None
     evaluate_market_anchor_shadow = None
+try:
+    from services.confidence_calibration_shadow import (
+        CONFIDENCE_CALIBRATION_COLUMNS,
+        compute_confidence_calibration_shadow,
+        evaluate_confidence_calibration_shadow,
+    )
+except ImportError:  # redeploy sebagian: kalibrasi confidence belum tersedia
+    CONFIDENCE_CALIBRATION_COLUMNS = []
+    compute_confidence_calibration_shadow = None
+    evaluate_confidence_calibration_shadow = None
 
 
 def evaluate_ou_decision_compat(func, prob_over, ev_over, ev_under,
@@ -312,7 +322,8 @@ class PendingContract:
         "shadow_prob_btts_no",
         "fusion_weights",
         "fusion_version",
-    ] + MARKET_ANCHOR_COLUMNS + PROVENANCE_COLUMNS + CLOSING_COLUMNS
+    ] + MARKET_ANCHOR_COLUMNS + CONFIDENCE_CALIBRATION_COLUMNS \
+        + PROVENANCE_COLUMNS + CLOSING_COLUMNS
     @classmethod
     def normalize(cls, df):
         for c in cls.CORE_COLUMNS:
@@ -1216,6 +1227,16 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
         "shadow_prediction": shadow_result,
         "market_anchor_shadow": market_anchor_result,
     }
+    # Kalibrasi confidence shadow AH/OU terpisah. Dihitung dari
+    # keputusan yang sudah final; tidak mengubah rekomendasi/stake.
+    if compute_confidence_calibration_shadow is not None:
+        try:
+            summary["confidence_calibration_shadow"] = (
+                compute_confidence_calibration_shadow(summary))
+        except Exception as e:
+            summary["confidence_calibration_shadow"] = {'error': str(e)}
+    else:
+        summary["confidence_calibration_shadow"] = None
     return summary
 
 
@@ -1764,6 +1785,11 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                                 _cs_info.append(f"{score_str} @{float(odds_cs):.2f}")
                 if _cs_info:
                     lines.append(f"2 Top skor model (info — CS dijeda): {', '.join(_cs_info)}")
+
+                for _market in ('ou', 'ah'):
+                    _cc_text = confidence_calibration_text(row, _market)
+                    if _cc_text:
+                        lines.append(_cc_text)
 
                 if lines:
                     for line in lines:
@@ -2381,6 +2407,22 @@ def ou_no_bet_text(row):
     odds_txt = f" @{odds:.2f}" if odds is not None and odds > 1 else ''
     ev_txt = f" EV {ev:+.1%}" if ev is not None else ''
     return f"{direction}{line_txt} (NO BET{odds_txt}{ev_txt}, stake Rp0)"
+
+
+def confidence_calibration_text(row, market):
+    """Confidence produksi vs shadow terkalibrasi; kosong tidak dikarang."""
+    market = str(market or '').strip().lower()
+    if market not in ('ah', 'ou'):
+        return ''
+    production = _safe_float(row.get(f'cc_{market}_confidence_production'))
+    shadow = _safe_float(row.get(f'cc_{market}_confidence_shadow'))
+    if production is None and shadow is None:
+        return ''
+    label = market.upper()
+    production_txt = f"{production:.0%}" if production is not None else '-'
+    shadow_txt = f"{shadow:.0%}" if shadow is not None else '-'
+    return (f"Confidence {label}: produksi {production_txt} · "
+            f"shadow terkalibrasi {shadow_txt} (shadow, tidak memengaruhi taruhan)")
 
 
 def ah_confidence_text(row, side):
@@ -3732,6 +3774,60 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                     f"{roi:+.1%}" if roi is not None else
                     f"Rekomendasi shadow {label}: belum ada taruhan.")
 
+    # Kalibrasi confidence shadow AH/OU terpisah (prospektif).
+    st.markdown("**Kalibrasi Confidence Shadow (AH dan OU terpisah)**")
+    if evaluate_confidence_calibration_shadow is None:
+        st.info("Modul kalibrasi confidence shadow belum tersedia.")
+    else:
+        cc_eval = evaluate_confidence_calibration_shadow(hist)
+        if not cc_eval.get("ah", {}).get("n") and not cc_eval.get("ou", {}).get("n"):
+            st.info(
+                "Belum ada match kalibrasi confidence shadow yang settle. "
+                "Snapshot mulai tersimpan pada Save Pending berikutnya; "
+                "shadow tidak memengaruhi taruhan.")
+        else:
+            variant_labels = {
+                "model_raw": "Model mentah",
+                "market": "Pasar de-vig",
+                "blend80_20": "Blend pasar 80/model 20",
+                "shadow": "Confidence shadow terkalibrasi",
+            }
+            for market in ("ou", "ah"):
+                market_eval = cc_eval.get(market, {})
+                st.markdown(
+                    f"**{market.upper()} — {market_eval.get('n', 0)} match settle**")
+                rows = []
+                for variant, label in variant_labels.items():
+                    values = market_eval.get("variants", {}).get(variant, {})
+                    rows.append({
+                        "Varian": label,
+                        "n": values.get("n"),
+                        "Brier": values.get("brier"),
+                        "Log loss": values.get("log_loss"),
+                        "Mean confidence": values.get("mean_confidence"),
+                        "Akurasi fraksional": values.get("accuracy"),
+                        "ECE": values.get("ece"),
+                    })
+                st.dataframe(pd.DataFrame(rows), hide_index=True)
+                shadow_bins = (
+                    market_eval.get("variants", {})
+                    .get("shadow", {}).get("bins", []))
+                if shadow_bins:
+                    st.caption(
+                        f"Calibration bins confidence shadow {market.upper()}: "
+                        "mean confidence harus mendekati akurasi fraksional.")
+                    st.dataframe(pd.DataFrame([{
+                        "Bin": b.get("label"),
+                        "n": b.get("n"),
+                        "Mean confidence": b.get("mean_confidence"),
+                        "Akurasi fraksional": b.get("accuracy"),
+                    } for b in shadow_bins]), hide_index=True)
+            st.caption(
+                "Outcome garis kuarter fraksional (half win 0,75, push 0,5, "
+                "half lose 0,25). Promosi hanya setelah sampel prospektif "
+                "cukup dan shadow mengalahkan pasar/blend pada Brier, "
+                "log-loss, bins/ECE, ROI flat, dan CLV.")
+
 
 def render_database(session: SessionManager, storage: StorageProvider):
     st.subheader("🗄️ Database Monitor")
@@ -4358,6 +4454,14 @@ def main():
                                 for _col in MARKET_ANCHOR_COLUMNS:
                                     row[_col] = ma_data.get(_col)
 
+                            # Snapshot kalibrasi confidence shadow AH/OU
+                            # dibekukan saat Save Pending.
+                            cc_data = summary.get(
+                                'confidence_calibration_shadow') or {}
+                            if cc_data and 'error' not in cc_data:
+                                for _col in CONFIDENCE_CALIBRATION_COLUMNS:
+                                    row[_col] = cc_data.get(_col)
+
                             # Provenance dibekukan saat Save Pending:
                             # waktu prediksi presisi, sumber/waktu odds
                             # dari CSV bila ada, status statistik liga.
@@ -4383,6 +4487,25 @@ def main():
                                     else getattr(prediction_payload, 'score_probs', None)),
                                 ah_model_prob=_ah_model_prob,
                                 source='save'))
+                            # Lengkapi segmen pada snapshot kalibrasi dari
+                            # snapshot segmen yang baru dibekukan. Segmen
+                            # AH snapshot lama hanya untuk AH aktif; untuk
+                            # NO BET segment_key kalibrasi tetap tersimpan.
+                            for _market in ('ah', 'ou'):
+                                _seg_key = row.get(f'{_market}_segment_key')
+                                if _seg_key:
+                                    row[f'cc_{_market}_segment_key'] = _seg_key
+                                row[f'cc_{_market}_segment_rate'] = row.get(
+                                    f'{_market}_segment_rate')
+                                row[f'cc_{_market}_conf_segment'] = row.get(
+                                    f'{_market}_conf_segment')
+                            _cc_summary = summary.get(
+                                'confidence_calibration_shadow')
+                            if isinstance(_cc_summary, dict) and 'error' not in _cc_summary:
+                                for _col in CONFIDENCE_CALIBRATION_COLUMNS:
+                                    if _col in row:
+                                        _cc_summary[_col] = row.get(_col)
+                                row['summary_json'] = summary_to_json(summary)
                             if not existing_hist.empty and 'match_uid' in existing_hist.columns:
                                 if row['match_uid'] in existing_hist['match_uid'].values:
                                     st.warning("Pertandingan ini sudah ada di History.")
