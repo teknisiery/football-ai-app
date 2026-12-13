@@ -161,7 +161,7 @@ try:
     from services.conf_segment_forward import (
         evaluate_conf_segment_forward,
     )
-except ImportError:  # redeploy sebagian: evaluator conf segmen belum tersedia
+except Exception:  # redeploy sebagian/modul rusak: evaluator belum tersedia
     evaluate_conf_segment_forward = None
 try:
     from services.excel_table import (
@@ -4583,167 +4583,171 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                     "ditandai pada snapshot. Shadow tidak mengubah "
                     "keputusan, stake, atau threshold OU produksi.")
 
-    # Evaluator forward conf segmen: hanya snapshot exact yang
-    # dibekukan saat Save Pending (source='save') sebelum kickoff.
-    st.markdown("**Evaluator Forward Conf Segmen (prospektif)**")
-    if evaluate_conf_segment_forward is None:
-        st.info(
-            "Modul evaluator forward conf segmen belum tersedia pada "
-            "deploy ini. Keputusan dan confidence produksi tidak berubah.")
-    else:
-        _seg_cols = lambda df: [c for c in df.columns if str(c).startswith(
-            ("segment_snapshot", "ah_segment", "ou_segment",
-             "ah_conf_segment", "ou_conf_segment",
-             "cc_ah_p_model_raw", "cc_ah_p_market_devig",
-             "cc_ou_p_model_raw", "cc_ou_p_market_devig",
-             "match_uid", "home_team", "away_team", "league_name",
-             "kickoff", "home_goals", "away_goals", "close_ah",
-             "close_ou", "close_over", "close_under", "settlement",
-             "prediction", "recommendation", "stake", "ah_line",
-             "ah_display_line", "ah_model_side", "ah_selected_odds",
-             "ah_home_odds", "ah_away_odds", "ah_p_cover", "ah_p_push",
-             "ou_model_direction", "ou_model_line", "ou_selected_odds",
-             "ou_over_odds", "ou_under_odds", "ou_prob_selected",
-             "current_ou", "current_over_odds", "current_under_odds"))]
-        try:
-            seg_eval = _cached_by_data(
-                "conf_segment_forward_eval",
-                [(hist, _seg_cols(hist)),
-                 (pending_cc, _seg_cols(pending_cc)),
-                 (dataset_cc, _seg_cols(dataset_cc))],
-                lambda: evaluate_conf_segment_forward(
-                    hist, pending_df=pending_cc, dataset_df=dataset_cc))
-        except Exception as e:
-            seg_eval = None
+    # Lazy: evaluator berat hanya dihitung bila dibuka, agar tab
+    # Learning tidak membebani memori/cold start (Oh no 2026-12-13).
+    if st.checkbox("Tampilkan Evaluator Forward Conf Segmen",
+                   value=False, key="show_conf_segment_forward"):
+        # Evaluator forward conf segmen: hanya snapshot exact yang
+        # dibekukan saat Save Pending (source='save') sebelum kickoff.
+        st.markdown("**Evaluator Forward Conf Segmen (prospektif)**")
+        if evaluate_conf_segment_forward is None:
             st.info(
-                "Evaluator forward conf segmen belum dapat dihitung "
-                f"pada deploy ini ({e}). Keputusan produksi tidak berubah.")
-        if seg_eval is not None:
-            if not seg_eval.get("total_n"):
+                "Modul evaluator forward conf segmen belum tersedia pada "
+                "deploy ini. Keputusan dan confidence produksi tidak berubah.")
+        else:
+            _seg_cols = lambda df: [c for c in df.columns if str(c).startswith(
+                ("segment_snapshot", "ah_segment", "ou_segment",
+                 "ah_conf_segment", "ou_conf_segment",
+                 "cc_ah_p_model_raw", "cc_ah_p_market_devig",
+                 "cc_ou_p_model_raw", "cc_ou_p_market_devig",
+                 "match_uid", "home_team", "away_team", "league_name",
+                 "kickoff", "home_goals", "away_goals", "close_ah",
+                 "close_ou", "close_over", "close_under", "settlement",
+                 "prediction", "recommendation", "stake", "ah_line",
+                 "ah_display_line", "ah_model_side", "ah_selected_odds",
+                 "ah_home_odds", "ah_away_odds", "ah_p_cover", "ah_p_push",
+                 "ou_model_direction", "ou_model_line", "ou_selected_odds",
+                 "ou_over_odds", "ou_under_odds", "ou_prob_selected",
+                 "current_ou", "current_over_odds", "current_under_odds"))]
+            try:
+                seg_eval = _cached_by_data(
+                    "conf_segment_forward_eval",
+                    [(hist, _seg_cols(hist)),
+                     (pending_cc, _seg_cols(pending_cc)),
+                     (dataset_cc, _seg_cols(dataset_cc))],
+                    lambda: evaluate_conf_segment_forward(
+                        hist, pending_df=pending_cc, dataset_df=dataset_cc))
+            except Exception as e:
+                seg_eval = None
                 st.info(
-                    "Belum ada snapshot conf segmen exact source='save' "
-                    "sebelum kickoff. Snapshot mulai dinilai dari Save "
-                    "Pending berikutnya; shadow tidak memengaruhi taruhan.")
-            else:
-                seg_rows = []
-                for market in ("ah", "ou"):
-                    market_eval = seg_eval.get(market, {})
-                    for status, status_label in (
-                            ("active", "Aktif"),
-                            ("no_bet", "NO BET hipotetis"),
-                            ("all", "Aktif + NO BET")):
-                        buckets = market_eval.get(
-                            "statuses", {}).get(status, {})
-                        for bucket, bucket_label in (
-                                ("lt20", "seg_n <20"),
-                                ("20_49", "seg_n 20-49"),
-                                ("ge50", "seg_n >=50"),
-                                ("all", "semua seg_n")):
-                            values = buckets.get(bucket, {})
-                            roi = values.get("roi")
-                            outcome = values.get(
-                                "outcome_fractional_rate")
-                            clv_mean = values.get("clv_mean")
-                            clv_pos = values.get("clv_positive")
-                            seg_rows.append({
-                                "Pasar": market.upper(),
-                                "Kelompok": status_label,
-                                "History segmen": bucket_label,
-                                "Pending": values.get("pending_n"),
-                                "Settle": values.get("settled_n"),
-                                "Outcome fraksional": (
-                                    f"{outcome:.1%}"
-                                    if outcome is not None else "-"),
-                                "W": values.get("w"),
-                                "P": values.get("p"),
-                                "L": values.get("l"),
-                                "Profit flat": values.get("profit"),
-                                "ROI": (
-                                    f"{roi:+.1%}"
-                                    if roi is not None else "-"),
-                                "Brier segmen": values.get("brier_segment"),
-                                "Brier model": values.get("brier_model"),
-                                "Brier pasar": values.get("brier_market"),
-                                "LogLoss segmen": values.get(
-                                    "log_loss_segment"),
-                                "LogLoss model": values.get(
-                                    "log_loss_model"),
-                                "LogLoss pasar": values.get(
-                                    "log_loss_market"),
-                                "ECE segmen": values.get("ece_segment"),
-                                "ECE model": values.get("ece_model"),
-                                "ECE pasar": values.get("ece_market"),
-                                "CLV n": values.get("clv_n"),
-                                "CLV rata-rata": (
-                                    f"{clv_mean:+.2%}"
-                                    if clv_mean is not None else "-"),
-                                "CLV positif": (
-                                    f"{clv_pos:.1%}"
-                                    if clv_pos is not None else "-"),
-                            })
-                st.dataframe(pd.DataFrame(seg_rows), hide_index=True)
+                    "Evaluator forward conf segmen belum dapat dihitung "
+                    f"pada deploy ini ({e}). Keputusan produksi tidak berubah.")
+            if seg_eval is not None:
+                if not seg_eval.get("total_n"):
+                    st.info(
+                        "Belum ada snapshot conf segmen exact source='save' "
+                        "sebelum kickoff. Snapshot mulai dinilai dari Save "
+                        "Pending berikutnya; shadow tidak memengaruhi taruhan.")
+                else:
+                    seg_rows = []
+                    for market in ("ah", "ou"):
+                        market_eval = seg_eval.get(market, {})
+                        for status, status_label in (
+                                ("active", "Aktif"),
+                                ("no_bet", "NO BET hipotetis"),
+                                ("all", "Aktif + NO BET")):
+                            buckets = market_eval.get(
+                                "statuses", {}).get(status, {})
+                            for bucket, bucket_label in (
+                                    ("lt20", "seg_n <20"),
+                                    ("20_49", "seg_n 20-49"),
+                                    ("ge50", "seg_n >=50"),
+                                    ("all", "semua seg_n")):
+                                values = buckets.get(bucket, {})
+                                roi = values.get("roi")
+                                outcome = values.get(
+                                    "outcome_fractional_rate")
+                                clv_mean = values.get("clv_mean")
+                                clv_pos = values.get("clv_positive")
+                                seg_rows.append({
+                                    "Pasar": market.upper(),
+                                    "Kelompok": status_label,
+                                    "History segmen": bucket_label,
+                                    "Pending": values.get("pending_n"),
+                                    "Settle": values.get("settled_n"),
+                                    "Outcome fraksional": (
+                                        f"{outcome:.1%}"
+                                        if outcome is not None else "-"),
+                                    "W": values.get("w"),
+                                    "P": values.get("p"),
+                                    "L": values.get("l"),
+                                    "Profit flat": values.get("profit"),
+                                    "ROI": (
+                                        f"{roi:+.1%}"
+                                        if roi is not None else "-"),
+                                    "Brier segmen": values.get("brier_segment"),
+                                    "Brier model": values.get("brier_model"),
+                                    "Brier pasar": values.get("brier_market"),
+                                    "LogLoss segmen": values.get(
+                                        "log_loss_segment"),
+                                    "LogLoss model": values.get(
+                                        "log_loss_model"),
+                                    "LogLoss pasar": values.get(
+                                        "log_loss_market"),
+                                    "ECE segmen": values.get("ece_segment"),
+                                    "ECE model": values.get("ece_model"),
+                                    "ECE pasar": values.get("ece_market"),
+                                    "CLV n": values.get("clv_n"),
+                                    "CLV rata-rata": (
+                                        f"{clv_mean:+.2%}"
+                                        if clv_mean is not None else "-"),
+                                    "CLV positif": (
+                                        f"{clv_pos:.1%}"
+                                        if clv_pos is not None else "-"),
+                                })
+                    st.dataframe(pd.DataFrame(seg_rows), hide_index=True)
 
-                block_rows = []
-                for market in ("ah", "ou"):
-                    market_eval = seg_eval.get(market, {})
-                    for status, status_label in (
-                            ("active", "Aktif"),
-                            ("no_bet", "NO BET hipotetis"),
-                            ("all", "Aktif + NO BET")):
-                        for block in market_eval.get(
-                                "chronological_blocks", {}).get(status, []):
-                            roi = block.get("roi")
-                            outcome = block.get(
-                                "outcome_fractional_rate")
-                            block_rows.append({
-                                "Pasar": market.upper(),
-                                "Kelompok": status_label,
-                                "Blok 50": block.get("block"),
-                                "Urutan settle": (
-                                    f"{block.get('start_index')}-"
-                                    f"{block.get('end_index')}"),
-                                "Kickoff awal": block.get("kickoff_start"),
-                                "Kickoff akhir": block.get("kickoff_end"),
-                                "n": block.get("n"),
-                                "Outcome fraksional": (
-                                    f"{outcome:.1%}"
-                                    if outcome is not None else "-"),
-                                "Profit flat": block.get("profit"),
-                                "ROI": (
-                                    f"{roi:+.1%}"
-                                    if roi is not None else "-"),
-                                "Brier segmen": block.get("brier_segment"),
-                                "Brier model": block.get("brier_model"),
-                                "Brier pasar": block.get("brier_market"),
-                                "CLV n": block.get("clv_n"),
-                                "CLV rata-rata": block.get("clv_mean"),
-                            })
-                if block_rows:
+                    block_rows = []
+                    for market in ("ah", "ou"):
+                        market_eval = seg_eval.get(market, {})
+                        for status, status_label in (
+                                ("active", "Aktif"),
+                                ("no_bet", "NO BET hipotetis"),
+                                ("all", "Aktif + NO BET")):
+                            for block in market_eval.get(
+                                    "chronological_blocks", {}).get(status, []):
+                                roi = block.get("roi")
+                                outcome = block.get(
+                                    "outcome_fractional_rate")
+                                block_rows.append({
+                                    "Pasar": market.upper(),
+                                    "Kelompok": status_label,
+                                    "Blok 50": block.get("block"),
+                                    "Urutan settle": (
+                                        f"{block.get('start_index')}-"
+                                        f"{block.get('end_index')}"),
+                                    "Kickoff awal": block.get("kickoff_start"),
+                                    "Kickoff akhir": block.get("kickoff_end"),
+                                    "n": block.get("n"),
+                                    "Outcome fraksional": (
+                                        f"{outcome:.1%}"
+                                        if outcome is not None else "-"),
+                                    "Profit flat": block.get("profit"),
+                                    "ROI": (
+                                        f"{roi:+.1%}"
+                                        if roi is not None else "-"),
+                                    "Brier segmen": block.get("brier_segment"),
+                                    "Brier model": block.get("brier_model"),
+                                    "Brier pasar": block.get("brier_market"),
+                                    "CLV n": block.get("clv_n"),
+                                    "CLV rata-rata": block.get("clv_mean"),
+                                })
+                    if block_rows:
+                        st.caption(
+                            "Blok kronologis conf segmen per 50 match settle, "
+                            "urut kickoff. Blok terakhir yang belum penuh "
+                            "jangan dibaca sebagai tren.")
+                        st.dataframe(
+                            pd.DataFrame(block_rows), hide_index=True)
+                    excluded = seg_eval.get("excluded", {})
                     st.caption(
-                        "Blok kronologis conf segmen per 50 match settle, "
-                        "urut kickoff. Blok terakhir yang belum penuh "
-                        "jangan dibaca sebagai tren.")
-                    st.dataframe(
-                        pd.DataFrame(block_rows), hide_index=True)
-                excluded = seg_eval.get("excluded", {})
-                st.caption(
-                    "Hanya snapshot exact segment_snapshot_source='save' "
-                    "dengan timestamp sebelum kickoff yang masuk. "
-                    f"Tidak masuk: {excluded.get('non_save_source', 0)} "
-                    "source bukan save/backfill · "
-                    f"{excluded.get('after_kickoff', 0)} sesudah kickoff · "
-                    f"{excluded.get('missing_time', 0)} waktu tidak terbaca · "
-                    f"{excluded.get('incomplete_snapshot_rows', 0)} "
-                    "snapshot tidak lengkap. AH/OU dan aktif/NO BET "
-                    "dipisah; seg_n adalah W+P+L history segmen saat "
-                    "snapshot. Profit flat hipotetis Rp100.000, "
-                    "half/push exact. Pending hanya dihitung; outcome, "
-                    "Brier/log-loss/ECE conf segmen vs model vs pasar "
-                    "de-vig, ROI, CLV same-line, dan blok kronologis "
-                    "hanya dari match settle. Promosi hanya bila conf "
-                    "segmen mengalahkan pasar secara prospektif pada "
-                    "sampel cukup lintas pekan/liga; shadow tidak "
-                    "mengubah keputusan, stake, atau confidence produksi.")
+                        "Hanya snapshot exact segment_snapshot_source='save' "
+                        "dengan timestamp sebelum kickoff yang masuk. "
+                        f"Tidak masuk: {excluded.get('non_save_source', 0)} "
+                        "source bukan save/backfill · "
+                        f"{excluded.get('after_kickoff', 0)} sesudah kickoff · "
+                        f"{excluded.get('missing_time', 0)} waktu tidak terbaca · "
+                        f"{excluded.get('incomplete_snapshot_rows', 0)} "
+                        "snapshot tidak lengkap. AH/OU dan aktif/NO BET "
+                        "dipisah; seg_n adalah W+P+L history segmen saat "
+                        "snapshot. Profit flat hipotetis Rp100.000, "
+                        "half/push exact. Pending hanya dihitung; outcome, "
+                        "Brier/log-loss/ECE conf segmen vs model vs pasar "
+                        "de-vig, ROI, CLV same-line, dan blok kronologis "
+                        "hanya dari match settle. Promosi hanya bila conf "
+                        "segmen mengalahkan pasar secara prospektif pada "
+                        "sampel cukup lintas pekan/liga; shadow tidak "
+                        "mengubah keputusan, stake, atau confidence produksi.")
 
 
 def render_database(session: SessionManager, storage: StorageProvider):
