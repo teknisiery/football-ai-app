@@ -66,7 +66,7 @@ class LocalStorageProvider(StorageProvider):
             if r.id in OPTIONAL_RESOURCES:
                 return pd.DataFrame()
             raise FileNotFoundError(f"Resource {r.id} not found at {p}")
-        return pd.read_csv(p)
+        return pd.read_csv(p, low_memory=False)
 
     def save_dataframe(self, r, df):
         df.to_csv(self._path(r), index=False)
@@ -287,11 +287,11 @@ class GitHubStorageProvider(StorageProvider):
             content_b64 = metadata.get("content") or ""
             if content_b64.strip():
                 content = base64.b64decode(content_b64)
-                result = pd.read_csv(BytesIO(content)) if content.strip() else pd.DataFrame()
+                result = pd.read_csv(BytesIO(content), low_memory=False) if content.strip() else pd.DataFrame()
             else:
                 # Raw fallback untuk file besar
                 content = self._get_raw_content(r)
-                result = pd.read_csv(BytesIO(content)) if content.strip() else pd.DataFrame()
+                result = pd.read_csv(BytesIO(content), low_memory=False) if content.strip() else pd.DataFrame()
         self._cache_put("df", r.id, result.copy())
         return result
 

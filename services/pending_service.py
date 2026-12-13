@@ -98,7 +98,10 @@ class PendingService:
         hist_record_df = pd.DataFrame([full_record])
         hist_record_df = reorder_columns(hist_record_df)
         hist = db.load_history()
-        hist = pd.concat([hist, hist_record_df], ignore_index=True)
+        # Concat guard: frame kosong/all-NA memicu FutureWarning dan
+        # salinan penuh; lewati frame kosong (hasil identik).
+        hist = (pd.concat([hist, hist_record_df], ignore_index=True)
+                if not hist.empty else hist_record_df.copy())
         db.save_history(hist)
 
         # Simpan ke dataset dengan goal
@@ -109,7 +112,9 @@ class PendingService:
         dataset_wg = db.load_dataset_with_goal()
         if not dataset_wg.empty and 'match_uid' in dataset_wg.columns:
             if full_record['match_uid'] not in dataset_wg['match_uid'].values:
-                dataset_wg = pd.concat([dataset_wg, dataset_record_df], ignore_index=True)
+                dataset_wg = pd.concat(
+                    [f for f in (dataset_wg, dataset_record_df) if not f.empty],
+                    ignore_index=True)
                 db.save_dataset_with_goal(dataset_wg)
         else:
             db.save_dataset_with_goal(dataset_record_df)

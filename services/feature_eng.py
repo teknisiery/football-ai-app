@@ -60,5 +60,9 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
         if c1 in cols and c2 in cols: df[name] = df[c1] * df[c2]
         else: df[name] = 0.0
 
-    df[df.select_dtypes(include=np.number).columns] = df.select_dtypes(include=np.number).fillna(0)
-    return df
+    numeric_cols = df.select_dtypes(include=np.number).columns
+    df[numeric_cols] = df[numeric_cols].fillna(0)
+    # Defragmentasi: banyak kolom ditambah satu-satu di atas membuat
+    # DataFrame terfragmentasi (PerformanceWarning di log produksi);
+    # satu copy di akhir menyatukan blok tanpa mengubah nilai.
+    return df.copy()

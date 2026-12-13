@@ -337,4 +337,4 @@ def test_app_integration_contract_cache_dan_defensive_import():
     assert "Forward Test Threshold EV OU (prospektif)" in source
     # Learning tetap di tab lazy; evaluator memakai cache fingerprint.
     assert "if tab5.open:" in source
-    assert "_cached_by_data(\n                \"ou_ev_threshold_forward_eval\"" in source
+    assert "_cached_by_data(\n                    \"ou_ev_threshold_forward_eval\"" in source

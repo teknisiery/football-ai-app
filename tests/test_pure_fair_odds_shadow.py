@@ -202,7 +202,7 @@ def test_app_integration_save_pending_learning_and_contract():
     assert "evaluate_pure_fair_odds_shadow" in APP_SOURCE
     assert "pure_fair_odds_shadow" in APP_SOURCE
     assert "Fair Odds Murni Shadow A/B" in APP_SOURCE
-    assert "_cached_by_data(\n            \"pure_fair_odds_eval\"" in APP_SOURCE
+    assert "_cached_by_data(\n                \"pure_fair_odds_eval\"" in APP_SOURCE
     assert len(PURE_FAIR_ODDS_COLUMNS) == len(set(PURE_FAIR_ODDS_COLUMNS))
 
 

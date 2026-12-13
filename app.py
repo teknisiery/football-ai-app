@@ -905,10 +905,14 @@ def run_analysis(session: SessionManager, storage: StorageProvider, predictor: P
         if not existing.empty and 'match_uid' in existing.columns and 'match_uid' in df_clean.columns:
             new_uid = df_clean['match_uid'].iloc[0]
             if new_uid not in existing['match_uid'].values:
-                combined = pd.concat([existing, df_clean], ignore_index=True)
+                combined = pd.concat(
+                    [f for f in (existing, df_clean) if not f.empty],
+                    ignore_index=True)
                 storage.save_dataframe(ResourceRegistry.DATASET, combined)
         else:
-            combined = pd.concat([existing, df_clean], ignore_index=True)
+            combined = pd.concat(
+                [f for f in (existing, df_clean) if not f.empty],
+                ignore_index=True)
             storage.save_dataframe(ResourceRegistry.DATASET, combined)
     else:
         storage.save_dataframe(ResourceRegistry.DATASET, df_clean)
@@ -4190,401 +4194,407 @@ def render_learning(session: SessionManager, storage: StorageProvider):
             st.caption("CLV = odds taruhan / odds penutupan − 1, hanya bila garis closing sama dengan garis taruhan. Closing pada garis berbeda disimpan sebagai pergerakan pasar, bukan CLV.")
 
     # Shadow market_anchor: dinilai prospektif dari snapshot Save Pending.
-    st.markdown("**Shadow Market Anchor**")
-    if evaluate_market_anchor_shadow is None:
-        st.info("Modul shadow market_anchor belum tersedia.")
-    else:
-        ma_eval = _cached_by_data(
-            "market_anchor_eval",
-            [(hist, [c for c in hist.columns
-                     if str(c).startswith(("ma_", "match_uid", "home_goals",
-                                           "away_goals", "settlement"))])],
-            lambda: evaluate_market_anchor_shadow(hist))
-        if not ma_eval.get("n"):
-            st.info(
-                "Belum ada match shadow market_anchor yang settle. "
-                "Snapshot mulai tersimpan pada Save Pending berikutnya.")
+    # Lazy: evaluator shadow berat (market anchor, confidence, opposite,
+    # fair odds, EV forward) hanya dihitung bila dibuka. Membuka tab
+    # Learning tidak lagi memuat pending/dataset dan menghitung semua
+    # evaluator + fingerprint sekaligus (crash Oh no 2026-12-13).
+    if st.checkbox("Tampilkan Evaluator Shadow Learning (berat)",
+                   value=False, key="show_shadow_evaluators"):
+        st.markdown("**Shadow Market Anchor**")
+        if evaluate_market_anchor_shadow is None:
+            st.info("Modul shadow market_anchor belum tersedia.")
         else:
-            labels = {
-                "market": "Pasar murni", "xg": "xG murni",
-                "prod": "Model produksi", "xg20": "Blend xG 20%",
-                "prod20": "Blend model 20%",
-            }
-            rows = []
-            for variant, label in labels.items():
-                values = ma_eval["variants"].get(variant, {})
-                rows.append({
-                    "Varian": label,
-                    "Brier OU": values.get("ou_brier"),
-                    "LogLoss OU": values.get("ou_logloss"),
-                    "Brier AH": values.get("ah_brier"),
-                    "LogLoss AH": values.get("ah_logloss"),
-                    "Brier 1X2": values.get("x12_brier"),
-                    "LogLoss 1X2": values.get("x12_logloss"),
-                })
-            st.caption(
-                f"{ma_eval['n']} match settle. Brier/log-loss lebih kecil "
-                "berarti probabilitas lebih akurat.")
-            st.dataframe(pd.DataFrame(rows), hide_index=True)
-            for prefix, label in (("xg20", "Blend xG 20%"),
-                                  ("prod20", "Blend model 20%")):
-                rec = ma_eval["recommendations"].get(prefix, {})
-                roi = rec.get("roi")
-                st.caption(
-                    f"Rekomendasi shadow {label}: {rec.get('bets', 0)} "
-                    f"taruhan, profit flat Rp100.000 "
-                    f"Rp {rec.get('profit', 0):+,.0f}, ROI "
-                    f"{roi:+.1%}" if roi is not None else
-                    f"Rekomendasi shadow {label}: belum ada taruhan.")
-
-    # Kalibrasi confidence shadow AH/OU terpisah (prospektif).
-    st.markdown("**Kalibrasi Confidence Shadow (AH dan OU terpisah)**")
-    try:
-        pending_cc = storage.load_dataframe(ResourceRegistry.PENDING)
-    except Exception:
-        pending_cc = pd.DataFrame()
-    try:
-        dataset_cc = storage.load_dataframe(ResourceRegistry.DATASET_WITH_GOAL)
-    except Exception:
-        dataset_cc = pd.DataFrame()
-    _cc_cols = lambda df: [c for c in df.columns if str(c).startswith(
-        ("cc_", "match_uid", "home_goals", "away_goals", "settlement",
-         "kickoff", "home_team", "away_team"))]
-    cc_eval = _cached_by_data(
-        "confidence_eval",
-        [(hist, _cc_cols(hist)), (pending_cc, _cc_cols(pending_cc)),
-         (dataset_cc, _cc_cols(dataset_cc))],
-        lambda: evaluate_confidence_calibration_shadow_compat(
-            evaluate_confidence_calibration_shadow, hist,
-            pending_df=pending_cc, dataset_df=dataset_cc))
-    cc_total = sum(
-        int(cc_eval.get(market, {}).get("total_n") or 0)
-        for market in ("ah", "ou"))
-    if not cc_total:
-        st.info(
-            "Belum ada snapshot kalibrasi confidence shadow. "
-            "Snapshot mulai tersimpan pada Save Pending berikutnya; "
-            "shadow tidak memengaruhi taruhan.")
-    else:
-        variant_labels = {
-            "model_raw": "Model mentah",
-            "market": "Pasar de-vig",
-            "blend80_20": "Blend pasar 80/model 20",
-            "shadow": "Confidence shadow terkalibrasi",
-        }
-        for market in ("ou", "ah"):
-            market_eval = cc_eval.get(market, {})
-            pending_n = int(market_eval.get("pending_n") or 0)
-            settled_n = int(
-                market_eval.get("settled_n", market_eval.get("n", 0)) or 0)
-            st.markdown(
-                f"**{market.upper()} — {pending_n} snapshot Pending "
-                f"menunggu settlement · {settled_n} snapshot settle**")
-            st.caption(
-                f"Pending: {int(market_eval.get('pending_active') or 0)} aktif · "
-                f"{int(market_eval.get('pending_no_bet') or 0)} NO BET"
-                + (f" · {int(market_eval.get('pending_unknown') or 0)} "
-                   "status tidak diketahui"
-                   if market_eval.get("pending_unknown") else "")
-                + f". Settle: {int(market_eval.get('settled_active') or 0)} aktif · "
-                f"{int(market_eval.get('settled_no_bet') or 0)} NO BET"
-                + (f" · {int(market_eval.get('settled_unknown') or 0)} "
-                   "status tidak diketahui"
-                   if market_eval.get("settled_unknown") else "")
-                + ".")
-            pending_matches = market_eval.get("pending_matches") or []
-            if pending_matches:
-                pending_rows = []
-                for entry in pending_matches:
-                    display_line = entry.get("display_line")
-                    if market == "ah" and display_line is not None:
-                        side_line = f"{entry.get('side')} {display_line:+.2f}"
-                    elif entry.get("line") is not None:
-                        side_line = f"{entry.get('side')} {entry['line']:.2f}"
-                    else:
-                        side_line = entry.get("side")
-                    production = entry.get("confidence_production")
-                    shadow = entry.get("confidence_shadow")
-                    stake = entry.get("stake")
-                    pending_rows.append({
-                        "Match Pending": entry.get("match"),
-                        "Kickoff": entry.get("kickoff_time"),
-                        "Status": entry.get("status"),
-                        "Sisi/garis": side_line,
-                        "Confidence produksi": (
-                            f"{production:.0%}" if production is not None
-                            else "-"),
-                        "Confidence shadow": (
-                            f"{shadow:.0%}" if shadow is not None else "-"),
-                        "Stake": (
-                            f"Rp{stake:,.0f}" if stake is not None else "-"),
-                    })
-                st.dataframe(pd.DataFrame(pending_rows), hide_index=True)
-            if not settled_n:
+            ma_eval = _cached_by_data(
+                "market_anchor_eval",
+                [(hist, [c for c in hist.columns
+                         if str(c).startswith(("ma_", "match_uid", "home_goals",
+                                               "away_goals", "settlement"))])],
+                lambda: evaluate_market_anchor_shadow(hist))
+            if not ma_eval.get("n"):
                 st.info(
-                    f"Metrik kalibrasi {market.upper()} menunggu settlement; "
-                    "Brier, log-loss, ECE, dan calibration bins belum "
-                    "dihitung dari snapshot Pending.")
-                continue
-            rows = []
-            for variant, label in variant_labels.items():
-                values = market_eval.get("variants", {}).get(variant, {})
-                rows.append({
-                    "Varian": label,
-                    "n": values.get("n"),
-                    "Brier": values.get("brier"),
-                    "Log loss": values.get("log_loss"),
-                    "Mean confidence": values.get("mean_confidence"),
-                    "Akurasi fraksional": values.get("accuracy"),
-                    "ECE": values.get("ece"),
-                })
-            st.dataframe(pd.DataFrame(rows), hide_index=True)
-            shadow_bins = (
-                market_eval.get("variants", {})
-                .get("shadow", {}).get("bins", []))
-            if shadow_bins:
-                st.caption(
-                    f"Calibration bins confidence shadow {market.upper()}: "
-                    "mean confidence harus mendekati akurasi fraksional.")
-                st.dataframe(pd.DataFrame([{
-                    "Bin": b.get("label"),
-                    "n": b.get("n"),
-                    "Mean confidence": b.get("mean_confidence"),
-                    "Akurasi fraksional": b.get("accuracy"),
-                } for b in shadow_bins]), hide_index=True)
-        st.caption(
-            "Snapshot Pending hanya dihitung sebagai menunggu settlement. "
-            "Outcome garis kuarter fraksional (half win 0,75, push 0,5, "
-            "half lose 0,25). Promosi hanya setelah sampel prospektif "
-            "cukup dan shadow mengalahkan pasar/blend pada Brier, "
-            "log-loss, bins/ECE, ROI flat, dan CLV.")
-
-    # Opposite AH shadow prospektif (definisi dibekukan 2026-12-13).
-    st.markdown("**Opposite AH Shadow (prospektif)**")
-    if evaluate_opposite_ah_shadow is None:
-        st.info(
-            "Modul opposite AH shadow belum tersedia pada deploy ini. "
-            "Keputusan AH produksi tidak berubah.")
-    else:
-        _opp_cols = lambda df: [c for c in df.columns if str(c).startswith(
-            ("opp_", "match_uid", "home_goals", "away_goals",
-             "close_ah", "settlement"))]
-        opp_eval = _cached_by_data(
-            "opposite_ah_eval",
-            [(hist, _opp_cols(hist)), (pending_cc, _opp_cols(pending_cc)),
-             (dataset_cc, _opp_cols(dataset_cc))],
-            lambda: evaluate_opposite_ah_shadow(
-                hist, pending_df=pending_cc, dataset_df=dataset_cc))
-        if not opp_eval.get("total_n"):
-            st.info(
-                "Belum ada snapshot opposite AH shadow. Snapshot mulai "
-                "tersimpan pada Save Pending berikutnya; shadow tidak "
-                "memengaruhi taruhan.")
-        else:
-            opp_rows = []
-            for group, label in (
-                    ("active", "AH aktif (stake sama produksi)"),
-                    ("no_bet_hypothetical",
-                     "AH NO BET hipotetis (flat Rp100.000)")):
-                values = opp_eval.get(group, {})
-                roi = values.get("roi")
-                clv_mean = values.get("clv_mean")
-                clv_pos = values.get("clv_positive")
-                opp_rows.append({
-                    "Kelompok": label,
-                    "Pending": values.get("pending_n"),
-                    "Settle": values.get("settled_n"),
-                    "W": values.get("w"),
-                    "P": values.get("p"),
-                    "L": values.get("l"),
-                    "Modal settle": values.get("modal"),
-                    "Profit": values.get("profit"),
-                    "ROI": f"{roi:+.1%}" if roi is not None else "-",
-                    "CLV n": values.get("clv_n"),
-                    "CLV rata-rata": (
-                        f"{clv_mean:+.2%}" if clv_mean is not None else "-"),
-                    "CLV positif": (
-                        f"{clv_pos:.1%}" if clv_pos is not None else "-"),
-                })
-            st.dataframe(pd.DataFrame(opp_rows), hide_index=True)
-            st.caption(
-                "Opposite sisi berlawanan AH produksi, garis display "
-                "berlawanan, odds exact snapshot. NO BET hipotetis "
-                "dipisah dari taruhan aktif. W/P/L fraksional "
-                "(half win W0,5+P0,5, half lose P0,5+L0,5). CLV hanya "
-                "bila closing pada garis internal yang sama. Shadow "
-                "tidak mengubah keputusan/stake AH produksi.")
-
-    # Fair odds murni A/B: pencatatan saja, bukan shadow keputusan.
-    st.markdown("**Fair Odds Murni Shadow A/B (prospektif)**")
-    if evaluate_pure_fair_odds_shadow is None:
-        st.info(
-            "Modul fair odds murni belum tersedia pada deploy ini. "
-            "Keputusan produksi tidak berubah.")
-    else:
-        _pfo_cols = lambda df: [c for c in df.columns if str(c).startswith(
-            ("pfo_", "match_uid", "home_goals", "away_goals",
-             "close_", "settlement", "kickoff", "home_team",
-             "away_team"))]
-        pfo_eval = _cached_by_data(
-            "pure_fair_odds_eval",
-            [(hist, _pfo_cols(hist)), (pending_cc, _pfo_cols(pending_cc)),
-             (dataset_cc, _pfo_cols(dataset_cc))],
-            lambda: evaluate_pure_fair_odds_shadow(
-                hist, pending_df=pending_cc, dataset_df=dataset_cc))
-        if not pfo_eval.get("total_n"):
-            st.info(
-                "Belum ada snapshot fair odds murni komplit. Snapshot "
-                "A/B mulai tersimpan pada Save Pending match komplit "
-                "berikutnya; shadow tidak memengaruhi taruhan.")
-        else:
-            pfo_rows = []
-            for cand, cand_label in (
-                    ("a", "A dengan prob BeSoccer"),
-                    ("b", "B tanpa prob BeSoccer")):
-                cand_eval = pfo_eval.get(cand, {})
-                for market_name, market_label in (
-                        ("1x2", "1X2"), ("ah", "AH"),
-                        ("ou", "OU"), ("cs", "Correct Score")):
-                    values = cand_eval.get("markets", {}).get(
-                        market_name, {})
-                    model = values.get("model", {})
-                    market = values.get("market", {})
-                    sim2 = values.get("simulations", {}).get(
-                        "ev_gt_2", {})
-                    sim5 = values.get("simulations", {}).get(
-                        "ev_gt_5", {})
-                    pfo_rows.append({
-                        "Kandidat": cand_label,
-                        "Pasar": market_label,
-                        "Pending": cand_eval.get("pending_n"),
-                        "Settle": cand_eval.get("settled_n"),
-                        "Brier model": model.get("brier"),
-                        "Brier pasar": market.get("brier"),
-                        "LogLoss model": model.get("log_loss"),
-                        "LogLoss pasar": market.get("log_loss"),
-                        "ECE model": model.get("ece"),
-                        "ECE pasar": market.get("ece"),
-                        "ROI EV>2%": sim2.get("roi"),
-                        "Taruhan EV>2%": sim2.get("bets"),
-                        "CLV EV>2%": sim2.get("clv_mean"),
-                        "ROI EV>5%": sim5.get("roi"),
-                        "Taruhan EV>5%": sim5.get("bets"),
-                        "CLV EV>5%": sim5.get("clv_mean"),
+                    "Belum ada match shadow market_anchor yang settle. "
+                    "Snapshot mulai tersimpan pada Save Pending berikutnya.")
+            else:
+                labels = {
+                    "market": "Pasar murni", "xg": "xG murni",
+                    "prod": "Model produksi", "xg20": "Blend xG 20%",
+                    "prod20": "Blend model 20%",
+                }
+                rows = []
+                for variant, label in labels.items():
+                    values = ma_eval["variants"].get(variant, {})
+                    rows.append({
+                        "Varian": label,
+                        "Brier OU": values.get("ou_brier"),
+                        "LogLoss OU": values.get("ou_logloss"),
+                        "Brier AH": values.get("ah_brier"),
+                        "LogLoss AH": values.get("ah_logloss"),
+                        "Brier 1X2": values.get("x12_brier"),
+                        "LogLoss 1X2": values.get("x12_logloss"),
                     })
-            st.dataframe(pd.DataFrame(pfo_rows), hide_index=True)
-            st.caption(
-                "A dan B dibekukan terpisah; jangan pilih pemenang dari "
-                "data lama. Lambda hanya fitur non-pasar. Odds pasar "
-                "snapshot hanya benchmark/value/CLV dan garis AH/OU "
-                "hanya titik evaluasi. Simulasi flat Rp100.000 satu "
-                "kandidat EV terbaik per pasar/match; bukan rekomendasi "
-                "atau stake. Metrik hanya dari snapshot settle.")
+                st.caption(
+                    f"{ma_eval['n']} match settle. Brier/log-loss lebih kecil "
+                    "berarti probabilitas lebih akurat.")
+                st.dataframe(pd.DataFrame(rows), hide_index=True)
+                for prefix, label in (("xg20", "Blend xG 20%"),
+                                      ("prod20", "Blend model 20%")):
+                    rec = ma_eval["recommendations"].get(prefix, {})
+                    roi = rec.get("roi")
+                    st.caption(
+                        f"Rekomendasi shadow {label}: {rec.get('bets', 0)} "
+                        f"taruhan, profit flat Rp100.000 "
+                        f"Rp {rec.get('profit', 0):+,.0f}, ROI "
+                        f"{roi:+.1%}" if roi is not None else
+                        f"Rekomendasi shadow {label}: belum ada taruhan.")
 
-
-    # Forward test threshold EV OU: lima threshold paralel untuk EV
-    # mentah dan EV shadow, dibekukan sebelum data prospektif masuk.
-    st.markdown("**Forward Test Threshold EV OU (prospektif)**")
-    if evaluate_ou_ev_threshold_forward is None:
-        st.info(
-            "Modul forward test threshold EV OU belum tersedia pada "
-            "deploy ini. Keputusan OU produksi tidak berubah.")
-    else:
-        _ou_fwd_cols = lambda df: [c for c in df.columns if str(c).startswith(
-            ("ou_ev_fwd_", "match_uid", "home_goals", "away_goals",
-             "close_ou", "close_over", "close_under", "settlement",
-             "kickoff", "home_team", "away_team"))]
+        # Kalibrasi confidence shadow AH/OU terpisah (prospektif).
+        st.markdown("**Kalibrasi Confidence Shadow (AH dan OU terpisah)**")
         try:
-            ou_fwd_eval = _cached_by_data(
-                "ou_ev_threshold_forward_eval",
-                [(hist, _ou_fwd_cols(hist)),
-                 (pending_cc, _ou_fwd_cols(pending_cc)),
-                 (dataset_cc, _ou_fwd_cols(dataset_cc))],
-                lambda: evaluate_ou_ev_threshold_forward(
-                    hist, pending_df=pending_cc, dataset_df=dataset_cc))
-        except Exception as e:
-            ou_fwd_eval = None
+            pending_cc = storage.load_dataframe(ResourceRegistry.PENDING)
+        except Exception:
+            pending_cc = pd.DataFrame()
+        try:
+            dataset_cc = storage.load_dataframe(ResourceRegistry.DATASET_WITH_GOAL)
+        except Exception:
+            dataset_cc = pd.DataFrame()
+        _cc_cols = lambda df: [c for c in df.columns if str(c).startswith(
+            ("cc_", "match_uid", "home_goals", "away_goals", "settlement",
+             "kickoff", "home_team", "away_team"))]
+        cc_eval = _cached_by_data(
+            "confidence_eval",
+            [(hist, _cc_cols(hist)), (pending_cc, _cc_cols(pending_cc)),
+             (dataset_cc, _cc_cols(dataset_cc))],
+            lambda: evaluate_confidence_calibration_shadow_compat(
+                evaluate_confidence_calibration_shadow, hist,
+                pending_df=pending_cc, dataset_df=dataset_cc))
+        cc_total = sum(
+            int(cc_eval.get(market, {}).get("total_n") or 0)
+            for market in ("ah", "ou"))
+        if not cc_total:
             st.info(
-                "Evaluator forward test threshold EV OU belum dapat "
-                f"dihitung pada deploy ini ({e}). Keputusan OU "
-                "produksi tidak berubah.")
-        if ou_fwd_eval is not None:
-            if not ou_fwd_eval.get("total_snapshot_n"):
+                "Belum ada snapshot kalibrasi confidence shadow. "
+                "Snapshot mulai tersimpan pada Save Pending berikutnya; "
+                "shadow tidak memengaruhi taruhan.")
+        else:
+            variant_labels = {
+                "model_raw": "Model mentah",
+                "market": "Pasar de-vig",
+                "blend80_20": "Blend pasar 80/model 20",
+                "shadow": "Confidence shadow terkalibrasi",
+            }
+            for market in ("ou", "ah"):
+                market_eval = cc_eval.get(market, {})
+                pending_n = int(market_eval.get("pending_n") or 0)
+                settled_n = int(
+                    market_eval.get("settled_n", market_eval.get("n", 0)) or 0)
+                st.markdown(
+                    f"**{market.upper()} — {pending_n} snapshot Pending "
+                    f"menunggu settlement · {settled_n} snapshot settle**")
+                st.caption(
+                    f"Pending: {int(market_eval.get('pending_active') or 0)} aktif · "
+                    f"{int(market_eval.get('pending_no_bet') or 0)} NO BET"
+                    + (f" · {int(market_eval.get('pending_unknown') or 0)} "
+                       "status tidak diketahui"
+                       if market_eval.get("pending_unknown") else "")
+                    + f". Settle: {int(market_eval.get('settled_active') or 0)} aktif · "
+                    f"{int(market_eval.get('settled_no_bet') or 0)} NO BET"
+                    + (f" · {int(market_eval.get('settled_unknown') or 0)} "
+                       "status tidak diketahui"
+                       if market_eval.get("settled_unknown") else "")
+                    + ".")
+                pending_matches = market_eval.get("pending_matches") or []
+                if pending_matches:
+                    pending_rows = []
+                    for entry in pending_matches:
+                        display_line = entry.get("display_line")
+                        if market == "ah" and display_line is not None:
+                            side_line = f"{entry.get('side')} {display_line:+.2f}"
+                        elif entry.get("line") is not None:
+                            side_line = f"{entry.get('side')} {entry['line']:.2f}"
+                        else:
+                            side_line = entry.get("side")
+                        production = entry.get("confidence_production")
+                        shadow = entry.get("confidence_shadow")
+                        stake = entry.get("stake")
+                        pending_rows.append({
+                            "Match Pending": entry.get("match"),
+                            "Kickoff": entry.get("kickoff_time"),
+                            "Status": entry.get("status"),
+                            "Sisi/garis": side_line,
+                            "Confidence produksi": (
+                                f"{production:.0%}" if production is not None
+                                else "-"),
+                            "Confidence shadow": (
+                                f"{shadow:.0%}" if shadow is not None else "-"),
+                            "Stake": (
+                                f"Rp{stake:,.0f}" if stake is not None else "-"),
+                        })
+                    st.dataframe(pd.DataFrame(pending_rows), hide_index=True)
+                if not settled_n:
+                    st.info(
+                        f"Metrik kalibrasi {market.upper()} menunggu settlement; "
+                        "Brier, log-loss, ECE, dan calibration bins belum "
+                        "dihitung dari snapshot Pending.")
+                    continue
+                rows = []
+                for variant, label in variant_labels.items():
+                    values = market_eval.get("variants", {}).get(variant, {})
+                    rows.append({
+                        "Varian": label,
+                        "n": values.get("n"),
+                        "Brier": values.get("brier"),
+                        "Log loss": values.get("log_loss"),
+                        "Mean confidence": values.get("mean_confidence"),
+                        "Akurasi fraksional": values.get("accuracy"),
+                        "ECE": values.get("ece"),
+                    })
+                st.dataframe(pd.DataFrame(rows), hide_index=True)
+                shadow_bins = (
+                    market_eval.get("variants", {})
+                    .get("shadow", {}).get("bins", []))
+                if shadow_bins:
+                    st.caption(
+                        f"Calibration bins confidence shadow {market.upper()}: "
+                        "mean confidence harus mendekati akurasi fraksional.")
+                    st.dataframe(pd.DataFrame([{
+                        "Bin": b.get("label"),
+                        "n": b.get("n"),
+                        "Mean confidence": b.get("mean_confidence"),
+                        "Akurasi fraksional": b.get("accuracy"),
+                    } for b in shadow_bins]), hide_index=True)
+            st.caption(
+                "Snapshot Pending hanya dihitung sebagai menunggu settlement. "
+                "Outcome garis kuarter fraksional (half win 0,75, push 0,5, "
+                "half lose 0,25). Promosi hanya setelah sampel prospektif "
+                "cukup dan shadow mengalahkan pasar/blend pada Brier, "
+                "log-loss, bins/ECE, ROI flat, dan CLV.")
+
+        # Opposite AH shadow prospektif (definisi dibekukan 2026-12-13).
+        st.markdown("**Opposite AH Shadow (prospektif)**")
+        if evaluate_opposite_ah_shadow is None:
+            st.info(
+                "Modul opposite AH shadow belum tersedia pada deploy ini. "
+                "Keputusan AH produksi tidak berubah.")
+        else:
+            _opp_cols = lambda df: [c for c in df.columns if str(c).startswith(
+                ("opp_", "match_uid", "home_goals", "away_goals",
+                 "close_ah", "settlement"))]
+            opp_eval = _cached_by_data(
+                "opposite_ah_eval",
+                [(hist, _opp_cols(hist)), (pending_cc, _opp_cols(pending_cc)),
+                 (dataset_cc, _opp_cols(dataset_cc))],
+                lambda: evaluate_opposite_ah_shadow(
+                    hist, pending_df=pending_cc, dataset_df=dataset_cc))
+            if not opp_eval.get("total_n"):
                 st.info(
-                    "Belum ada snapshot forward test threshold EV OU. "
-                    "Snapshot mulai tersimpan pada Save Pending "
+                    "Belum ada snapshot opposite AH shadow. Snapshot mulai "
+                    "tersimpan pada Save Pending berikutnya; shadow tidak "
+                    "memengaruhi taruhan.")
+            else:
+                opp_rows = []
+                for group, label in (
+                        ("active", "AH aktif (stake sama produksi)"),
+                        ("no_bet_hypothetical",
+                         "AH NO BET hipotetis (flat Rp100.000)")):
+                    values = opp_eval.get(group, {})
+                    roi = values.get("roi")
+                    clv_mean = values.get("clv_mean")
+                    clv_pos = values.get("clv_positive")
+                    opp_rows.append({
+                        "Kelompok": label,
+                        "Pending": values.get("pending_n"),
+                        "Settle": values.get("settled_n"),
+                        "W": values.get("w"),
+                        "P": values.get("p"),
+                        "L": values.get("l"),
+                        "Modal settle": values.get("modal"),
+                        "Profit": values.get("profit"),
+                        "ROI": f"{roi:+.1%}" if roi is not None else "-",
+                        "CLV n": values.get("clv_n"),
+                        "CLV rata-rata": (
+                            f"{clv_mean:+.2%}" if clv_mean is not None else "-"),
+                        "CLV positif": (
+                            f"{clv_pos:.1%}" if clv_pos is not None else "-"),
+                    })
+                st.dataframe(pd.DataFrame(opp_rows), hide_index=True)
+                st.caption(
+                    "Opposite sisi berlawanan AH produksi, garis display "
+                    "berlawanan, odds exact snapshot. NO BET hipotetis "
+                    "dipisah dari taruhan aktif. W/P/L fraksional "
+                    "(half win W0,5+P0,5, half lose P0,5+L0,5). CLV hanya "
+                    "bila closing pada garis internal yang sama. Shadow "
+                    "tidak mengubah keputusan/stake AH produksi.")
+
+        # Fair odds murni A/B: pencatatan saja, bukan shadow keputusan.
+        st.markdown("**Fair Odds Murni Shadow A/B (prospektif)**")
+        if evaluate_pure_fair_odds_shadow is None:
+            st.info(
+                "Modul fair odds murni belum tersedia pada deploy ini. "
+                "Keputusan produksi tidak berubah.")
+        else:
+            _pfo_cols = lambda df: [c for c in df.columns if str(c).startswith(
+                ("pfo_", "match_uid", "home_goals", "away_goals",
+                 "close_", "settlement", "kickoff", "home_team",
+                 "away_team"))]
+            pfo_eval = _cached_by_data(
+                "pure_fair_odds_eval",
+                [(hist, _pfo_cols(hist)), (pending_cc, _pfo_cols(pending_cc)),
+                 (dataset_cc, _pfo_cols(dataset_cc))],
+                lambda: evaluate_pure_fair_odds_shadow(
+                    hist, pending_df=pending_cc, dataset_df=dataset_cc))
+            if not pfo_eval.get("total_n"):
+                st.info(
+                    "Belum ada snapshot fair odds murni komplit. Snapshot "
+                    "A/B mulai tersimpan pada Save Pending match komplit "
                     "berikutnya; shadow tidak memengaruhi taruhan.")
             else:
-                ou_fwd_rows = []
-                for kind, kind_label in (
-                        ("raw", "EV mentah model"),
-                        ("shadow", "EV shadow")):
-                    for threshold in ou_fwd_eval.get("thresholds", []):
-                        label = f"gt_{int(threshold * 100)}"
-                        values = ou_fwd_eval.get(kind, {}).get(label, {})
-                        roi = values.get("roi")
-                        win_rate = values.get("win_fractional_rate")
-                        clv_mean = values.get("clv_mean")
-                        clv_pos = values.get("clv_positive")
-                        ou_fwd_rows.append({
-                            "Jenis EV": kind_label,
-                            "Threshold": f">{threshold:.0%}",
-                            "Pending": values.get("pending_n"),
-                            "Settle": values.get("settled_n"),
-                            "Win fraksional": (
-                                f"{win_rate:.1%}"
-                                if win_rate is not None else "-"),
-                            "W": values.get("w"),
-                            "P": values.get("p"),
-                            "L": values.get("l"),
-                            "Profit flat": values.get("profit"),
-                            "ROI": (
-                                f"{roi:+.1%}" if roi is not None else "-"),
-                            "Brier model": values.get("brier_model"),
-                            "Brier pasar": values.get("brier_market"),
-                            "LogLoss model": values.get("log_loss_model"),
-                            "LogLoss pasar": values.get("log_loss_market"),
-                            "CLV n": values.get("clv_n"),
-                            "CLV rata-rata": (
-                                f"{clv_mean:+.2%}"
-                                if clv_mean is not None else "-"),
-                            "CLV positif": (
-                                f"{clv_pos:.1%}"
-                                if clv_pos is not None else "-"),
-                            "Drawdown maks": values.get("max_drawdown"),
-                            "Streak menang maks": values.get(
-                                "max_win_streak"),
-                            "Streak kalah maks": values.get(
-                                "max_lose_streak"),
-                            "Shadow exact settle": values.get(
-                                "settled_shadow_exact_n"),
-                            "Shadow approx settle": values.get(
-                                "settled_shadow_approx_n"),
+                pfo_rows = []
+                for cand, cand_label in (
+                        ("a", "A dengan prob BeSoccer"),
+                        ("b", "B tanpa prob BeSoccer")):
+                    cand_eval = pfo_eval.get(cand, {})
+                    for market_name, market_label in (
+                            ("1x2", "1X2"), ("ah", "AH"),
+                            ("ou", "OU"), ("cs", "Correct Score")):
+                        values = cand_eval.get("markets", {}).get(
+                            market_name, {})
+                        model = values.get("model", {})
+                        market = values.get("market", {})
+                        sim2 = values.get("simulations", {}).get(
+                            "ev_gt_2", {})
+                        sim5 = values.get("simulations", {}).get(
+                            "ev_gt_5", {})
+                        pfo_rows.append({
+                            "Kandidat": cand_label,
+                            "Pasar": market_label,
+                            "Pending": cand_eval.get("pending_n"),
+                            "Settle": cand_eval.get("settled_n"),
+                            "Brier model": model.get("brier"),
+                            "Brier pasar": market.get("brier"),
+                            "LogLoss model": model.get("log_loss"),
+                            "LogLoss pasar": market.get("log_loss"),
+                            "ECE model": model.get("ece"),
+                            "ECE pasar": market.get("ece"),
+                            "ROI EV>2%": sim2.get("roi"),
+                            "Taruhan EV>2%": sim2.get("bets"),
+                            "CLV EV>2%": sim2.get("clv_mean"),
+                            "ROI EV>5%": sim5.get("roi"),
+                            "Taruhan EV>5%": sim5.get("bets"),
+                            "CLV EV>5%": sim5.get("clv_mean"),
                         })
-                st.dataframe(pd.DataFrame(ou_fwd_rows), hide_index=True)
+                st.dataframe(pd.DataFrame(pfo_rows), hide_index=True)
                 st.caption(
-                    f"Snapshot complete sebelum kickoff: "
-                    f"{ou_fwd_eval.get('pending_snapshot_n', 0)} Pending "
-                    f"menunggu settlement · "
-                    f"{ou_fwd_eval.get('settled_snapshot_n', 0)} settle. "
-                    f"Tidak masuk evaluator: "
-                    f"{ou_fwd_eval.get('incomplete_n', 0)} incomplete · "
-                    f"{ou_fwd_eval.get('after_kickoff_n', 0)} "
-                    "after_kickoff. Threshold strict >0/2/5/8/10% "
-                    "dijalankan paralel untuk EV mentah dan EV shadow; "
-                    "jangan pilih pemenang dari hasil akhir. Profit "
-                    "flat hipotetis Rp100.000 per match yang lolos, "
-                    "half/push exact. Pending hanya dihitung; profit, "
-                    "ROI, Brier/log-loss model vs pasar, CLV same-line, "
-                    "drawdown, dan streak hanya dari snapshot settle. "
-                    "EV shadow exact hanya bila kategori shadow "
-                    "tersedia atau garis setengah tanpa push; selain "
-                    "itu approx dari probabilitas fraksional dan "
-                    "ditandai pada snapshot. Shadow tidak mengubah "
-                    "keputusan, stake, atau threshold OU produksi.")
+                    "A dan B dibekukan terpisah; jangan pilih pemenang dari "
+                    "data lama. Lambda hanya fitur non-pasar. Odds pasar "
+                    "snapshot hanya benchmark/value/CLV dan garis AH/OU "
+                    "hanya titik evaluasi. Simulasi flat Rp100.000 satu "
+                    "kandidat EV terbaik per pasar/match; bukan rekomendasi "
+                    "atau stake. Metrik hanya dari snapshot settle.")
 
-    # Lazy: evaluator berat hanya dihitung bila dibuka, agar tab
-    # Learning tidak membebani memori/cold start (Oh no 2026-12-13).
+
+        # Forward test threshold EV OU: lima threshold paralel untuk EV
+        # mentah dan EV shadow, dibekukan sebelum data prospektif masuk.
+        st.markdown("**Forward Test Threshold EV OU (prospektif)**")
+        if evaluate_ou_ev_threshold_forward is None:
+            st.info(
+                "Modul forward test threshold EV OU belum tersedia pada "
+                "deploy ini. Keputusan OU produksi tidak berubah.")
+        else:
+            _ou_fwd_cols = lambda df: [c for c in df.columns if str(c).startswith(
+                ("ou_ev_fwd_", "match_uid", "home_goals", "away_goals",
+                 "close_ou", "close_over", "close_under", "settlement",
+                 "kickoff", "home_team", "away_team"))]
+            try:
+                ou_fwd_eval = _cached_by_data(
+                    "ou_ev_threshold_forward_eval",
+                    [(hist, _ou_fwd_cols(hist)),
+                     (pending_cc, _ou_fwd_cols(pending_cc)),
+                     (dataset_cc, _ou_fwd_cols(dataset_cc))],
+                    lambda: evaluate_ou_ev_threshold_forward(
+                        hist, pending_df=pending_cc, dataset_df=dataset_cc))
+            except Exception as e:
+                ou_fwd_eval = None
+                st.info(
+                    "Evaluator forward test threshold EV OU belum dapat "
+                    f"dihitung pada deploy ini ({e}). Keputusan OU "
+                    "produksi tidak berubah.")
+            if ou_fwd_eval is not None:
+                if not ou_fwd_eval.get("total_snapshot_n"):
+                    st.info(
+                        "Belum ada snapshot forward test threshold EV OU. "
+                        "Snapshot mulai tersimpan pada Save Pending "
+                        "berikutnya; shadow tidak memengaruhi taruhan.")
+                else:
+                    ou_fwd_rows = []
+                    for kind, kind_label in (
+                            ("raw", "EV mentah model"),
+                            ("shadow", "EV shadow")):
+                        for threshold in ou_fwd_eval.get("thresholds", []):
+                            label = f"gt_{int(threshold * 100)}"
+                            values = ou_fwd_eval.get(kind, {}).get(label, {})
+                            roi = values.get("roi")
+                            win_rate = values.get("win_fractional_rate")
+                            clv_mean = values.get("clv_mean")
+                            clv_pos = values.get("clv_positive")
+                            ou_fwd_rows.append({
+                                "Jenis EV": kind_label,
+                                "Threshold": f">{threshold:.0%}",
+                                "Pending": values.get("pending_n"),
+                                "Settle": values.get("settled_n"),
+                                "Win fraksional": (
+                                    f"{win_rate:.1%}"
+                                    if win_rate is not None else "-"),
+                                "W": values.get("w"),
+                                "P": values.get("p"),
+                                "L": values.get("l"),
+                                "Profit flat": values.get("profit"),
+                                "ROI": (
+                                    f"{roi:+.1%}" if roi is not None else "-"),
+                                "Brier model": values.get("brier_model"),
+                                "Brier pasar": values.get("brier_market"),
+                                "LogLoss model": values.get("log_loss_model"),
+                                "LogLoss pasar": values.get("log_loss_market"),
+                                "CLV n": values.get("clv_n"),
+                                "CLV rata-rata": (
+                                    f"{clv_mean:+.2%}"
+                                    if clv_mean is not None else "-"),
+                                "CLV positif": (
+                                    f"{clv_pos:.1%}"
+                                    if clv_pos is not None else "-"),
+                                "Drawdown maks": values.get("max_drawdown"),
+                                "Streak menang maks": values.get(
+                                    "max_win_streak"),
+                                "Streak kalah maks": values.get(
+                                    "max_lose_streak"),
+                                "Shadow exact settle": values.get(
+                                    "settled_shadow_exact_n"),
+                                "Shadow approx settle": values.get(
+                                    "settled_shadow_approx_n"),
+                            })
+                    st.dataframe(pd.DataFrame(ou_fwd_rows), hide_index=True)
+                    st.caption(
+                        f"Snapshot complete sebelum kickoff: "
+                        f"{ou_fwd_eval.get('pending_snapshot_n', 0)} Pending "
+                        f"menunggu settlement · "
+                        f"{ou_fwd_eval.get('settled_snapshot_n', 0)} settle. "
+                        f"Tidak masuk evaluator: "
+                        f"{ou_fwd_eval.get('incomplete_n', 0)} incomplete · "
+                        f"{ou_fwd_eval.get('after_kickoff_n', 0)} "
+                        "after_kickoff. Threshold strict >0/2/5/8/10% "
+                        "dijalankan paralel untuk EV mentah dan EV shadow; "
+                        "jangan pilih pemenang dari hasil akhir. Profit "
+                        "flat hipotetis Rp100.000 per match yang lolos, "
+                        "half/push exact. Pending hanya dihitung; profit, "
+                        "ROI, Brier/log-loss model vs pasar, CLV same-line, "
+                        "drawdown, dan streak hanya dari snapshot settle. "
+                        "EV shadow exact hanya bila kategori shadow "
+                        "tersedia atau garis setengah tanpa push; selain "
+                        "itu approx dari probabilitas fraksional dan "
+                        "ditandai pada snapshot. Shadow tidak mengubah "
+                        "keputusan, stake, atau threshold OU produksi.")
+
+        # Lazy: evaluator berat hanya dihitung bila dibuka, agar tab
+        # Learning tidak membebani memori/cold start (Oh no 2026-12-13).
     if st.checkbox("Tampilkan Evaluator Forward Conf Segmen",
                    value=False, key="show_conf_segment_forward"):
         # Evaluator forward conf segmen: hanya snapshot exact yang
@@ -4595,6 +4605,19 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                 "Modul evaluator forward conf segmen belum tersedia pada "
                 "deploy ini. Keputusan dan confidence produksi tidak berubah.")
         else:
+            # pending_cc/dataset_cc kini hanya dimuat di blok shadow
+            # lazy di atas; muat sendiri bila blok itu tertutup.
+            if 'pending_cc' not in locals():
+                try:
+                    pending_cc = storage.load_dataframe(ResourceRegistry.PENDING)
+                except Exception:
+                    pending_cc = pd.DataFrame()
+            if 'dataset_cc' not in locals():
+                try:
+                    dataset_cc = storage.load_dataframe(
+                        ResourceRegistry.DATASET_WITH_GOAL)
+                except Exception:
+                    dataset_cc = pd.DataFrame()
             _seg_cols = lambda df: [c for c in df.columns if str(c).startswith(
                 ("segment_snapshot", "ah_segment", "ou_segment",
                  "ah_conf_segment", "ou_conf_segment",
@@ -5481,7 +5504,9 @@ def main():
                             if not pend.empty and row['match_uid'] in pend['match_uid'].values:
                                 st.warning("Pertandingan sudah ada di Pending.")
                             else:
-                                pend = pd.concat([pend, pd.DataFrame([row])], ignore_index=True)
+                                _new_row = pd.DataFrame([row])
+                                pend = (pd.concat([pend, _new_row], ignore_index=True)
+                                        if not pend.empty else _new_row)
                                 pend = prioritize_columns(pend)
                                 db.save_pending(pend)
                                 st.success("Disimpan ke Pending!")
