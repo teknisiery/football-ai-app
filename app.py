@@ -126,6 +126,18 @@ except ImportError:  # redeploy sebagian: kalibrasi confidence belum tersedia
     compute_confidence_calibration_shadow = None
     evaluate_confidence_calibration_shadow = None
 try:
+    from services.opposite_ah_shadow import (
+        OPPOSITE_AH_COLUMNS,
+        compute_opposite_ah_shadow,
+        evaluate_opposite_ah_shadow,
+        format_opposite_ah_text,
+    )
+except ImportError:  # redeploy sebagian: opposite AH shadow belum tersedia
+    OPPOSITE_AH_COLUMNS = []
+    compute_opposite_ah_shadow = None
+    evaluate_opposite_ah_shadow = None
+    format_opposite_ah_text = None
+try:
     from services.excel_table import (
         EXCEL_TABLE_COLUMNS,
         build_excel_table_with_metadata,
@@ -333,7 +345,7 @@ class PendingContract:
         "fusion_weights",
         "fusion_version",
     ] + MARKET_ANCHOR_COLUMNS + CONFIDENCE_CALIBRATION_COLUMNS \
-        + PROVENANCE_COLUMNS + CLOSING_COLUMNS
+        + OPPOSITE_AH_COLUMNS + PROVENANCE_COLUMNS + CLOSING_COLUMNS
     @classmethod
     def normalize(cls, df):
         for c in cls.CORE_COLUMNS:
@@ -1247,6 +1259,16 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
             summary["confidence_calibration_shadow"] = {'error': str(e)}
     else:
         summary["confidence_calibration_shadow"] = None
+    # Opposite AH shadow prospektif (definisi dibekukan 2026-12-13).
+    # Hanya dicatat; keputusan/stake/threshold AH produksi tidak berubah.
+    if compute_opposite_ah_shadow is not None:
+        try:
+            summary["opposite_ah_shadow"] = (
+                compute_opposite_ah_shadow(summary))
+        except Exception as e:
+            summary["opposite_ah_shadow"] = {'error': str(e)}
+    else:
+        summary["opposite_ah_shadow"] = None
     return summary
 
 
@@ -1800,6 +1822,10 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                     _cc_text = confidence_calibration_text(row, _market)
                     if _cc_text:
                         lines.append(_cc_text)
+                if format_opposite_ah_text is not None:
+                    _opp_text = format_opposite_ah_text(row)
+                    if _opp_text:
+                        lines.append(_opp_text)
 
                 if lines:
                     for line in lines:
@@ -4161,6 +4187,55 @@ def render_learning(session: SessionManager, storage: StorageProvider):
             "cukup dan shadow mengalahkan pasar/blend pada Brier, "
             "log-loss, bins/ECE, ROI flat, dan CLV.")
 
+    # Opposite AH shadow prospektif (definisi dibekukan 2026-12-13).
+    st.markdown("**Opposite AH Shadow (prospektif)**")
+    if evaluate_opposite_ah_shadow is None:
+        st.info(
+            "Modul opposite AH shadow belum tersedia pada deploy ini. "
+            "Keputusan AH produksi tidak berubah.")
+    else:
+        opp_eval = evaluate_opposite_ah_shadow(
+            hist, pending_df=pending_cc, dataset_df=dataset_cc)
+        if not opp_eval.get("total_n"):
+            st.info(
+                "Belum ada snapshot opposite AH shadow. Snapshot mulai "
+                "tersimpan pada Save Pending berikutnya; shadow tidak "
+                "memengaruhi taruhan.")
+        else:
+            opp_rows = []
+            for group, label in (
+                    ("active", "AH aktif (stake sama produksi)"),
+                    ("no_bet_hypothetical",
+                     "AH NO BET hipotetis (flat Rp100.000)")):
+                values = opp_eval.get(group, {})
+                roi = values.get("roi")
+                clv_mean = values.get("clv_mean")
+                clv_pos = values.get("clv_positive")
+                opp_rows.append({
+                    "Kelompok": label,
+                    "Pending": values.get("pending_n"),
+                    "Settle": values.get("settled_n"),
+                    "W": values.get("w"),
+                    "P": values.get("p"),
+                    "L": values.get("l"),
+                    "Modal settle": values.get("modal"),
+                    "Profit": values.get("profit"),
+                    "ROI": f"{roi:+.1%}" if roi is not None else "-",
+                    "CLV n": values.get("clv_n"),
+                    "CLV rata-rata": (
+                        f"{clv_mean:+.2%}" if clv_mean is not None else "-"),
+                    "CLV positif": (
+                        f"{clv_pos:.1%}" if clv_pos is not None else "-"),
+                })
+            st.dataframe(pd.DataFrame(opp_rows), hide_index=True)
+            st.caption(
+                "Opposite sisi berlawanan AH produksi, garis display "
+                "berlawanan, odds exact snapshot. NO BET hipotetis "
+                "dipisah dari taruhan aktif. W/P/L fraksional "
+                "(half win W0,5+P0,5, half lose P0,5+L0,5). CLV hanya "
+                "bila closing pada garis internal yang sama. Shadow "
+                "tidak mengubah keputusan/stake AH produksi.")
+
 
 def render_database(session: SessionManager, storage: StorageProvider):
     st.subheader("🗄️ Database Monitor")
@@ -4794,6 +4869,14 @@ def main():
                             if cc_data and 'error' not in cc_data:
                                 for _col in CONFIDENCE_CALIBRATION_COLUMNS:
                                     row[_col] = cc_data.get(_col)
+
+                            # Snapshot opposite AH shadow dibekukan saat
+                            # Save Pending; tidak memengaruhi taruhan.
+                            opp_data = summary.get(
+                                'opposite_ah_shadow') or {}
+                            if opp_data and 'error' not in opp_data:
+                                for _col in OPPOSITE_AH_COLUMNS:
+                                    row[_col] = opp_data.get(_col)
 
                             # Provenance dibekukan saat Save Pending:
                             # waktu prediksi presisi, sumber/waktu odds
