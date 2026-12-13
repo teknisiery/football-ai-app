@@ -67,3 +67,30 @@ def excel_default_date_range(kickoff_dates, today=None, days=14):
     if start > end:
         start = min(dates)
     return start, end
+
+
+def filter_excel_table(table, status="Semua", search="",
+                       date_range=None):
+    """Filter Tabel Excel: rentang tanggal hanya membatasi Settle.
+
+    Semua Pending selalu tampil berapa pun tanggal kickoff-nya, termasuk
+    Pending lama yang tertunda/dihentikan dan Pending tanpa tanggal
+    terbaca. Tanpa aturan ini default 14 hari menyembunyikan Pending
+    lama sehingga jumlah Pending Tabel Excel lebih kecil daripada tab
+    Pending (teramati 72 vs 73 pada 2026-12-13). Filter status dan
+    pencarian tetap berlaku untuk Pending.
+    """
+    filtered = table
+    if status and status != "Semua":
+        filtered = filtered[filtered["_status"] == status]
+    if search and str(search).strip():
+        needle = str(search).strip().lower()
+        filtered = filtered[
+            filtered["_search"].str.contains(needle, regex=False, na=False)]
+    if isinstance(date_range, (list, tuple)) and len(date_range) == 2:
+        start_date, end_date = date_range
+        dates = pd.to_datetime(
+            filtered["_kickoff_dt"], errors="coerce").dt.date
+        in_range = dates.notna() & (dates >= start_date) & (dates <= end_date)
+        filtered = filtered[(filtered["_status"] == "Pending") | in_range]
+    return filtered

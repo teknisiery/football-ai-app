@@ -151,12 +151,14 @@ try:
     from services.loading_optimizations import (
         dataframe_fingerprint,
         excel_default_date_range,
+        filter_excel_table,
         paginate,
         session_cached,
     )
 except ImportError:  # redeploy sebagian: tanpa optimasi, perilaku lama
     dataframe_fingerprint = None
     excel_default_date_range = None
+    filter_excel_table = None
     paginate = None
     session_cached = None
 
@@ -2769,26 +2771,32 @@ def render_excel_table(session: SessionManager, storage: StorageProvider):
             else:
                 _default_range = (kickoff_dates.min(), kickoff_dates.max())
             date_range = st.date_input(
-                "Rentang tanggal kickoff (default 14 hari terakhir + "
-                "mendatang)",
+                "Rentang tanggal kickoff Settle (default 14 hari "
+                "terakhir; semua Pending selalu tampil)",
                 value=_default_range,
                 min_value=kickoff_dates.min(),
                 max_value=kickoff_dates.max(),
                 key=f"excel_table_dates_{'all' if _show_all_dates else '14d'}")
 
-    filtered = table
-    if status != "Semua":
-        filtered = filtered[filtered["_status"] == status]
-    if search and search.strip():
-        needle = search.strip().lower()
-        filtered = filtered[
-            filtered["_search"].str.contains(needle, regex=False, na=False)]
-    if isinstance(date_range, (list, tuple)) and len(date_range) == 2:
-        start_date, end_date = date_range
-        dates = pd.to_datetime(
-            filtered["_kickoff_dt"], errors="coerce").dt.date
-        filtered = filtered[
-            dates.notna() & (dates >= start_date) & (dates <= end_date)]
+    if filter_excel_table is not None:
+        # Rentang tanggal hanya membatasi Settle; Pending lama/tertunda
+        # tidak boleh hilang dari tabel hanya karena kickoff-nya lama.
+        filtered = filter_excel_table(table, status, search, date_range)
+    else:
+        filtered = table
+        if status != "Semua":
+            filtered = filtered[filtered["_status"] == status]
+        if search and search.strip():
+            needle = search.strip().lower()
+            filtered = filtered[
+                filtered["_search"].str.contains(
+                    needle, regex=False, na=False)]
+        if isinstance(date_range, (list, tuple)) and len(date_range) == 2:
+            start_date, end_date = date_range
+            dates = pd.to_datetime(
+                filtered["_kickoff_dt"], errors="coerce").dt.date
+            filtered = filtered[
+                dates.notna() & (dates >= start_date) & (dates <= end_date)]
 
     display = filtered[EXCEL_TABLE_COLUMNS].reset_index(drop=True)
     st.caption(
