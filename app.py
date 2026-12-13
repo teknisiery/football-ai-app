@@ -138,6 +138,16 @@ except ImportError:  # redeploy sebagian: opposite AH shadow belum tersedia
     evaluate_opposite_ah_shadow = None
     format_opposite_ah_text = None
 try:
+    from services.pure_fair_odds_shadow import (
+        PURE_FAIR_ODDS_COLUMNS,
+        compute_pure_fair_odds_shadow,
+        evaluate_pure_fair_odds_shadow,
+    )
+except ImportError:  # redeploy sebagian: fair odds murni belum tersedia
+    PURE_FAIR_ODDS_COLUMNS = []
+    compute_pure_fair_odds_shadow = None
+    evaluate_pure_fair_odds_shadow = None
+try:
     from services.excel_table import (
         EXCEL_TABLE_COLUMNS,
         build_excel_table_with_metadata,
@@ -369,7 +379,8 @@ class PendingContract:
         "fusion_weights",
         "fusion_version",
     ] + MARKET_ANCHOR_COLUMNS + CONFIDENCE_CALIBRATION_COLUMNS \
-        + OPPOSITE_AH_COLUMNS + PROVENANCE_COLUMNS + CLOSING_COLUMNS
+        + OPPOSITE_AH_COLUMNS + PURE_FAIR_ODDS_COLUMNS \
+        + PROVENANCE_COLUMNS + CLOSING_COLUMNS
     @classmethod
     def normalize(cls, df):
         for c in cls.CORE_COLUMNS:
@@ -1293,6 +1304,28 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
             summary["opposite_ah_shadow"] = {'error': str(e)}
     else:
         summary["opposite_ah_shadow"] = None
+    # Fair odds murni A/B: lambda hanya fitur non-pasar dari baris CSV
+    # mentah; odds/garis pasar terpisah benchmark/titik evaluasi.
+    if compute_pure_fair_odds_shadow is not None:
+        try:
+            _raw = {}
+            _uploaded = getattr(session, "uploaded_df", None)
+            if _uploaded is not None and not _uploaded.empty:
+                _raw = _uploaded.iloc[0].to_dict()
+            _feature_row = {**df.to_dict(), **_raw}
+            _feature_row.setdefault("kickoff_time", df.get("kickoff_time"))
+            summary["pure_fair_odds_shadow"] = (
+                compute_pure_fair_odds_shadow(
+                    _feature_row, summary=summary,
+                    market={
+                        "cs_odds": odds_dict,
+                        "source": _feature_row.get("odds_source"),
+                        "snapshot_at": _feature_row.get("odds_snapshot_at"),
+                    }))
+        except Exception as e:
+            summary["pure_fair_odds_shadow"] = {'error': str(e)}
+    else:
+        summary["pure_fair_odds_shadow"] = None
     return summary
 
 
@@ -4338,6 +4371,72 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                 "bila closing pada garis internal yang sama. Shadow "
                 "tidak mengubah keputusan/stake AH produksi.")
 
+    # Fair odds murni A/B: pencatatan saja, bukan shadow keputusan.
+    st.markdown("**Fair Odds Murni Shadow A/B (prospektif)**")
+    if evaluate_pure_fair_odds_shadow is None:
+        st.info(
+            "Modul fair odds murni belum tersedia pada deploy ini. "
+            "Keputusan produksi tidak berubah.")
+    else:
+        _pfo_cols = lambda df: [c for c in df.columns if str(c).startswith(
+            ("pfo_", "match_uid", "home_goals", "away_goals",
+             "close_", "settlement", "kickoff", "home_team",
+             "away_team"))]
+        pfo_eval = _cached_by_data(
+            "pure_fair_odds_eval",
+            [(hist, _pfo_cols(hist)), (pending_cc, _pfo_cols(pending_cc)),
+             (dataset_cc, _pfo_cols(dataset_cc))],
+            lambda: evaluate_pure_fair_odds_shadow(
+                hist, pending_df=pending_cc, dataset_df=dataset_cc))
+        if not pfo_eval.get("total_n"):
+            st.info(
+                "Belum ada snapshot fair odds murni komplit. Snapshot "
+                "A/B mulai tersimpan pada Save Pending match komplit "
+                "berikutnya; shadow tidak memengaruhi taruhan.")
+        else:
+            pfo_rows = []
+            for cand, cand_label in (
+                    ("a", "A dengan prob BeSoccer"),
+                    ("b", "B tanpa prob BeSoccer")):
+                cand_eval = pfo_eval.get(cand, {})
+                for market_name, market_label in (
+                        ("1x2", "1X2"), ("ah", "AH"),
+                        ("ou", "OU"), ("cs", "Correct Score")):
+                    values = cand_eval.get("markets", {}).get(
+                        market_name, {})
+                    model = values.get("model", {})
+                    market = values.get("market", {})
+                    sim2 = values.get("simulations", {}).get(
+                        "ev_gt_2", {})
+                    sim5 = values.get("simulations", {}).get(
+                        "ev_gt_5", {})
+                    pfo_rows.append({
+                        "Kandidat": cand_label,
+                        "Pasar": market_label,
+                        "Pending": cand_eval.get("pending_n"),
+                        "Settle": cand_eval.get("settled_n"),
+                        "Brier model": model.get("brier"),
+                        "Brier pasar": market.get("brier"),
+                        "LogLoss model": model.get("log_loss"),
+                        "LogLoss pasar": market.get("log_loss"),
+                        "ECE model": model.get("ece"),
+                        "ECE pasar": market.get("ece"),
+                        "ROI EV>2%": sim2.get("roi"),
+                        "Taruhan EV>2%": sim2.get("bets"),
+                        "CLV EV>2%": sim2.get("clv_mean"),
+                        "ROI EV>5%": sim5.get("roi"),
+                        "Taruhan EV>5%": sim5.get("bets"),
+                        "CLV EV>5%": sim5.get("clv_mean"),
+                    })
+            st.dataframe(pd.DataFrame(pfo_rows), hide_index=True)
+            st.caption(
+                "A dan B dibekukan terpisah; jangan pilih pemenang dari "
+                "data lama. Lambda hanya fitur non-pasar. Odds pasar "
+                "snapshot hanya benchmark/value/CLV dan garis AH/OU "
+                "hanya titik evaluasi. Simulasi flat Rp100.000 satu "
+                "kandidat EV terbaik per pasar/match; bukan rekomendasi "
+                "atau stake. Metrik hanya dari snapshot settle.")
+
 
 def render_database(session: SessionManager, storage: StorageProvider):
     st.subheader("🗄️ Database Monitor")
@@ -4985,6 +5084,14 @@ def main():
                             if opp_data and 'error' not in opp_data:
                                 for _col in OPPOSITE_AH_COLUMNS:
                                     row[_col] = opp_data.get(_col)
+
+                            # Snapshot fair odds murni A/B dibekukan saat
+                            # Save Pending; bukan rekomendasi/stake.
+                            pfo_data = summary.get(
+                                'pure_fair_odds_shadow') or {}
+                            if pfo_data and 'error' not in pfo_data:
+                                for _col in PURE_FAIR_ODDS_COLUMNS:
+                                    row[_col] = pfo_data.get(_col)
 
                             # Provenance dibekukan saat Save Pending:
                             # waktu prediksi presisi, sumber/waktu odds
