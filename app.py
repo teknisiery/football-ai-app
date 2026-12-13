@@ -148,6 +148,16 @@ except ImportError:  # redeploy sebagian: fair odds murni belum tersedia
     compute_pure_fair_odds_shadow = None
     evaluate_pure_fair_odds_shadow = None
 try:
+    from services.ou_ev_threshold_forward import (
+        OU_EV_FORWARD_COLUMNS,
+        compute_ou_ev_threshold_forward,
+        evaluate_ou_ev_threshold_forward,
+    )
+except ImportError:  # redeploy sebagian: forward test EV OU belum tersedia
+    OU_EV_FORWARD_COLUMNS = []
+    compute_ou_ev_threshold_forward = None
+    evaluate_ou_ev_threshold_forward = None
+try:
     from services.excel_table import (
         EXCEL_TABLE_COLUMNS,
         build_excel_table_with_metadata,
@@ -380,6 +390,7 @@ class PendingContract:
         "fusion_version",
     ] + MARKET_ANCHOR_COLUMNS + CONFIDENCE_CALIBRATION_COLUMNS \
         + OPPOSITE_AH_COLUMNS + PURE_FAIR_ODDS_COLUMNS \
+        + OU_EV_FORWARD_COLUMNS \
         + PROVENANCE_COLUMNS + CLOSING_COLUMNS
     @classmethod
     def normalize(cls, df):
@@ -1304,6 +1315,18 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
             summary["opposite_ah_shadow"] = {'error': str(e)}
     else:
         summary["opposite_ah_shadow"] = None
+    # Forward test threshold EV OU: snapshot paralel >0/2/5/8/10%
+    # untuk EV mentah dan EV shadow. Hanya dicatat; keputusan, stake,
+    # dan threshold OU produksi tidak berubah.
+    if compute_ou_ev_threshold_forward is not None:
+        try:
+            summary["ou_ev_threshold_forward"] = (
+                compute_ou_ev_threshold_forward(
+                    summary, kickoff_time=df.get("kickoff_time")))
+        except Exception as e:
+            summary["ou_ev_threshold_forward"] = {'error': str(e)}
+    else:
+        summary["ou_ev_threshold_forward"] = None
     # Fair odds murni A/B: lambda hanya fitur non-pasar dari baris CSV
     # mentah; odds/garis pasar terpisah benchmark/titik evaluasi.
     if compute_pure_fair_odds_shadow is not None:
@@ -4438,6 +4461,108 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                 "atau stake. Metrik hanya dari snapshot settle.")
 
 
+    # Forward test threshold EV OU: lima threshold paralel untuk EV
+    # mentah dan EV shadow, dibekukan sebelum data prospektif masuk.
+    st.markdown("**Forward Test Threshold EV OU (prospektif)**")
+    if evaluate_ou_ev_threshold_forward is None:
+        st.info(
+            "Modul forward test threshold EV OU belum tersedia pada "
+            "deploy ini. Keputusan OU produksi tidak berubah.")
+    else:
+        _ou_fwd_cols = lambda df: [c for c in df.columns if str(c).startswith(
+            ("ou_ev_fwd_", "match_uid", "home_goals", "away_goals",
+             "close_ou", "close_over", "close_under", "settlement",
+             "kickoff", "home_team", "away_team"))]
+        try:
+            ou_fwd_eval = _cached_by_data(
+                "ou_ev_threshold_forward_eval",
+                [(hist, _ou_fwd_cols(hist)),
+                 (pending_cc, _ou_fwd_cols(pending_cc)),
+                 (dataset_cc, _ou_fwd_cols(dataset_cc))],
+                lambda: evaluate_ou_ev_threshold_forward(
+                    hist, pending_df=pending_cc, dataset_df=dataset_cc))
+        except Exception as e:
+            ou_fwd_eval = None
+            st.info(
+                "Evaluator forward test threshold EV OU belum dapat "
+                f"dihitung pada deploy ini ({e}). Keputusan OU "
+                "produksi tidak berubah.")
+        if ou_fwd_eval is not None:
+            if not ou_fwd_eval.get("total_snapshot_n"):
+                st.info(
+                    "Belum ada snapshot forward test threshold EV OU. "
+                    "Snapshot mulai tersimpan pada Save Pending "
+                    "berikutnya; shadow tidak memengaruhi taruhan.")
+            else:
+                ou_fwd_rows = []
+                for kind, kind_label in (
+                        ("raw", "EV mentah model"),
+                        ("shadow", "EV shadow")):
+                    for threshold in ou_fwd_eval.get("thresholds", []):
+                        label = f"gt_{int(threshold * 100)}"
+                        values = ou_fwd_eval.get(kind, {}).get(label, {})
+                        roi = values.get("roi")
+                        win_rate = values.get("win_fractional_rate")
+                        clv_mean = values.get("clv_mean")
+                        clv_pos = values.get("clv_positive")
+                        ou_fwd_rows.append({
+                            "Jenis EV": kind_label,
+                            "Threshold": f">{threshold:.0%}",
+                            "Pending": values.get("pending_n"),
+                            "Settle": values.get("settled_n"),
+                            "Win fraksional": (
+                                f"{win_rate:.1%}"
+                                if win_rate is not None else "-"),
+                            "W": values.get("w"),
+                            "P": values.get("p"),
+                            "L": values.get("l"),
+                            "Profit flat": values.get("profit"),
+                            "ROI": (
+                                f"{roi:+.1%}" if roi is not None else "-"),
+                            "Brier model": values.get("brier_model"),
+                            "Brier pasar": values.get("brier_market"),
+                            "LogLoss model": values.get("log_loss_model"),
+                            "LogLoss pasar": values.get("log_loss_market"),
+                            "CLV n": values.get("clv_n"),
+                            "CLV rata-rata": (
+                                f"{clv_mean:+.2%}"
+                                if clv_mean is not None else "-"),
+                            "CLV positif": (
+                                f"{clv_pos:.1%}"
+                                if clv_pos is not None else "-"),
+                            "Drawdown maks": values.get("max_drawdown"),
+                            "Streak menang maks": values.get(
+                                "max_win_streak"),
+                            "Streak kalah maks": values.get(
+                                "max_lose_streak"),
+                            "Shadow exact settle": values.get(
+                                "settled_shadow_exact_n"),
+                            "Shadow approx settle": values.get(
+                                "settled_shadow_approx_n"),
+                        })
+                st.dataframe(pd.DataFrame(ou_fwd_rows), hide_index=True)
+                st.caption(
+                    f"Snapshot complete sebelum kickoff: "
+                    f"{ou_fwd_eval.get('pending_snapshot_n', 0)} Pending "
+                    f"menunggu settlement · "
+                    f"{ou_fwd_eval.get('settled_snapshot_n', 0)} settle. "
+                    f"Tidak masuk evaluator: "
+                    f"{ou_fwd_eval.get('incomplete_n', 0)} incomplete · "
+                    f"{ou_fwd_eval.get('after_kickoff_n', 0)} "
+                    "after_kickoff. Threshold strict >0/2/5/8/10% "
+                    "dijalankan paralel untuk EV mentah dan EV shadow; "
+                    "jangan pilih pemenang dari hasil akhir. Profit "
+                    "flat hipotetis Rp100.000 per match yang lolos, "
+                    "half/push exact. Pending hanya dihitung; profit, "
+                    "ROI, Brier/log-loss model vs pasar, CLV same-line, "
+                    "drawdown, dan streak hanya dari snapshot settle. "
+                    "EV shadow exact hanya bila kategori shadow "
+                    "tersedia atau garis setengah tanpa push; selain "
+                    "itu approx dari probabilitas fraksional dan "
+                    "ditandai pada snapshot. Shadow tidak mengubah "
+                    "keputusan, stake, atau threshold OU produksi.")
+
+
 def render_database(session: SessionManager, storage: StorageProvider):
     st.subheader("🗄️ Database Monitor")
     resources = [ResourceRegistry.PENDING, ResourceRegistry.HISTORY, ResourceRegistry.DATASET, ResourceRegistry.DATASET_WITH_GOAL]
@@ -5092,6 +5217,29 @@ def main():
                             if pfo_data and 'error' not in pfo_data:
                                 for _col in PURE_FAIR_ODDS_COLUMNS:
                                     row[_col] = pfo_data.get(_col)
+
+                            # Snapshot forward test threshold EV OU
+                            # dibekukan ulang tepat saat Save Pending,
+                            # supaya timestamp/status before-after
+                            # kickoff adalah waktu simpan sebenarnya.
+                            # Hanya pencatatan paralel; taruhan produksi
+                            # tidak berubah.
+                            if compute_ou_ev_threshold_forward is not None:
+                                try:
+                                    summary["ou_ev_threshold_forward"] = (
+                                        compute_ou_ev_threshold_forward(
+                                            summary,
+                                            kickoff_time=row.get(
+                                                'kickoff_time')))
+                                except Exception as e:
+                                    summary["ou_ev_threshold_forward"] = {
+                                        'error': str(e)}
+                            ou_fwd_data = summary.get(
+                                'ou_ev_threshold_forward') or {}
+                            if ou_fwd_data and 'error' not in ou_fwd_data:
+                                for _col in OU_EV_FORWARD_COLUMNS:
+                                    row[_col] = ou_fwd_data.get(_col)
+                                row['summary_json'] = summary_to_json(summary)
 
                             # Provenance dibekukan saat Save Pending:
                             # waktu prediksi presisi, sumber/waktu odds
