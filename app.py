@@ -147,6 +147,28 @@ except ImportError:  # redeploy sebagian: tabel Excel belum tersedia
     EXCEL_TABLE_COLUMNS = []
     build_excel_table_with_metadata = None
     style_excel_table = None
+try:
+    from services.loading_optimizations import (
+        dataframe_fingerprint,
+        excel_default_date_range,
+        paginate,
+        session_cached,
+    )
+except ImportError:  # redeploy sebagian: tanpa optimasi, perilaku lama
+    dataframe_fingerprint = None
+    excel_default_date_range = None
+    paginate = None
+    session_cached = None
+
+
+def _cached_by_data(key, fingerprint_parts, factory):
+    """Cache hasil hitung berat di sesi; fingerprint berubah = hitung ulang."""
+    if session_cached is None or dataframe_fingerprint is None:
+        return factory()
+    fingerprint = tuple(
+        dataframe_fingerprint(df, columns)
+        for df, columns in fingerprint_parts)
+    return session_cached(st.session_state, key, fingerprint, factory)
 
 
 def evaluate_ou_decision_compat(func, prob_over, ev_over, ev_under,
@@ -1578,7 +1600,12 @@ def render_pending(session: SessionManager, storage: StorageProvider):
         _hist = storage.load_dataframe(ResourceRegistry.HISTORY)
     except Exception:
         _hist = pd.DataFrame()
-    ah_wpl, ou_wpl = compute_segment_wpl(_hist)
+    ah_wpl, ou_wpl = _cached_by_data(
+        "segment_wpl",
+        [(_hist, ["match_uid", "prediction_ah", "ah_display_line",
+                  "prediction", "current_ou", "home_goals", "away_goals",
+                  "result_ah", "result_ou", "settlement_time"])],
+        lambda: compute_segment_wpl(_hist))
 
     # Snapshot shadow segmen: match baru menyimpannya saat Save Pending.
     # Pending lama yang belum punya snapshot dibekukan sekali di sini
@@ -1629,6 +1656,26 @@ def render_pending(session: SessionManager, storage: StorageProvider):
     if conf==">70%": df = df[df['confidence_ou']>0.7]
     elif conf==">80%": df = df[df['confidence_ou']>0.8]
     elif conf==">90%": df = df[df['confidence_ou']>0.9]
+
+    # Render bertahap: kartu Pending dibangun penuh walau expander tertutup,
+    # jadi 100+ kartu membuat tab lambat. Default 30 kartu per halaman.
+    if paginate is not None and len(df) > 30:
+        _pc1, _pc2 = st.columns(2)
+        with _pc1:
+            _page_size = st.selectbox(
+                "Kartu per halaman", [30, 50, 100, 0],
+                format_func=lambda v: "Semua" if v == 0 else str(v),
+                key="pending_page_size")
+        _pages = max(1, (len(df) + _page_size - 1) // _page_size) \
+            if _page_size else 1
+        with _pc2:
+            _page = st.number_input(
+                "Halaman", min_value=1, max_value=_pages, value=1, step=1,
+                key="pending_page") if _pages > 1 else 1
+        df, _page, _pages, _total = paginate(df, _page, _page_size)
+        st.caption(
+            f"Menampilkan {len(df)} dari {_total} Pending "
+            f"(halaman {_page}/{_pages}).")
 
     for idx, row in df.iterrows():
         home_safe = safe_html(row['home_team'])
@@ -2676,7 +2723,18 @@ def render_excel_table(session: SessionManager, storage: StorageProvider):
     except Exception:
         history_df = pd.DataFrame()
 
-    table = build_excel_table_with_metadata(pending_df, history_df)
+    _excel_cols = [
+        "match_uid", "kickoff_time", "home_team", "away_team", "league_name",
+        "prediction", "recommendation", "current_ou", "current_over_odds",
+        "current_under_odds", "stake", "prediction_ah", "ah_display_line",
+        "ah_line", "ah_selected_odds", "stake_ah", "home_ht_goals",
+        "away_ht_goals", "home_goals", "away_goals", "profit_ou",
+        "profit_ah", "result_ou", "result_ah", "settlement_time",
+        "ou_no_bet_direction", "ah_model_side"]
+    table = _cached_by_data(
+        "excel_table",
+        [(pending_df, _excel_cols), (history_df, _excel_cols)],
+        lambda: build_excel_table_with_metadata(pending_df, history_df))
     if table.empty:
         st.info("Belum ada data Pending atau History.")
         return
@@ -2700,12 +2758,23 @@ def render_excel_table(session: SessionManager, storage: StorageProvider):
     date_range = None
     if not kickoff_dates.empty:
         with filter_cols[2]:
+            _show_all_dates = st.checkbox(
+                "Tampilkan semua tanggal", value=False,
+                key="excel_table_all_dates")
+            if _show_all_dates:
+                _default_range = (kickoff_dates.min(), kickoff_dates.max())
+            elif excel_default_date_range is not None:
+                _default_range = excel_default_date_range(
+                    list(kickoff_dates), days=14)
+            else:
+                _default_range = (kickoff_dates.min(), kickoff_dates.max())
             date_range = st.date_input(
-                "Rentang tanggal kickoff",
-                value=(kickoff_dates.min(), kickoff_dates.max()),
+                "Rentang tanggal kickoff (default 14 hari terakhir + "
+                "mendatang)",
+                value=_default_range,
                 min_value=kickoff_dates.min(),
                 max_value=kickoff_dates.max(),
-                key="excel_table_dates")
+                key=f"excel_table_dates_{'all' if _show_all_dates else '14d'}")
 
     filtered = table
     if status != "Semua":
@@ -3957,7 +4026,16 @@ def render_learning(session: SessionManager, storage: StorageProvider):
 
     st.markdown("---")
     st.subheader("📊 Evaluasi Model Saat Ini")
-    eval_result = evaluate_model(storage)
+    try:
+        hist = storage.load_dataframe(ResourceRegistry.HISTORY)
+    except Exception:
+        hist = pd.DataFrame()
+    eval_result = _cached_by_data(
+        "evaluate_model",
+        [(hist, ["match_uid", "home_goals", "away_goals", "expected_goal",
+                 "current_ou", "prediction_ou", "prob_over", "prob_btts",
+                 "prediction", "recommendation", "stake", "settlement_time"])],
+        lambda: evaluate_model(storage))
     if eval_result.get("error"): st.info(eval_result["error"]); return
 
     st.markdown("**Regresi (Prediksi Gol)**")
@@ -4002,10 +4080,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
 
     # CLV OU/AH terpisah; hanya closing pada garis yang sama.
     st.markdown("**Closing Line Value (CLV)**")
-    try:
-        hist = storage.load_dataframe(ResourceRegistry.HISTORY)
-    except Exception:
-        hist = pd.DataFrame()
+    # hist sudah dimuat sekali di atas untuk evaluator; jangan baca ulang.
     if hist is None or hist.empty:
         st.info("Belum ada data CLV. Isi closing odds saat settlement untuk mulai melacak CLV.")
     else:
@@ -4034,7 +4109,12 @@ def render_learning(session: SessionManager, storage: StorageProvider):
     if evaluate_market_anchor_shadow is None:
         st.info("Modul shadow market_anchor belum tersedia.")
     else:
-        ma_eval = evaluate_market_anchor_shadow(hist)
+        ma_eval = _cached_by_data(
+            "market_anchor_eval",
+            [(hist, [c for c in hist.columns
+                     if str(c).startswith(("ma_", "match_uid", "home_goals",
+                                           "away_goals", "settlement"))])],
+            lambda: evaluate_market_anchor_shadow(hist))
         if not ma_eval.get("n"):
             st.info(
                 "Belum ada match shadow market_anchor yang settle. "
@@ -4082,9 +4162,16 @@ def render_learning(session: SessionManager, storage: StorageProvider):
         dataset_cc = storage.load_dataframe(ResourceRegistry.DATASET_WITH_GOAL)
     except Exception:
         dataset_cc = pd.DataFrame()
-    cc_eval = evaluate_confidence_calibration_shadow_compat(
-        evaluate_confidence_calibration_shadow, hist,
-        pending_df=pending_cc, dataset_df=dataset_cc)
+    _cc_cols = lambda df: [c for c in df.columns if str(c).startswith(
+        ("cc_", "match_uid", "home_goals", "away_goals", "settlement",
+         "kickoff", "home_team", "away_team"))]
+    cc_eval = _cached_by_data(
+        "confidence_eval",
+        [(hist, _cc_cols(hist)), (pending_cc, _cc_cols(pending_cc)),
+         (dataset_cc, _cc_cols(dataset_cc))],
+        lambda: evaluate_confidence_calibration_shadow_compat(
+            evaluate_confidence_calibration_shadow, hist,
+            pending_df=pending_cc, dataset_df=dataset_cc))
     cc_total = sum(
         int(cc_eval.get(market, {}).get("total_n") or 0)
         for market in ("ah", "ou"))
@@ -4194,8 +4281,15 @@ def render_learning(session: SessionManager, storage: StorageProvider):
             "Modul opposite AH shadow belum tersedia pada deploy ini. "
             "Keputusan AH produksi tidak berubah.")
     else:
-        opp_eval = evaluate_opposite_ah_shadow(
-            hist, pending_df=pending_cc, dataset_df=dataset_cc)
+        _opp_cols = lambda df: [c for c in df.columns if str(c).startswith(
+            ("opp_", "match_uid", "home_goals", "away_goals",
+             "close_ah", "settlement"))]
+        opp_eval = _cached_by_data(
+            "opposite_ah_eval",
+            [(hist, _opp_cols(hist)), (pending_cc, _opp_cols(pending_cc)),
+             (dataset_cc, _opp_cols(dataset_cc))],
+            lambda: evaluate_opposite_ah_shadow(
+                hist, pending_df=pending_cc, dataset_df=dataset_cc))
         if not opp_eval.get("total_n"):
             st.info(
                 "Belum ada snapshot opposite AH shadow. Snapshot mulai "
@@ -4325,134 +4419,140 @@ def main():
             st.success("Threshold disimpan")
 
         st.markdown("---")
-        st.subheader("🎯 Threshold BTTS")
-        try:
-            profil_league = db_storage.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
-            # Urut abjad otomatis: negara, lalu nama liga.
-            league_list = sorted(
-                (f"[{int(r['league_code'])}] "
-                 f"{league_display_name(int(r['league_code']), r.get('league_name'))}"
-                 for _, r in profil_league.iterrows()),
-                key=lambda s: s.split('] ', 1)[-1].lower())
-            selected_league = st.selectbox("Liga", league_list)
-            selected_code = int(selected_league.split(']')[0].replace('[', ''))
-            current_btts_thr = profil_league.loc[profil_league['league_code'] == selected_code, 'btts_threshold'].values
-            if len(current_btts_thr) > 0:
-                current_btts_thr = current_btts_thr[0]
-            else:
-                current_btts_thr = 0.22
-            new_btts_thr = st.number_input("Threshold BTTS", min_value=0.1, max_value=0.6, value=float(current_btts_thr), step=0.01)
-            if st.button("Simpan Threshold BTTS"):
-                profil_league.loc[profil_league['league_code'] == selected_code, 'btts_threshold'] = new_btts_thr
-                db_storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profil_league)
-                st.cache_resource.clear()
-                st.success("Threshold BTTS disimpan.")
-                st.rerun()
-            if st.button("Reset ke 0.22"):
-                profil_league.loc[profil_league['league_code'] == selected_code, 'btts_threshold'] = 0.22
-                db_storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profil_league)
-                st.cache_resource.clear()
-                st.success("Threshold direset ke 0.22.")
-                st.rerun()
-        except:
-            st.info("File profil liga tidak tersedia.")
-
-        # ---- Edit Statistik Liga (pindah ke ui/league_editor.py) ----
-        render_league_editor(db_storage, session)
-
-        # ---- Update Semua Statistik Liga (tugas harian 10:00-14:00 WIB) ----
-        with st.expander("🔄 Update Semua Statistik Liga"):
-            st.caption(
-                "Memperbarui statistik utama (makeyourstats), Correct Score "
-                "(futbol24), dan prev/last round avg goal (goaloo) untuk "
-                "SEMUA liga sekaligus. Prosesnya beberapa menit; satu liga "
-                "gagal tidak menghentikan liga lain.")
-            if st.button("🔄 Update Semua Statistik Liga Sekarang"):
-                if refresh_all_league_profiles is None:
-                    st.warning(
-                        "Fitur update massal belum tersedia di deployment ini "
-                        "(modul lama) — tunggu redeploy selesai lalu muat ulang.")
+        # Lazy sidebar: profil liga + editor hanya dimuat bila dibuka,
+        # supaya home tidak membayar baca profil tiap rerun.
+        if st.checkbox("⚙️ Pengaturan & Statistik Liga", value=False,
+                       key="show_league_settings"):
+            st.markdown("---")
+            st.subheader("🎯 Threshold BTTS")
+            try:
+                profil_league = db_storage.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
+                # Urut abjad otomatis: negara, lalu nama liga.
+                league_list = sorted(
+                    (f"[{int(r['league_code'])}] "
+                     f"{league_display_name(int(r['league_code']), r.get('league_name'))}"
+                     for _, r in profil_league.iterrows()),
+                    key=lambda s: s.split('] ', 1)[-1].lower())
+                selected_league = st.selectbox("Liga", league_list)
+                selected_code = int(selected_league.split(']')[0].replace('[', ''))
+                current_btts_thr = profil_league.loc[profil_league['league_code'] == selected_code, 'btts_threshold'].values
+                if len(current_btts_thr) > 0:
+                    current_btts_thr = current_btts_thr[0]
                 else:
-                    _progress = st.progress(0.0, text="Memulai update semua liga...")
+                    current_btts_thr = 0.22
+                new_btts_thr = st.number_input("Threshold BTTS", min_value=0.1, max_value=0.6, value=float(current_btts_thr), step=0.01)
+                if st.button("Simpan Threshold BTTS"):
+                    profil_league.loc[profil_league['league_code'] == selected_code, 'btts_threshold'] = new_btts_thr
+                    db_storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profil_league)
+                    st.cache_resource.clear()
+                    st.success("Threshold BTTS disimpan.")
+                    st.rerun()
+                if st.button("Reset ke 0.22"):
+                    profil_league.loc[profil_league['league_code'] == selected_code, 'btts_threshold'] = 0.22
+                    db_storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profil_league)
+                    st.cache_resource.clear()
+                    st.success("Threshold direset ke 0.22.")
+                    st.rerun()
+            except:
+                st.info("File profil liga tidak tersedia.")
 
-                    def _on_progress(done, total, name):
-                        _progress.progress(
-                            done / total if total else 1.0,
-                            text=f"Mengupdate liga {done}/{total}: {name}")
+            # ---- Edit Statistik Liga (pindah ke ui/league_editor.py) ----
+            render_league_editor(db_storage, session)
 
-                    with st.spinner("Mengupdate semua statistik liga..."):
-                        _report = refresh_all_league_profiles(
-                            db_storage, session, progress_callback=_on_progress)
-                    _progress.empty()
-                    st.session_state["bulk_league_refresh_report"] = _report
-            _report = st.session_state.get("bulk_league_refresh_report")
-            if _report:
-                if _report.get("status") != "done":
-                    st.error(f"Update semua liga gagal: {_report.get('detail')}")
-                else:
-                    st.success(
-                        f"✅ Selesai: {_report['total']} liga diproses — "
-                        f"statistik utama terupdate {_report['main_updated']} "
-                        f"(sudah terbaru {_report['main_unchanged']}), "
-                        f"Correct Score terupdate {_report['cs_updated']}, "
-                        f"round avg terupdate {_report['round_updated']}.")
-                    if _report.get("failed"):
+            # ---- Update Semua Statistik Liga (tugas harian 10:00-14:00 WIB) ----
+            with st.expander("🔄 Update Semua Statistik Liga"):
+                st.caption(
+                    "Memperbarui statistik utama (makeyourstats), Correct Score "
+                    "(futbol24), dan prev/last round avg goal (goaloo) untuk "
+                    "SEMUA liga sekaligus. Prosesnya beberapa menit; satu liga "
+                    "gagal tidak menghentikan liga lain.")
+                if st.button("🔄 Update Semua Statistik Liga Sekarang"):
+                    if refresh_all_league_profiles is None:
                         st.warning(
-                            f"⚠️ {len(_report['failed'])} liga bermasalah / "
-                            "belum terpetakan:")
-                        for _r in _report["failed"]:
-                            st.caption(
-                                f"- {_r['league_name']} ({_r['league_code']}): "
-                                f"utama={_r['main']}, CS={_r['correct_score']}, "
-                                f"round={_r['round_avg']}"
-                                + (f" — {_r['detail']}" if _r.get("detail") else ""))
-                    with st.expander("📋 Laporan per liga"):
-                        for _r in _report.get("results", []):
-                            st.caption(
-                                f"{_r['league_name']} ({_r['league_code']}): "
-                                f"utama={_r['main']}"
-                                + (f" {_r['total_matches']} match"
-                                   if _r.get("total_matches") else "")
-                                + f", CS={_r['correct_score']}, "
-                                f"round={_r['round_avg']}")
-
-        with st.expander("➕ Tambah Liga Baru"):
-            with st.form("form_add_league"):
-                new_code = st.number_input("Kode Liga", min_value=1, step=1)
-                new_name = st.text_input("Nama Liga")
-                col1, col2 = st.columns(2)
-                with col1:
-                    new_teams = st.number_input("Jumlah Tim", min_value=2, step=1)
-                with col2:
-                    new_match_per_round = st.number_input("Match per Round", min_value=1, step=1)
-                st.markdown("**Statistik Awal**")
-                c1, c2, c3, c4 = st.columns(4)
-                with c1:
-                    new_avg = st.number_input("Avg Goals", min_value=0.0, value=2.5, step=0.1)
-                with c2:
-                    new_over25 = st.number_input("Over 2.5 %", min_value=0.0, max_value=1.0, value=0.5, step=0.01)
-                with c3:
-                    new_btts = st.number_input("BTTS %", min_value=0.0, max_value=1.0, value=0.5, step=0.01)
-                with c4:
-                    new_under35 = st.number_input("Under 3.5 %", min_value=0.0, max_value=1.0, value=0.7, step=0.01)
-                submitted = st.form_submit_button("✅ Tambahkan Liga")
-                if submitted:
-                    if not new_name.strip():
-                        st.error("Nama liga wajib diisi.")
+                            "Fitur update massal belum tersedia di deployment ini "
+                            "(modul lama) — tunggu redeploy selesai lalu muat ulang.")
                     else:
-                        success, msg = add_new_league(
-                            int(new_code), new_name.strip(), new_avg, new_over25, new_btts, new_under35,
-                            int(new_teams), int(new_match_per_round),
-                            db_storage, app_storage
-                        )
-                        if success:
-                            st.success(msg)
-                            st.rerun()
+                        _progress = st.progress(0.0, text="Memulai update semua liga...")
+
+                        def _on_progress(done, total, name):
+                            _progress.progress(
+                                done / total if total else 1.0,
+                                text=f"Mengupdate liga {done}/{total}: {name}")
+
+                        with st.spinner("Mengupdate semua statistik liga..."):
+                            _report = refresh_all_league_profiles(
+                                db_storage, session, progress_callback=_on_progress)
+                        _progress.empty()
+                        st.session_state["bulk_league_refresh_report"] = _report
+                _report = st.session_state.get("bulk_league_refresh_report")
+                if _report:
+                    if _report.get("status") != "done":
+                        st.error(f"Update semua liga gagal: {_report.get('detail')}")
+                    else:
+                        st.success(
+                            f"✅ Selesai: {_report['total']} liga diproses — "
+                            f"statistik utama terupdate {_report['main_updated']} "
+                            f"(sudah terbaru {_report['main_unchanged']}), "
+                            f"Correct Score terupdate {_report['cs_updated']}, "
+                            f"round avg terupdate {_report['round_updated']}.")
+                        if _report.get("failed"):
+                            st.warning(
+                                f"⚠️ {len(_report['failed'])} liga bermasalah / "
+                                "belum terpetakan:")
+                            for _r in _report["failed"]:
+                                st.caption(
+                                    f"- {_r['league_name']} ({_r['league_code']}): "
+                                    f"utama={_r['main']}, CS={_r['correct_score']}, "
+                                    f"round={_r['round_avg']}"
+                                    + (f" — {_r['detail']}" if _r.get("detail") else ""))
+                        with st.expander("📋 Laporan per liga"):
+                            for _r in _report.get("results", []):
+                                st.caption(
+                                    f"{_r['league_name']} ({_r['league_code']}): "
+                                    f"utama={_r['main']}"
+                                    + (f" {_r['total_matches']} match"
+                                       if _r.get("total_matches") else "")
+                                    + f", CS={_r['correct_score']}, "
+                                    f"round={_r['round_avg']}")
+
+            with st.expander("➕ Tambah Liga Baru"):
+                with st.form("form_add_league"):
+                    new_code = st.number_input("Kode Liga", min_value=1, step=1)
+                    new_name = st.text_input("Nama Liga")
+                    col1, col2 = st.columns(2)
+                    with col1:
+                        new_teams = st.number_input("Jumlah Tim", min_value=2, step=1)
+                    with col2:
+                        new_match_per_round = st.number_input("Match per Round", min_value=1, step=1)
+                    st.markdown("**Statistik Awal**")
+                    c1, c2, c3, c4 = st.columns(4)
+                    with c1:
+                        new_avg = st.number_input("Avg Goals", min_value=0.0, value=2.5, step=0.1)
+                    with c2:
+                        new_over25 = st.number_input("Over 2.5 %", min_value=0.0, max_value=1.0, value=0.5, step=0.01)
+                    with c3:
+                        new_btts = st.number_input("BTTS %", min_value=0.0, max_value=1.0, value=0.5, step=0.01)
+                    with c4:
+                        new_under35 = st.number_input("Under 3.5 %", min_value=0.0, max_value=1.0, value=0.7, step=0.01)
+                    submitted = st.form_submit_button("✅ Tambahkan Liga")
+                    if submitted:
+                        if not new_name.strip():
+                            st.error("Nama liga wajib diisi.")
                         else:
-                            st.error(msg)
+                            success, msg = add_new_league(
+                                int(new_code), new_name.strip(), new_avg, new_over25, new_btts, new_under35,
+                                int(new_teams), int(new_match_per_round),
+                                db_storage, app_storage
+                            )
+                            if success:
+                                st.success(msg)
+                                st.rerun()
+                            else:
+                                st.error(msg)
 
         if st.button("🔄 Refresh Data"):
             st.cache_data.clear()
+            st.session_state.pop("_loading_opt_cache", None)
             st.rerun()
 
     st.title(f"⚽ {APP_TITLE}")
