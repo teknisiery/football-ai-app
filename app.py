@@ -182,6 +182,16 @@ except Exception:  # redeploy sebagian: tata kelola belum tersedia
     is_paper_ah = lambda row: False
     utc_fields = None
 try:
+    from services.ah_v3_shadow import (
+        AH_V3_COLUMNS,
+        compute_ah_v3_shadow,
+        evaluate_ah_v3_shadow,
+    )
+except Exception:  # redeploy sebagian: AH V3 shadow belum tersedia
+    AH_V3_COLUMNS = []
+    compute_ah_v3_shadow = None
+    evaluate_ah_v3_shadow = None
+try:
     from services.pure_fair_odds_shadow import (
         PURE_FAIR_ODDS_COLUMNS,
         compute_pure_fair_odds_shadow,
@@ -201,6 +211,16 @@ except ImportError:  # redeploy sebagian: forward test EV OU belum tersedia
     OU_EV_FORWARD_COLUMNS = []
     compute_ou_ev_threshold_forward = None
     evaluate_ou_ev_threshold_forward = None
+try:
+    from services.ou_line_up_shadow import (
+        OU_LINE_UP_COLUMNS,
+        compute_ou_line_up_shadow,
+        evaluate_ou_line_up_shadow,
+    )
+except Exception:  # redeploy sebagian/modul rusak: shadow belum tersedia
+    OU_LINE_UP_COLUMNS = []
+    compute_ou_line_up_shadow = None
+    evaluate_ou_line_up_shadow = None
 try:
     from services.conf_segment_forward import (
         evaluate_conf_segment_forward,
@@ -451,7 +471,8 @@ class PendingContract:
     ] + CONFIDENCE_RD_COLUMNS + MARKET_ANCHOR_COLUMNS \
         + CONFIDENCE_CALIBRATION_COLUMNS \
         + OPPOSITE_AH_COLUMNS + PURE_FAIR_ODDS_COLUMNS \
-        + OU_EV_FORWARD_COLUMNS + OU_PARLAY_COLUMNS + GOVERNANCE_COLUMNS \
+        + OU_EV_FORWARD_COLUMNS + OU_PARLAY_COLUMNS + OU_LINE_UP_COLUMNS \
+        + GOVERNANCE_COLUMNS + AH_V3_COLUMNS \
         + PROVENANCE_COLUMNS + CLOSING_COLUMNS
     @classmethod
     def normalize(cls, df):
@@ -1450,6 +1471,43 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
             summary["shrunk_decision_shadow"] = {'error': str(e)}
     else:
         summary["shrunk_decision_shadow"] = None
+    # OU Line-Up Shadow v1 (beku 2026-12-14): kandidat garis current
+    # naik >=0,25 dari open, sisi model, flat hipotetis. Hanya
+    # pencatatan; keputusan/threshold/stake OU produksi tidak berubah.
+    if compute_ou_line_up_shadow is not None:
+        try:
+            _uploaded_lu = getattr(session, "uploaded_df", None)
+            _raw_lu = {}
+            if _uploaded_lu is not None and not _uploaded_lu.empty:
+                _raw_lu = _uploaded_lu.iloc[0].to_dict()
+            _row_lu = {**_raw_lu, **df.to_dict()}
+            summary["ou_line_up_shadow"] = compute_ou_line_up_shadow(
+                summary, row=_row_lu,
+                kickoff_time=df.get("kickoff_time"))
+        except Exception as e:
+            summary["ou_line_up_shadow"] = {'error': str(e)}
+    else:
+        summary["ou_line_up_shadow"] = None
+    # AH V3 residual Paper Shadow (preregistrasi Ery 2026-12-14):
+    # lambda xGA-aware + home advantage eksplisit, blend 80% pasar +
+    # 20% V3, EV blend >2%, paper flat Rp100.000 stake nyata Rp0.
+    # Hanya pencatatan; Paper AH/rekomendasi tampil tidak berubah.
+    if compute_ah_v3_shadow is not None:
+        try:
+            _raw_v3 = {}
+            _uploaded_v3 = getattr(session, "uploaded_df", None)
+            if _uploaded_v3 is not None and not _uploaded_v3.empty:
+                _raw_v3 = _uploaded_v3.iloc[0].to_dict()
+            _feature_row_v3 = {**df.to_dict(), **_raw_v3}
+            _feature_row_v3.setdefault(
+                "kickoff_time", df.get("kickoff_time"))
+            summary["ah_v3_shadow"] = compute_ah_v3_shadow(
+                _feature_row_v3, summary=summary,
+                kickoff_time=df.get("kickoff_time"))
+        except Exception as e:
+            summary["ah_v3_shadow"] = {'error': str(e)}
+    else:
+        summary["ah_v3_shadow"] = None
     return summary
 
 
@@ -4885,6 +4943,55 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                     "CLV adj n": _shrunk_eval[_m]["clv_adj_n"],
                     "CLV adj rata-rata": _shrunk_eval[_m]["clv_adj_mean"],
                 } for _m in ("ou", "ah")]), hide_index=True)
+        st.markdown("**AH V3 Residual Paper Shadow**")
+        st.caption(
+            "Satu kandidat beku: lambda xGA-aware AS+L5 + home "
+            "advantage 0,35, Dixon-Coles, blend 80% pasar + 20% V3, "
+            "EV blend >2%, paper flat Rp100.000 stake nyata Rp0. "
+            "Metrik utama selisih Brier fraksional berpasangan vs "
+            "pasar (perspektif home, semua paper complete); gerbang "
+            "ROI flat dan CLV disesuaikan garis valid; menuju 700 "
+            "paper settle. Bukan rekomendasi taruhan.")
+        if evaluate_ah_v3_shadow is None:
+            st.info("Modul AH V3 shadow belum tersedia.")
+        else:
+            _v3_eval = evaluate_ah_v3_shadow(
+                hist, pending_df=_shrunk_pending,
+                dataset_df=_shrunk_dataset)
+            if not _v3_eval.get("total_snapshot_n"):
+                st.info(
+                    "Belum ada snapshot AH V3 residual. Snapshot "
+                    "mulai tersimpan pada Save Pending berikutnya.")
+            else:
+                st.dataframe(pd.DataFrame([{
+                    "Snapshot": _v3_eval["total_snapshot_n"],
+                    "Complete": _v3_eval["complete_n"],
+                    "Incomplete": _v3_eval["incomplete_n"],
+                    "After kickoff": _v3_eval["after_kickoff_n"],
+                    "Pending": _v3_eval["pending_n"],
+                    "Settle": _v3_eval["settled_n"],
+                    "Paper BET": _v3_eval["bets"],
+                    "NO BET": _v3_eval["no_bets"],
+                    "W/P/L": (f"{_v3_eval['w']:.1f}/"
+                              f"{_v3_eval['p']:.1f}/"
+                              f"{_v3_eval['l']:.1f}"),
+                    "Brier blend": _v3_eval["brier_blend"],
+                    "Brier pasar": _v3_eval["brier_market"],
+                    "Selisih Brier (utama)": _v3_eval[
+                        "brier_diff_market_minus_blend"],
+                    "Profit flat": _v3_eval["profit_flat"],
+                    "ROI flat": _v3_eval["roi_flat"],
+                    "CLV adj n": _v3_eval["clv_adj_n"],
+                    "CLV adj rata-rata": _v3_eval["clv_adj_mean"],
+                    "Pekan": _v3_eval["weeks_n"],
+                    "Progres 700": _v3_eval["sample_progress"],
+                }]), hide_index=True)
+                st.caption(
+                    "Gerbang: " + ", ".join(
+                        f"{_k}={'lulus' if _v else 'belum'}"
+                        for _k, _v in _v3_eval["gates"].items())
+                    + ". Promosi AH nyata hanya bila semua gerbang "
+                      "lulus bersamaan.")
         st.markdown("**Shadow Market Anchor**")
         if evaluate_market_anchor_shadow is None:
             st.info("Modul shadow market_anchor belum tersedia.")
@@ -5273,6 +5380,77 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "tersedia atau garis setengah tanpa push; selain "
                         "itu approx dari probabilitas fraksional dan "
                         "ditandai pada snapshot. Shadow tidak mengubah "
+                        "keputusan, stake, atau threshold OU produksi.")
+        # OU Line-Up Shadow v1: kandidat garis naik >=0,25 dari open.
+        st.markdown("**OU Line-Up Shadow v1 (prospektif)**")
+        if evaluate_ou_line_up_shadow is None:
+            st.info(
+                "Modul OU Line-Up Shadow belum tersedia pada deploy "
+                "ini. Keputusan OU produksi tidak berubah.")
+        else:
+            _lu_cols = lambda df: [c for c in df.columns if str(c).startswith(
+                ("ou_line_up_", "match_uid", "home_goals", "away_goals",
+                 "close_ou", "close_over", "close_under", "kickoff",
+                 "home_team", "away_team", "league_name"))]
+            try:
+                lu_eval = _cached_by_data(
+                    "ou_line_up_shadow_eval",
+                    [(hist, _lu_cols(hist)),
+                     (pending_cc, _lu_cols(pending_cc)),
+                     (dataset_cc, _lu_cols(dataset_cc))],
+                    lambda: evaluate_ou_line_up_shadow(
+                        hist, pending_df=pending_cc,
+                        dataset_df=dataset_cc))
+            except Exception as e:
+                lu_eval = None
+                st.info(
+                    "Evaluator OU Line-Up Shadow belum dapat dihitung "
+                    f"pada deploy ini ({e}). Keputusan OU produksi "
+                    "tidak berubah.")
+            if lu_eval is not None:
+                if not lu_eval.get("total_snapshot_n"):
+                    st.info(
+                        "Belum ada snapshot OU Line-Up Shadow. Snapshot "
+                        "mulai tersimpan pada Save Pending berikutnya; "
+                        "kandidat garis current naik >=0,25 dari open, "
+                        "sisi model, flat hipotetis Rp100.000.")
+                else:
+                    _lu_roi = lu_eval.get("roi")
+                    _lu_clv = lu_eval.get("clv_adj_mean")
+                    st.dataframe(pd.DataFrame([{
+                        "Kandidat Pending": lu_eval.get(
+                            "candidate_pending_n"),
+                        "Kandidat settle": lu_eval.get(
+                            "candidate_settled_n"),
+                        "W": lu_eval.get("w"), "P": lu_eval.get("p"),
+                        "L": lu_eval.get("l"),
+                        "Profit flat": lu_eval.get("profit"),
+                        "ROI flat": (f"{_lu_roi:+.1%}"
+                                     if _lu_roi is not None else "-"),
+                        "Brier R&D": lu_eval.get("brier_rd"),
+                        "Brier pasar": lu_eval.get("brier_market"),
+                        "Selisih Brier (utama)": lu_eval.get(
+                            "brier_diff_market_minus_rd"),
+                        "CLV adj n": lu_eval.get("clv_adj_n"),
+                        "CLV adj rata-rata": (
+                            f"{_lu_clv:+.2%}"
+                            if _lu_clv is not None else "-"),
+                        "Pekan (ISO)": lu_eval.get("distinct_iso_weeks"),
+                        "Gerbang sampel": (
+                            "terpenuhi" if lu_eval.get("sample_gate_met")
+                            else "belum"),
+                    }]), hide_index=True)
+                    st.caption(
+                        f"Snapshot complete {lu_eval.get('complete_n', 0)} "
+                        f"(non-kandidat {lu_eval.get('noncandidate_n', 0)}), "
+                        f"incomplete {lu_eval.get('incomplete_n', 0)}, "
+                        f"after_kickoff "
+                        f"{lu_eval.get('after_kickoff_n', 0)}. Metrik "
+                        "utama selisih Brier fraksional berpasangan "
+                        "R&D vs pasar pada kandidat settle; gerbang "
+                        "sekunder ROI flat >0 dan CLV disesuaikan garis "
+                        "close_quality valid >0. Minimum 200 kandidat "
+                        "settle lintas >=4 pekan. Shadow tidak mengubah "
                         "keputusan, stake, atau threshold OU produksi.")
         # Lazy: evaluator berat hanya dihitung bila dibuka, agar tab
         # Learning tidak membebani memori/cold start (Oh no 2026-12-13).
@@ -6154,6 +6332,32 @@ def main():
                                 for _col in GOVERNANCE_COLUMNS:
                                     if _col in _shrunk_data:
                                         row[_col] = _shrunk_data.get(_col)
+                            # Snapshot AH V3 residual dibekukan ulang
+                            # tepat saat Save Pending agar timestamp/
+                            # status before-after kickoff exact waktu
+                            # simpan. Paper saja; stake nyata Rp0 dan
+                            # rekomendasi Paper AH tidak berubah.
+                            if compute_ah_v3_shadow is not None:
+                                try:
+                                    _v3_prev = summary.get(
+                                        'ah_v3_shadow') or {}
+                                    _v3_feature = {
+                                        **row,
+                                        **(_v3_prev if isinstance(
+                                            _v3_prev, dict) else {})}
+                                    summary["ah_v3_shadow"] = (
+                                        compute_ah_v3_shadow(
+                                            _v3_feature, summary=summary,
+                                            kickoff_time=row.get(
+                                                'kickoff_time')))
+                                except Exception as e:
+                                    summary["ah_v3_shadow"] = {
+                                        'error': str(e)}
+                            _v3_data = summary.get('ah_v3_shadow') or {}
+                            if _v3_data and 'error' not in _v3_data:
+                                for _col in AH_V3_COLUMNS:
+                                    row[_col] = _v3_data.get(_col)
+                                row['summary_json'] = summary_to_json(summary)
                             if clv_adjusted is not None:
                                 row.update(clv_adjusted(row))
                             if utc_fields is not None:
@@ -6203,6 +6407,26 @@ def main():
                                 for _col in CONFIDENCE_CALIBRATION_COLUMNS:
                                     if _col in row:
                                         _cc_summary[_col] = row.get(_col)
+                                row['summary_json'] = summary_to_json(summary)
+                            # Snapshot OU Line-Up dibekukan ulang tepat
+                            # saat Save Pending sesudah conf segmen exact,
+                            # supaya timestamp/status dan provenance
+                            # adalah waktu simpan sebenarnya.
+                            if compute_ou_line_up_shadow is not None:
+                                try:
+                                    summary["ou_line_up_shadow"] = (
+                                        compute_ou_line_up_shadow(
+                                            summary, row=row,
+                                            kickoff_time=row.get(
+                                                'kickoff_time')))
+                                except Exception as e:
+                                    summary["ou_line_up_shadow"] = {
+                                        'error': str(e)}
+                            ou_line_up_data = summary.get(
+                                'ou_line_up_shadow') or {}
+                            if ou_line_up_data and 'error' not in ou_line_up_data:
+                                for _col in OU_LINE_UP_COLUMNS:
+                                    row[_col] = ou_line_up_data.get(_col)
                                 row['summary_json'] = summary_to_json(summary)
                             # Snapshot shadow parlay OU dibekukan tepat
                             # saat Save Pending, sesudah conf segmen

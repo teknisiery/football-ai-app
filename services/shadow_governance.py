@@ -94,6 +94,15 @@ SHADOW_REGISTRY = [
      "primary_metric": PRIMARY_METRIC,
      "secondary_gates": "ROI flat + CLV disesuaikan garis",
      "min_sample": "400 OU / 700 AH settle", "hypotheses": 2},
+    {"shadow": "ou_line_up_v1", "freeze_date": "2026-12-14",
+     "primary_metric": PRIMARY_METRIC,
+     "secondary_gates": "ROI flat + CLV disesuaikan garis",
+     "min_sample": "200 kandidat settle lintas >=4 pekan",
+     "hypotheses": 1},
+    {"shadow": "ah_v3_residual_paper", "freeze_date": "2026-12-14",
+     "primary_metric": PRIMARY_METRIC,
+     "secondary_gates": "ROI flat + CLV disesuaikan garis",
+     "min_sample": "700 paper AH settle", "hypotheses": 1},
 ]
 TOTAL_HYPOTHESES = sum(r["hypotheses"] for r in SHADOW_REGISTRY)
 for _row in SHADOW_REGISTRY:
