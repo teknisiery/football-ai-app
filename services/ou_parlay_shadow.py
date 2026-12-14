@@ -609,7 +609,14 @@ def _eligible(entry):
 
 
 def _league_key(entry):
-    return (entry.get("league_code") or entry.get("league_name") or "").strip().lower()
+    # Alias lama dan kanonis liga yang sama: jangan dua leg satu liga.
+    try:
+        from services.league_alias import league_group_key
+        return league_group_key(entry.get("league_code"),
+                                entry.get("league_name"))
+    except Exception:
+        return (entry.get("league_code") or entry.get("league_name")
+                or "").strip().lower()
 
 
 def _team_keys(entry):

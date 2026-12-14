@@ -458,6 +458,7 @@ def refresh_league_extra_stats(
 
     # Profil lama berkode sementara 9000x memakai pemetaan berkunci kode
     # Sofascore asli; baris profil yang diperbarui tetap kode aslinya.
+    from services.league_alias import league_code_mask
     from services.league_stats_fetcher import resolve_league_code
     code = str(resolve_league_code(league_code))
     details = []
@@ -473,10 +474,9 @@ def refresh_league_extra_stats(
                 entry["futbol24_slug"]
             )
             profile_df = storage.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
-            mask = profile_df["league_code"] == int(league_code)
+            mask = league_code_mask(profile_df, league_code)
             if mask.any():
-                idx = profile_df[mask].index[0]
-                profile_df.at[idx, "score_combination_distribution"] = json.dumps(dist)
+                profile_df.loc[mask, "score_combination_distribution"] = json.dumps(dist)
                 storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profile_df)
                 if session is not None:
                     session.invalidate_league_profile_cache()
@@ -533,12 +533,11 @@ def refresh_league_extra_stats(
                 f"Round avg goal: tidak ada round lengkap di {source}")
         else:
             profile_df = storage.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
-            mask = profile_df["league_code"] == int(league_code)
+            mask = league_code_mask(profile_df, league_code)
             if mask.any():
-                idx = profile_df[mask].index[0]
-                profile_df.at[idx, "last_round_avg_goals"] = float(last["avg_goals"])
+                profile_df.loc[mask, "last_round_avg_goals"] = float(last["avg_goals"])
                 if prev is not None:
-                    profile_df.at[idx, "prev_round_avg_goals"] = float(prev["avg_goals"])
+                    profile_df.loc[mask, "prev_round_avg_goals"] = float(prev["avg_goals"])
                 storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profile_df)
                 if session is not None:
                     session.invalidate_league_profile_cache()

@@ -480,10 +480,11 @@ class TestRefreshAll:
             goaloo_sources={"247": {"goaloo_id": 131,
                                      "season": "2026-2027"}})
         by_code = {r["league_code"]: r for r in res["results"]}
-        assert by_code[90001]["main"] == "updated"
-        assert by_code[90001]["correct_score"] == "updated"
-        assert by_code[90001]["round_avg"] == "updated"
-        assert 247 not in by_code
+        # Laporan kanonis: alias 90001 tidak tampil terpisah.
+        assert by_code[247]["main"] == "updated"
+        assert by_code[247]["correct_score"] == "updated"
+        assert by_code[247]["round_avg"] == "updated"
+        assert 90001 not in by_code
         df = prov.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
         assert (df["league_code"] == 90001).sum() == 1
         assert not (df["league_code"] == 247).any()

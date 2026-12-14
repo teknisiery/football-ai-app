@@ -12,6 +12,7 @@ import pandas as pd
 from services.ah_decision import display_ah_line, settle_ah
 from services.nobet_accuracy import ah_nobet, ah_top_pick, ou_nobet
 from services.profit_calculator import ProfitCalculator
+from services.league_alias import canonical_league_name, league_row_key
 
 
 EXCEL_TABLE_COLUMNS = [
@@ -116,7 +117,7 @@ def _identity(row: dict, kickoff) -> str:
         return f"uid:{uid}"
     home = _text(row.get("home_team")).lower()
     away = _text(row.get("away_team")).lower()
-    league = _text(row.get("league_name") or row.get("league_code")).lower()
+    league = league_row_key(row)
     kickoff_text = "" if _is_missing(kickoff) else kickoff.isoformat()
     return f"match:{kickoff_text}|{league}|{home}|{away}"
 
@@ -296,7 +297,10 @@ def _row_to_excel(row: dict, status: str) -> dict:
     home = _text(row.get("home_team"))
     away = _text(row.get("away_team"))
     match = f"{home} vs {away}" if home and away else (home or away)
-    league = _text(row.get("league_name"))
+    # Filter/pencarian liga kanonis: alias lama tampil nama kanonis.
+    league = canonical_league_name(
+        row.get("league_code"), row.get("league_name")) or \
+        _text(row.get("league_name"))
 
     ou_direction = _ou_direction(row)
     ou_line = _num(row.get("ou_model_line"))

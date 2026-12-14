@@ -249,6 +249,20 @@ except Exception as _exc:  # redeploy sebagian: fitur koreksi belum tersedia
     closing_defaults = None
     format_correction_success = None
 try:
+    from services.league_alias import (
+        canonical_league_code, canonical_league_name,
+        dedupe_league_profile, league_code_mask, league_row_key,
+        preferred_league_row)
+except Exception as _exc:  # redeploy sebagian: alias belum tersedia
+    _record_local_import_error('services.league_alias', _exc)
+    canonical_league_code = lambda value, default=None: (
+        default if value is None else value)
+    canonical_league_name = lambda code=None, name=None: name
+    dedupe_league_profile = lambda df: df
+    league_code_mask = lambda df, code: df['league_code'] == code
+    league_row_key = lambda row: str(row.get('league_name') or '')
+    preferred_league_row = lambda df, code: (None, None)
+try:
     from services.threshold_service import ThresholdService
 except Exception as _exc:  # KeyError redeploy sebagian, dll.
     _record_local_import_error('services.threshold_service', _exc, critical=True)
@@ -801,9 +815,9 @@ class Predictor:
 
     def _get_btts_threshold(self, league_code):
         if self.league_profile is not None and 'btts_threshold' in self.league_profile.columns:
-            row = self.league_profile[self.league_profile['league_code'] == league_code]
-            if not row.empty:
-                return row['btts_threshold'].values[0]
+            _idx, row = preferred_league_row(self.league_profile, league_code)
+            if row is not None:
+                return row['btts_threshold']
         return 0.22
 
     def predict(self, features_df: pd.DataFrame) -> PredictionResult:
@@ -2108,12 +2122,27 @@ def render_pending(session: SessionManager, storage: StorageProvider):
     with st.expander("Status", expanded=False):
         status = st.selectbox("Status", ["ALL","PENDING","SCORE_ENTERED","VALIDATED"])
     tab_l, tab_c = st.tabs(["League","Confidence"])
-    with tab_l: league = st.selectbox("League", ["ALL"]+sorted(df['league_name'].dropna().unique()))
+    # Filter liga kanonis: alias lama (90003 I Liga) dan kanonis
+    # (229 Poland 1. Liga) satu pilihan, match lama tidak diubah.
+    _league_labels = {}
+    for _, _row in df.iterrows():
+        _label = canonical_league_name(
+            _row.get('league_code'), _row.get('league_name')) or \
+            str(_row.get('league_name') or '').strip()
+        if _label:
+            _league_labels.setdefault(league_row_key(_row), _label)
+    _league_options = ["ALL"] + sorted(set(_league_labels.values()))
+    with tab_l: league = st.selectbox("League", _league_options)
     with tab_c: conf = st.radio(
         "Confidence (R&D match baru; legacy match lama)",
         CONFIDENCE_FILTER_OPTIONS, horizontal=True)
     if status!="ALL": df = df[df['prediction_status']==status]
-    if league!="ALL": df = df[df['league_name']==league]
+    if league!="ALL":
+        df = df[df.apply(
+            lambda _r: (canonical_league_name(
+                _r.get('league_code'), _r.get('league_name')) or
+                str(_r.get('league_name') or '').strip()) == league,
+            axis=1)]
     if conf != "ALL" and confidence_filter_mask is not None:
         df = df[confidence_filter_mask(df, conf)]
 
@@ -6115,28 +6144,29 @@ def main():
             st.subheader("🎯 Threshold BTTS")
             try:
                 profil_league = db_storage.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
-                # Urut abjad otomatis: negara, lalu nama liga.
+                # Dashboard Statistik Liga: alias lama tidak tampil
+                # terpisah, satu entri kanonis per liga.
+                _profil_tampil = dedupe_league_profile(profil_league)
                 league_list = sorted(
                     (f"[{int(r['league_code'])}] "
                      f"{league_display_name(int(r['league_code']), r.get('league_name'))}"
-                     for _, r in profil_league.iterrows()),
+                     for _, r in _profil_tampil.iterrows()),
                     key=lambda s: s.split('] ', 1)[-1].lower())
                 selected_league = st.selectbox("Liga", league_list)
                 selected_code = int(selected_league.split(']')[0].replace('[', ''))
-                current_btts_thr = profil_league.loc[profil_league['league_code'] == selected_code, 'btts_threshold'].values
-                if len(current_btts_thr) > 0:
-                    current_btts_thr = current_btts_thr[0]
-                else:
-                    current_btts_thr = 0.22
+                _idx, _thr_row = preferred_league_row(
+                    profil_league, selected_code)
+                current_btts_thr = (_thr_row['btts_threshold']
+                                    if _thr_row is not None else 0.22)
                 new_btts_thr = st.number_input("Threshold BTTS", min_value=0.1, max_value=0.6, value=float(current_btts_thr), step=0.01)
                 if st.button("Simpan Threshold BTTS"):
-                    profil_league.loc[profil_league['league_code'] == selected_code, 'btts_threshold'] = new_btts_thr
+                    profil_league.loc[league_code_mask(profil_league, selected_code), 'btts_threshold'] = new_btts_thr
                     db_storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profil_league)
                     st.cache_resource.clear()
                     st.success("Threshold BTTS disimpan.")
                     st.rerun()
                 if st.button("Reset ke 0.22"):
-                    profil_league.loc[profil_league['league_code'] == selected_code, 'btts_threshold'] = 0.22
+                    profil_league.loc[league_code_mask(profil_league, selected_code), 'btts_threshold'] = 0.22
                     db_storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profil_league)
                     st.cache_resource.clear()
                     st.success("Threshold direset ke 0.22.")

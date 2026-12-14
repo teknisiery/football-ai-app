@@ -139,14 +139,23 @@ def compute_profits_by_league(history_df: pd.DataFrame):
     if 'league_name' not in bet_df.columns:
         bet_df['league_name'] = 'Unknown'
     else:
-        bet_df['league_name'] = bet_df['league_name'].str.title().str.strip()
+        bet_df['league_name'] = bet_df['league_name'].astype(str).str.strip()
+    # Alias lama dan kanonis satu grup evaluator (90003 I Liga = 229
+    # Poland 1. Liga); data match lama tidak diubah, hanya grupnya.
+    from services.league_alias import canonical_league_name, league_row_key
+    bet_df['_league_key'] = bet_df.apply(league_row_key, axis=1)
+    bet_df['league_name'] = [
+        canonical_league_name(row.get('league_code'), row.get('league_name'))
+        or str(row.get('league_name') or 'Unknown').title()
+        for _, row in bet_df.iterrows()]
 
     bet_df['_valid_time'] = bet_df.apply(lambda row: get_valid_time(row), axis=1)
     bet_df = bet_df.dropna(subset=['_valid_time'])
 
-    league_groups = bet_df.groupby('league_name')
+    league_groups = bet_df.groupby('_league_key')
     league_data = {}
-    for league, group in league_groups:
+    for _key, group in league_groups:
+        league = group['league_name'].iloc[0]
         profit = group['profit'].sum()
         summary = {
             'total_bets': len(group),

@@ -76,7 +76,7 @@ def test_build_league_options_sorted_country_then_league():
     ])
     options = build_league_options(df)
     assert options == [
-        "[90001] Bulgaria Parva Liga",
+        "[247] Bulgaria Parva Liga",
         "[17] England Premier League",
         "[198] Lithuania A Lyga",
         "[8] Spain La Liga",

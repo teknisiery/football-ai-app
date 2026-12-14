@@ -60,8 +60,10 @@ class ThresholdService:
 
         if storage and storage.exists(ResourceRegistry.LEAGUE_PROFILE):
             df = storage.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
-            if 'btts_threshold' in df.columns:
-                row = df[df['league_code'] == league_code]
-                if not row.empty:
-                    return row['btts_threshold'].values[0]
+            if 'btts_threshold' in df.columns and 'league_code' in df.columns:
+                # Alias lama = liga kanonis yang sama (90003 = 229).
+                from services.league_alias import preferred_league_row
+                _idx, row = preferred_league_row(df, league_code)
+                if row is not None:
+                    return row['btts_threshold']
         return 0.22

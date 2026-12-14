@@ -12,6 +12,9 @@ from services.resource_registry import ResourceRegistry
 from services.storage import StorageProvider
 # P0-7: default threshold liga baru memakai satu sumber kebenaran.
 from services.threshold_service import DEFAULT_EV_OVER, DEFAULT_EV_UNDER
+from services.league_alias import (
+    canonical_league_code, canonicalize_league_columns,
+    dedupe_league_profile, league_code_mask, preferred_league_row)
 
 
 # P1-1: Shrinkage baseline liga.
@@ -112,8 +115,22 @@ def attach_league_profile(
     profile = get_league_profile(storage, session)
     if not profile.empty and 'league_code' in profile.columns and 'league_code' in df.columns:
         # P1-1: shrink sebelum merge supaya fitur model memakai baseline stabil.
-        profile = shrink_league_profile(profile)
-        df = df.merge(profile, on='league_code', how='left', suffixes=('', '_profile'))
+        # Alias lama (90003) dan kanonis (229) liga sama: merge memakai
+        # kunci kanonis di salinan; league_code/nama match asal tidak
+        # diubah, profil duplikat alias+kanonis tidak menggandakan baris.
+        profile = dedupe_league_profile(shrink_league_profile(profile))
+        profile = profile.drop(columns=[c for c in (
+            '_canonical_league_code', '_source_league_codes')
+            if c in profile.columns])
+        df = df.copy()
+        df['_canonical_league_code'] = df['league_code'].apply(
+            lambda v: canonical_league_code(v, default=v))
+        profile['_canonical_league_code'] = profile['league_code'].apply(
+            lambda v: canonical_league_code(v, default=v))
+        profile = profile.drop(columns=['league_code'])
+        df = df.merge(profile, on='_canonical_league_code', how='left',
+                      suffixes=('', '_profile'))
+        df = df.drop(columns=['_canonical_league_code'])
     defaults = {
         'league_avg_goals': 2.5, 'league_over25_pct': 0.5, 'league_btts_pct': 0.5,
         'league_under35_pct': 0.7, 'league_name': 'Unknown League',
@@ -144,12 +161,11 @@ def update_league_profile(
         return
     profile_df = storage.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
 
-    mask = profile_df['league_code'] == league_code
+    mask = league_code_mask(profile_df, league_code)
     if not mask.any():
         return
 
-    idx = profile_df[mask].index[0]
-    row = profile_df.loc[idx]
+    idx, row = preferred_league_row(profile_df, league_code)
 
     total_matches = int(row.get('total_matches', 0) or 0)
     avg_goals = float(row.get('league_avg_goals', 2.5) or 2.5)
@@ -213,17 +229,17 @@ def update_league_profile(
     comb_dist[comb_key] = comb_dist.get(comb_key, 0.0) + (1.0 / new_total_matches)
 
     # Update baris liga
-    profile_df.at[idx, 'total_matches'] = new_total_matches
-    profile_df.at[idx, 'league_avg_goals'] = new_avg_goals
-    profile_df.at[idx, 'league_over25_pct'] = new_over25_pct
-    profile_df.at[idx, 'league_btts_pct'] = new_btts_pct
-    profile_df.at[idx, 'league_under35_pct'] = new_under35_pct
-    profile_df.at[idx, 'home_win_pct'] = new_home_win_pct
-    profile_df.at[idx, 'draw_pct'] = new_draw_pct
-    profile_df.at[idx, 'away_win_pct'] = new_away_win_pct
-    profile_df.at[idx, 'home_avg_goals'] = new_home_avg_goals
-    profile_df.at[idx, 'away_avg_goals'] = new_away_avg_goals
-    profile_df.at[idx, 'score_combination_distribution'] = json.dumps(comb_dist)
+    profile_df.loc[mask, 'total_matches'] = new_total_matches
+    profile_df.loc[mask, 'league_avg_goals'] = new_avg_goals
+    profile_df.loc[mask, 'league_over25_pct'] = new_over25_pct
+    profile_df.loc[mask, 'league_btts_pct'] = new_btts_pct
+    profile_df.loc[mask, 'league_under35_pct'] = new_under35_pct
+    profile_df.loc[mask, 'home_win_pct'] = new_home_win_pct
+    profile_df.loc[mask, 'draw_pct'] = new_draw_pct
+    profile_df.loc[mask, 'away_win_pct'] = new_away_win_pct
+    profile_df.loc[mask, 'home_avg_goals'] = new_home_avg_goals
+    profile_df.loc[mask, 'away_avg_goals'] = new_away_avg_goals
+    profile_df.loc[mask, 'score_combination_distribution'] = json.dumps(comb_dist)
 
     storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profile_df)
 
@@ -232,7 +248,7 @@ def update_league_profile(
 
     history_row = {
         'timestamp': datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        'league_code': league_code,
+        'league_code': canonical_league_code(league_code, default=league_code),
         'league_name': row.get('league_name', 'Unknown'),
         'league_avg_goals': new_avg_goals,
         'league_over25_pct': new_over25_pct,
@@ -294,33 +310,34 @@ def add_new_league(
     except Exception:
         profil = pd.DataFrame()
 
+    canonical_code = canonical_league_code(league_code, default=league_code)
     if (
         not profil.empty
         and "league_code" in profil.columns
-        and league_code in profil["league_code"].values
+        and league_code_mask(profil, league_code).any()
     ):
-        # Kode sudah ada — UPSERT: perbarui baris lama dengan nilai baru.
-        idx = profil[profil["league_code"] == league_code].index[0]
-        profil.at[idx, "league_name"] = league_name
-        profil.at[idx, "league_avg_goals"] = avg_goals
-        profil.at[idx, "league_over25_pct"] = over25_pct
-        profil.at[idx, "league_btts_pct"] = btts_pct
-        profil.at[idx, "league_under35_pct"] = under35_pct
-        # Bila profil entah bagaimana sudah berisi duplikat kode ini
-        # (dari sebelum aturan upsert), buang baris ekstra agar satu
-        # kode liga hanya punya satu baris.
-        dup_idx = profil[profil["league_code"] == league_code].index[1:]
-        if len(dup_idx):
-            profil = profil.drop(index=dup_idx)
+        # Liga sudah ada (kode alias lama maupun kanonis) — UPSERT semua
+        # baris ekuivalen; jangan tampil/buat duplikat alias terpisah.
+        mask = league_code_mask(profil, league_code)
+        profil.loc[mask, "league_name"] = league_name
+        profil.loc[mask, "league_avg_goals"] = avg_goals
+        profil.loc[mask, "league_over25_pct"] = over25_pct
+        profil.loc[mask, "league_btts_pct"] = btts_pct
+        profil.loc[mask, "league_under35_pct"] = under35_pct
+        # Duplikat kode persis sama dibuang; baris alias+kanonis yang
+        # kodenya berbeda dipertahankan (data lama tidak dihapus).
+        exact_dup = profil[profil["league_code"] == league_code].index[1:]
+        if len(exact_dup):
+            profil = profil.drop(index=exact_dup)
         db_storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profil)
-        _save_league_round_config(league_code, teams, matches_per_round)
+        _save_league_round_config(canonical_code, teams, matches_per_round)
         return True, (
-            f"Liga [{league_code}] {league_name} sudah ada — "
+            f"Liga [{canonical_code}] {league_name} sudah ada — "
             "data diperbarui (bukan duplikat)."
         )
 
     new_row = {
-        'league_code': league_code,
+        'league_code': canonical_code,
         'league_name': league_name,
         'league_avg_goals': avg_goals,
         'league_over25_pct': over25_pct,

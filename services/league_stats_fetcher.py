@@ -55,21 +55,17 @@ TEMP_LEAGUE_COUNTRIES = {
 # kode Sofascore asli yang kini menjadi kunci pemetaan sumber. Alias ini
 # membuat profil lama tetap bisa di-refresh tanpa mengganti league_code
 # yang dirujuk riwayat/dataset, dan tanpa membuat profil duplikat.
-TEMP_LEAGUE_CODE_ALIASES = {
-    90001: 247,   # Bulgaria Parva Liga
-    90002: 491,   # Germany 3. Liga
-    90003: 229,   # Poland 1. Liga
-    90004: 171,   # Cyprus 1. Division
-    90005: 187,   # Hungary NB I
-    90006: 266,   # Israel Ligat ha'Al
-    90007: 629,   # Malta Premier League
-}
+from services.league_alias import (
+    LEAGUE_CODE_ALIASES as TEMP_LEAGUE_CODE_ALIASES,
+    canonical_league_code as _canonical_league_code,
+    canonical_league_name as _canonical_league_name,
+    league_code_mask as _league_code_mask,
+)
 
 
 def resolve_league_code(league_code) -> int:
     """Kode kanonis untuk lookup pemetaan sumber (alias 9000x -> asli)."""
-    code = int(league_code)
-    return TEMP_LEAGUE_CODE_ALIASES.get(code, code)
+    return _canonical_league_code(league_code)
 
 # Kunci statistik mentah makeyourstats -> kolom profil_league.csv.
 FIELD_MAP = {
@@ -274,6 +270,10 @@ def league_display_name(league_code, fallback: Optional[str] = None,
     """Nama tampil liga: negara dulu, baru nama liga (aturan Ery
     2026-12-07) agar daftar liga urut abjad per negara. Liga tanpa
     pemetaan memakai nama profil apa adanya."""
+    canonical_name = _canonical_league_name(league_code, fallback)
+    if canonical_name and _canonical_league_code(league_code) in \
+            TEMP_LEAGUE_CODE_ALIASES.values():
+        return canonical_name
     if sources is None:
         sources = load_league_sources()
     entry = sources.get(str(resolve_league_code(league_code))) or {}
@@ -384,36 +384,38 @@ def refresh_league_profile(storage, league_code, session=None,
         return _with_extra({"status": "fetch_failed", "league_code": league_code,
                             "detail": "profil liga kosong/rusak"})
 
-    mask = profile_df["league_code"] == league_code
+    # Alias lama dan kanonis adalah liga sama: perbarui semua baris
+    # ekuivalen yang sudah ada, jangan buat profil duplikat terpisah.
+    mask = _league_code_mask(profile_df, league_code)
     if mask.any():
-        idx = profile_df[mask].index[0]
         changed = False
-        for col, val in row.items():
-            if col in profile_df.columns:
-                old = profile_df.at[idx, col]
-                try:
-                    same = old is not None and abs(float(old) - float(val)) < 1e-9
-                except (TypeError, ValueError):
-                    same = old == val
-                if not same:
-                    profile_df.at[idx, col] = val
-                    changed = True
+        for idx in profile_df[mask].index:
+            for col, val in row.items():
+                if col in profile_df.columns:
+                    old = profile_df.at[idx, col]
+                    try:
+                        same = old is not None and abs(float(old) - float(val)) < 1e-9
+                    except (TypeError, ValueError):
+                        same = old == val
+                    if not same:
+                        profile_df.at[idx, col] = val
+                        changed = True
         if not changed:
-            result = {"status": "unchanged", "league_code": league_code,
+            result = {"status": "unchanged", "league_code": resolve_league_code(league_code),
                       "league_name": entry.get("league_name"),
                       "total_matches": row.get("total_matches")}
         else:
             storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profile_df)
             if session:
                 session.invalidate_league_profile_cache()
-            result = {"status": "refreshed", "league_code": league_code,
+            result = {"status": "refreshed", "league_code": resolve_league_code(league_code),
                       "league_name": entry.get("league_name"),
                       "total_matches": row.get("total_matches"),
                       "league_avg_goals": row.get("league_avg_goals")}
     else:
         # Liga baru — tambah baris dengan statistik hasil fetch + default.
         new_row = {
-            "league_code": league_code,
+            "league_code": resolve_league_code(league_code),
             "league_name": entry.get("league_name") or entry.get("profile_name") or "Unknown League",
             "league_avg_goals": row.get("league_avg_goals", 2.5),
             "league_over25_pct": row.get("league_over25_pct", 0.5),
@@ -439,7 +441,7 @@ def refresh_league_profile(storage, league_code, session=None,
         storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profile_df)
         if session:
             session.invalidate_league_profile_cache()
-        result = {"status": "added", "league_code": league_code,
+        result = {"status": "added", "league_code": resolve_league_code(league_code),
                   "league_name": new_row["league_name"],
                   "total_matches": new_row["total_matches"],
                   "league_avg_goals": new_row["league_avg_goals"]}
@@ -520,24 +522,16 @@ def refresh_all_league_profiles(storage, session=None, progress_callback=None,
         return {"status": "error", "detail": "profil liga kosong/rusak",
                 "total": 0, "results": [], "failed": []}
 
-    profile_codes = set()
-    for c in profile_df["league_code"].dropna().tolist():
-        try:
-            profile_codes.add(int(c))
-        except (TypeError, ValueError):
-            continue
-    codes = set(profile_codes)
-    for c in sources.keys():
-        try:
-            codes.add(int(c))
-        except (TypeError, ValueError):
-            continue
-    # Profil lama 9000x dan kunci pemetaan kanonisnya adalah liga yang
-    # sama. Bila profil kanonis belum ada, cukup refresh baris 9000x via
-    # alias; jangan buat profil duplikat berkode kanonis.
-    for temp_code, canonical_code in TEMP_LEAGUE_CODE_ALIASES.items():
-        if temp_code in profile_codes and canonical_code not in profile_codes:
-            codes.discard(canonical_code)
+    # Satu liga satu entri: alias lama 9000x digabung ke kode kanonis,
+    # laporan/dashboard tidak menampilkan alias terpisah. Baris profil
+    # lama berkode alias tetap diperbarui lewat mask ekuivalen di bawah
+    # dan tidak dibuatkan duplikat kanonis.
+    codes = set()
+    for c in list(profile_df["league_code"].dropna().tolist()) + \
+            list(sources.keys()):
+        canonical = _canonical_league_code(c)
+        if canonical is not None:
+            codes.add(canonical)
     codes = sorted(codes)
 
     results = []
@@ -555,7 +549,7 @@ def refresh_all_league_profiles(storage, session=None, progress_callback=None,
 
     for done, code in enumerate(codes, start=1):
         entry = sources.get(str(resolve_league_code(code))) or {}
-        mask = profile_df["league_code"] == code
+        mask = _league_code_mask(profile_df, code)
         name = league_display_name(
             code,
             str(profile_df[mask].iloc[0].get("league_name")) if mask.any() else None,
@@ -581,23 +575,23 @@ def refresh_all_league_profiles(storage, session=None, progress_callback=None,
                             code, entry.get("league_name")
                             or entry.get("profile_name"), row)])],
                         ignore_index=True)
-                    mask = profile_df["league_code"] == code
+                    mask = _league_code_mask(profile_df, code)
                     dirty = True
                     res["main"] = "updated"
                     details.append("liga ditambahkan ke profil")
                 else:
-                    idx = profile_df[mask].index[0]
                     changed = False
-                    for col, val in row.items():
-                        if col in profile_df.columns:
-                            old = profile_df.at[idx, col]
-                            try:
-                                same = old is not None and abs(float(old) - float(val)) < 1e-9
-                            except (TypeError, ValueError):
-                                same = old == val
-                            if not same:
-                                profile_df.at[idx, col] = val
-                                changed = True
+                    for idx in profile_df[mask].index:
+                        for col, val in row.items():
+                            if col in profile_df.columns:
+                                old = profile_df.at[idx, col]
+                                try:
+                                    same = old is not None and abs(float(old) - float(val)) < 1e-9
+                                except (TypeError, ValueError):
+                                    same = old == val
+                                if not same:
+                                    profile_df.at[idx, col] = val
+                                    changed = True
                     res["main"] = "updated" if changed else "unchanged"
                     dirty = dirty or changed
                 res["total_matches"] = row.get("total_matches")
@@ -607,7 +601,7 @@ def refresh_all_league_profiles(storage, session=None, progress_callback=None,
         else:
             details.append("belum terpetakan di makeyourstats")
 
-        mask = profile_df["league_code"] == code
+        mask = _league_code_mask(profile_df, code)
         idx = profile_df[mask].index[0] if mask.any() else None
 
         # --- Correct Score (futbol24) ---
@@ -617,8 +611,9 @@ def refresh_all_league_profiles(storage, session=None, progress_callback=None,
                 dist, total, _fid = fetch_correct_score_distribution(
                     fentry["futbol24_slug"])
                 new_val = json.dumps(dist)
-                if profile_df.at[idx, "score_combination_distribution"] != new_val:
-                    profile_df.at[idx, "score_combination_distribution"] = new_val
+                if (profile_df.loc[mask, "score_combination_distribution"]
+                        != new_val).any():
+                    profile_df.loc[mask, "score_combination_distribution"] = new_val
                     dirty = True
                     res["correct_score"] = "updated"
                 else:
@@ -669,13 +664,13 @@ def refresh_all_league_profiles(storage, session=None, progress_callback=None,
                                       float(prev["avg_goals"]) if prev else None)):
                         if val is None:
                             continue
-                        old = profile_df.at[idx, col]
+                        olds = profile_df.loc[mask, col]
                         try:
-                            same = old is not None and abs(float(old) - val) < 1e-9
+                            same = bool((abs(olds.astype(float) - val) < 1e-9).all())
                         except (TypeError, ValueError):
                             same = False
                         if not same:
-                            profile_df.at[idx, col] = val
+                            profile_df.loc[mask, col] = val
                             changed = True
                     res["round_avg"] = "updated" if changed else "unchanged"
                     res["round_avg_source"] = source

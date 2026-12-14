@@ -8,6 +8,8 @@ import re
 from services.resource_registry import ResourceRegistry
 from services.league_profile import update_league_profile
 from services.league_stats_fetcher import refresh_league_profile, league_display_name
+from services.league_alias import (
+    dedupe_league_profile, league_code_mask, preferred_league_row)
 
 # Kunci session_state form editor. Wajib dibersihkan saat ganti liga /
 # setelah refresh: number_input ber-key tetap akan menampilkan nilai
@@ -60,7 +62,12 @@ def sync_editor_league(state, dropdown_code: int) -> bool:
 
 
 def build_league_options(profil_league) -> list:
-    """Opsi dropdown liga urut abjad otomatis: negara, lalu nama liga."""
+    """Opsi dropdown liga urut abjad: negara, lalu nama liga.
+
+    Alias lama tidak tampil terpisah: 90003 tampil satu entri kanonis
+    [229] Poland 1. Liga, dan duplikat alias+kanonis digabung.
+    """
+    profil_league = dedupe_league_profile(profil_league)
     options = [
         f"[{int(row['league_code'])}] "
         f"{league_display_name(int(row['league_code']), row.get('league_name'))}"
@@ -227,13 +234,14 @@ def render_league_editor(db_storage, session):
             return
 
         selected_code = st.session_state['edit_league_code']
-        mask = profil_league['league_code'] == selected_code
+        # Kode terpilih kanonis; baris profil lama bisa berkode alias.
+        mask = league_code_mask(profil_league, selected_code)
         if not mask.any():
             st.error("Kode liga tidak ditemukan di profil.")
             st.session_state.pop('edit_league_code', None)
             return
 
-        liga_row = profil_league[mask].iloc[0]
+        _idx, liga_row = preferred_league_row(profil_league, selected_code)
 
         # --- Statistik Dasar ---
         col_a, col_b = st.columns(2)
