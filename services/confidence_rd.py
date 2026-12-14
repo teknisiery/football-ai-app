@@ -59,7 +59,7 @@ CONFIDENCE_FILTER_OPTIONS = [
 def _num(value) -> Optional[float]:
     try:
         out = float(value)
-    except (TypeError, ValueError):
+    except Exception:
         return None
     return out if math.isfinite(out) else None
 
@@ -75,15 +75,30 @@ def _get(row, key):
     if row is None:
         return None
     try:
-        return row.get(key)
-    except AttributeError:
-        return getattr(row, key, None)
+        value = row.get(key)
+    except Exception:
+        try:
+            value = getattr(row, key, None)
+        except Exception:
+            return None
+    # Kolom duplikat di history lebar membuat Series.get mengembalikan
+    # Series, bukan skalar; ambil elemen pertama agar display tidak crash.
+    try:
+        iloc = getattr(value, "iloc", None)
+        if iloc is not None and not isinstance(value, (str, bytes)):
+            return iloc[0] if len(value) else None
+    except Exception:
+        return None
+    return value
 
 
 def is_confidence_rd(row) -> bool:
     """True bila baris/summary era confidence R&D."""
-    return str(_get(row, "confidence_rd_version") or "").strip() == (
-        CONFIDENCE_RD_VERSION)
+    try:
+        return str(_get(row, "confidence_rd_version") or "").strip() == (
+            CONFIDENCE_RD_VERSION)
+    except Exception:
+        return False
 
 
 def rd_confidence(row, market) -> Optional[float]:
@@ -263,7 +278,10 @@ def confidence_direction(row, market) -> Optional[str]:
         candidates = [_get(row, "cc_ah_side"), _get(row, "ah_model_side"),
                       _get(row, "ah_side")]
     for value in candidates:
-        text = str(value or "").strip().upper()
+        try:
+            text = str(value or "").strip().upper()
+        except Exception:
+            continue
         for token in ("OVER", "UNDER", "HOME", "AWAY"):
             if text.startswith(token):
                 return token
@@ -297,8 +315,8 @@ def bin_proof(mean_confidence, accuracy, n):
     """
     mean = _prob(mean_confidence); acc = _prob(accuracy)
     try:
-        count = int(n)
-    except (TypeError, ValueError):
+        count = int(float(n))
+    except Exception:
         count = 0
     if mean is None or acc is None or count <= 0:
         return {"proven": False, "diff_pp": None, "ci90_pp": None}

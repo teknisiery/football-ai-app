@@ -25,20 +25,28 @@ def _render_horizontal_metric_row(cards, allow_html=False):
     st.markdown(f'<div class="brain-row">{"".join(divs)}</div>', unsafe_allow_html=True)
 
 
+def _num(value, default=0.0):
+    try:
+        out = float(value)
+    except Exception:
+        return default
+    return out if out == out else default
+
+
 def render_prediction_card(summary: dict):
     """Tampilkan kartu prediksi lengkap untuk satu pertandingan."""
-    if not summary:
+    if not isinstance(summary, dict) or not summary:
         return
 
-    home = safe_html(summary['home'])
-    away = safe_html(summary['away'])
-    league = safe_html(summary['league'])
+    home = safe_html(summary.get('home', ''))
+    away = safe_html(summary.get('away', ''))
+    league = safe_html(summary.get('league', ''))
     ou_pred = safe_html(summary.get('ou_pred', ''))
     ou_line = summary.get('ou_line', '')
     rec = safe_html(summary.get('recommendation', ''))
     rec_color = summary.get('rec_color', 'd')
-    over_odds = summary.get('over_odds', 0)
-    under_odds = summary.get('under_odds', 0)
+    over_odds = _num(summary.get('over_odds', 0))
+    under_odds = _num(summary.get('under_odds', 0))
 
     # Header pertandingan
     st.markdown(
@@ -80,14 +88,15 @@ def render_prediction_card(summary: dict):
         elif rec == 'NO BET': return "#ef4444"
         else: return btts_c(max(prob_btts, 1-prob_btts) if prob_btts is not None else 0.5)
 
-    expected_goal = summary.get('expected_goal', 0)
+    expected_goal = _num(summary.get('expected_goal', 0))
     # Confidence utama: R&D match baru, legacy match lama.
     _rd_era = str(summary.get('confidence_rd_version') or '') == 'confidence-rd-v1'
     confidence_ou = summary.get('confidence_ou')
     if confidence_ou is None:
         confidence_ou = summary.get('confidence_ou_rd')
-    ev_over = summary.get('ev_over', 0)
-    ev_under = summary.get('ev_under', 0)
+    ev_over = _num(summary.get('ev_over', 0))
+    ev_under = _num(summary.get('ev_under', 0))
+    confidence_ou = _num(confidence_ou, None) if confidence_ou is not None else None
 
     # Baris pertama metrik
     _render_horizontal_metric_row([

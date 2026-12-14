@@ -180,3 +180,21 @@ def test_bin_proof_definition():
     assert bin_proof(0.53, 0.51, 299)["proven"] is False
     assert bin_proof(0.60, 0.55, 500)["proven"] is False
     assert bin_proof(0.53, 0.51, 300)["ci90_pp"] is not None
+
+
+def test_confidence_display_tahan_nilai_duplikat_dan_aneh():
+    import pandas as pd
+    from services.confidence_rd import (
+        bin_proof, confidence_display_range, confidence_display_text,
+        is_confidence_rd)
+    # Kolom duplikat: row.get mengembalikan Series.
+    row = pd.Series(
+        ["confidence-rd-v1", "confidence-rd-v1", 0.535, 0.535],
+        index=["confidence_rd_version", "confidence_rd_version",
+               "confidence_ou_rd", "confidence_ou_rd"])
+    assert is_confidence_rd(row) is True
+    assert confidence_display_text(row, "ou") == "52–55%"
+    assert confidence_display_range("bukan angka") is None
+    assert confidence_display_range(float("nan")) is None
+    assert bin_proof(0.53, 0.51, "300")["proven"] is True
+    assert bin_proof(None, None, None)["proven"] is False

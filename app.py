@@ -43,7 +43,12 @@ from services.storage import (
     GitHubStorageProvider,
     DatabaseManager
 )
-from ui.components import render_prediction_card
+try:
+    from ui.components import render_prediction_card
+except Exception:  # redeploy sebagian: kartu display tidak boleh mematikan app
+    def render_prediction_card(summary):
+        st.caption("Kartu prediksi sementara tidak tersedia; "
+                   "upload, Pending, dan settlement tetap dapat dipakai.")
 from ui.league_editor import render_league_editor
 from services.live_bet import calculate_live_recommendation
 from services.odds_handler import process_combined_odds
@@ -57,8 +62,11 @@ from services.league_profile import (
 # Auto-refresh statistik liga dari makeyourstats saat upload match.
 try:
     from services.league_stats_fetcher import refresh_league_profile, refresh_all_league_profiles, league_display_name
-except ImportError:  # redeploy sebagian: modul lama belum punya fungsi baru
-    from services.league_stats_fetcher import refresh_league_profile
+except Exception:  # redeploy sebagian: modul lama belum punya fungsi baru
+    try:
+        from services.league_stats_fetcher import refresh_league_profile
+    except Exception:
+        refresh_league_profile = None
     refresh_all_league_profiles = None
 
     def league_display_name(code, fallback=None, sources=None):
@@ -67,7 +75,7 @@ from services.pending_service import PendingService
 try:
     from services.score_correction import (
         correct_settled_score, closing_defaults, format_correction_success)
-except ImportError:  # redeploy sebagian: fitur koreksi belum tersedia
+except Exception:  # redeploy sebagian: fitur koreksi belum tersedia
     correct_settled_score = None
     closing_defaults = None
     format_correction_success = None
@@ -85,7 +93,7 @@ try:
         status_outcome_score,
         weighted_score_probabilities,
     )
-except ImportError:  # redeploy sebagian
+except Exception:  # redeploy sebagian
     add_result = None
     format_wpl = None
     ou_outcome_score = None
@@ -113,7 +121,7 @@ try:
         compute_market_anchor_shadow,
         evaluate_market_anchor_shadow,
     )
-except ImportError:  # redeploy sebagian: shadow market_anchor belum tersedia
+except Exception:  # redeploy sebagian: shadow market_anchor belum tersedia
     MARKET_ANCHOR_COLUMNS = []
     compute_market_anchor_shadow = None
     evaluate_market_anchor_shadow = None
@@ -123,7 +131,7 @@ try:
         compute_confidence_calibration_shadow,
         evaluate_confidence_calibration_shadow,
     )
-except ImportError:  # redeploy sebagian: kalibrasi confidence belum tersedia
+except Exception:  # redeploy sebagian: kalibrasi confidence belum tersedia
     CONFIDENCE_CALIBRATION_COLUMNS = []
     compute_confidence_calibration_shadow = None
     evaluate_confidence_calibration_shadow = None
@@ -165,7 +173,7 @@ try:
         evaluate_opposite_ah_shadow,
         format_opposite_ah_text,
     )
-except ImportError:  # redeploy sebagian: opposite AH shadow belum tersedia
+except Exception:  # redeploy sebagian: opposite AH shadow belum tersedia
     OPPOSITE_AH_COLUMNS = []
     compute_opposite_ah_shadow = None
     evaluate_opposite_ah_shadow = None
@@ -205,7 +213,7 @@ try:
         compute_pure_fair_odds_shadow,
         evaluate_pure_fair_odds_shadow,
     )
-except ImportError:  # redeploy sebagian: fair odds murni belum tersedia
+except Exception:  # redeploy sebagian: fair odds murni belum tersedia
     PURE_FAIR_ODDS_COLUMNS = []
     compute_pure_fair_odds_shadow = None
     evaluate_pure_fair_odds_shadow = None
@@ -215,7 +223,7 @@ try:
         compute_ou_ev_threshold_forward,
         evaluate_ou_ev_threshold_forward,
     )
-except ImportError:  # redeploy sebagian: forward test EV OU belum tersedia
+except Exception:  # redeploy sebagian: forward test EV OU belum tersedia
     OU_EV_FORWARD_COLUMNS = []
     compute_ou_ev_threshold_forward = None
     evaluate_ou_ev_threshold_forward = None
@@ -251,7 +259,7 @@ try:
         build_excel_table_with_metadata,
         style_excel_table,
     )
-except ImportError:  # redeploy sebagian: tabel Excel belum tersedia
+except Exception:  # redeploy sebagian: tabel Excel belum tersedia
     EXCEL_TABLE_COLUMNS = []
     build_excel_table_with_metadata = None
     style_excel_table = None
@@ -263,7 +271,7 @@ try:
         paginate,
         session_cached,
     )
-except ImportError:  # redeploy sebagian: tanpa optimasi, perilaku lama
+except Exception:  # redeploy sebagian: tanpa optimasi, perilaku lama
     dataframe_fingerprint = None
     excel_default_date_range = None
     filter_excel_table = None
@@ -961,8 +969,14 @@ def run_analysis(session: SessionManager, storage: StorageProvider, predictor: P
             league_code = int(df['league_code'].iloc[0])
         except (TypeError, ValueError):
             league_code = None
-    session.state.league_refresh_status = refresh_league_profile(
-        storage, league_code, session)
+    try:
+        session.state.league_refresh_status = (
+            refresh_league_profile(storage, league_code, session)
+            if refresh_league_profile is not None
+            else "refresh statistik liga tidak tersedia (redeploy sebagian)")
+    except Exception as _refresh_exc:
+        session.state.league_refresh_status = (
+            f"refresh statistik liga gagal: {_refresh_exc}")
     session.state.league_refresh_at = datetime.now(timezone.utc).isoformat()
     df = attach_league_profile(storage, df, session)
     df = add_features(df)
