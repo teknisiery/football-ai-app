@@ -269,30 +269,50 @@ class GitHubStorageProvider(StorageProvider):
         _ensure_ok(resp, "PATCH ref")
 
     def load_dataframe(self, r):
-        """Load CSV data from GitHub, with raw fallback for large files."""
+        """Load CSV data from GitHub, with raw fallback for large files.
+
+        Perbaikan tab OU "Belum ada data" (2026-12-14): kegagalan fetch
+        sesaat (timeout/5xx) di-retry sekali, dan hasil kosong TIDAK
+        di-cache — sebelumnya DataFrame kosong dari 404 sesaat menempel
+        60 detik di cache sehingga tab OU kosong padahal Settlement
+        mencatat ratusan taruhan.
+        """
         cached, hit = self._cache_get("df", r.id)
         if hit:
             # Kembalikan salinan supaya mutasi oleh pemanggil tidak merusak cache.
             return cached.copy()
         url = f"{self.api}/{r.default_filename}?ref={self.branch}"
-        resp = requests.get(url, headers=self._headers(), timeout=GITHUB_REQUEST_TIMEOUT)
+        last_exc = None
+        for attempt in range(2):
+            try:
+                resp = requests.get(
+                    url, headers=self._headers(),
+                    timeout=GITHUB_REQUEST_TIMEOUT)
+                if resp.status_code >= 500 and attempt == 0:
+                    continue
+                break
+            except requests.RequestException as exc:
+                last_exc = exc
+                if attempt == 1:
+                    raise
+        else:  # pragma: no cover - loop selalu break/raise
+            raise last_exc
         if resp.status_code == 404:
             if r.id in OPTIONAL_RESOURCES:
-                result = pd.DataFrame()
-            else:
-                raise FileNotFoundError(f"Resource {r.id} not found in GitHub")
+                return pd.DataFrame()
+            raise FileNotFoundError(f"Resource {r.id} not found in GitHub")
+        resp.raise_for_status()
+        metadata = resp.json()
+        content_b64 = metadata.get("content") or ""
+        if content_b64.strip():
+            content = base64.b64decode(content_b64)
+            result = pd.read_csv(BytesIO(content), low_memory=False) if content.strip() else pd.DataFrame()
         else:
-            resp.raise_for_status()
-            metadata = resp.json()
-            content_b64 = metadata.get("content") or ""
-            if content_b64.strip():
-                content = base64.b64decode(content_b64)
-                result = pd.read_csv(BytesIO(content), low_memory=False) if content.strip() else pd.DataFrame()
-            else:
-                # Raw fallback untuk file besar
-                content = self._get_raw_content(r)
-                result = pd.read_csv(BytesIO(content), low_memory=False) if content.strip() else pd.DataFrame()
-        self._cache_put("df", r.id, result.copy())
+            # Raw fallback untuk file besar
+            content = self._get_raw_content(r)
+            result = pd.read_csv(BytesIO(content), low_memory=False) if content.strip() else pd.DataFrame()
+        if not result.empty:
+            self._cache_put("df", r.id, result.copy())
         return result
 
     def save_dataframe(self, r, df):

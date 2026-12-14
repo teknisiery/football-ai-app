@@ -2414,6 +2414,24 @@ def is_likely_live(kickoff_raw):
 CURRENT_DATASET_START = "2026-12-04"
 
 
+def _load_history_df(storage):
+    """Muat history dengan retry sekali; kembalikan (df, error|None).
+
+    Perbaikan tab OU "Belum ada data" (2026-12-14): kegagalan fetch
+    sesaat dulu ditelan bare-except menjadi DataFrame kosong sehingga
+    tab OU tampak kosong padahal Settlement mencatat ratusan taruhan.
+    Pemanggil wajib membedakan error load dari history benar-benar
+    kosong. Simetris untuk tab OU, AH, dan Settlement.
+    """
+    last_exc = None
+    for _attempt in range(2):
+        try:
+            return storage.load_dataframe(ResourceRegistry.HISTORY), None
+        except Exception as exc:  # noqa: BLE001 - dilaporkan ke UI
+            last_exc = exc
+    return pd.DataFrame(), last_exc
+
+
 def compute_settlement_totals(history_df, exclude_uids=None, start_date=None):
     """Total akumulasi profit AH + OU dari match yang sudah settle.
 
@@ -3070,12 +3088,15 @@ def render_settlement(session: SessionManager, storage: StorageProvider):
     AH dan OU masing-masing.
     """
     st.subheader("📝 Settlement — Total Akumulasi AH + OU")
-    try:
-        raw = storage.load_dataframe(ResourceRegistry.HISTORY)
-    except Exception:
-        raw = pd.DataFrame()
+    raw, _load_err = _load_history_df(storage)
     if raw.empty:
-        st.info("Belum ada data settlement.")
+        if _load_err is not None:
+            st.warning(
+                "Gagal memuat data settlement dari storage "
+                f"({type(_load_err).__name__}). Ini bukan berarti data "
+                "kosong — coba Refresh Data.")
+        else:
+            st.info("Belum ada data settlement.")
         return
     baseline = load_settlement_baseline()
     base_uids = set(baseline.get("match_uids", [])) if baseline else set()
@@ -3088,9 +3109,31 @@ def render_settlement(session: SessionManager, storage: StorageProvider):
     combined_total = base_total + live['total_profit']
     combined_ah = base_ah + live['ah_profit']
     combined_ou = base_ou + live['ou_profit']
-    st.metric("Total Profit AH + OU", f"Rp {combined_total:+,.0f}")
-    st.metric("Profit Akumulasi AH", f"Rp {combined_ah:+,.0f}")
-    st.metric("Profit Akumulasi OU", f"Rp {combined_ou:+,.0f}")
+    _n_ah_bets = (int(baseline.get('ah', {}).get('n_bets', 0))
+                  + live['n_ah_bets']) if baseline else live['n_ah_bets']
+    _n_ou_bets = (int(baseline.get('ou', {}).get('n_bets', 0))
+                  + live['n_ou_bets']) if baseline else live['n_ou_bets']
+    _n_match_akumulasi = base_n + live['n_matches']
+    # Label eksplisit anti salah baca (2026-12-14): blok ini AKUMULASI
+    # baseline + dataset seragam, bukan 7 hari. Jumlah match/taruhan
+    # akumulasi selalu menyertai profitnya.
+    st.markdown(
+        "### Akumulasi (baseline 109 + dataset seragam mulai 4 Des 2026)")
+    st.caption(
+        f"Cakupan akumulasi: {_n_match_akumulasi} match "
+        f"(baseline {base_n} + dataset seragam {live['n_matches']}), "
+        f"{_n_ah_bets} taruhan AH, {_n_ou_bets} taruhan OU. "
+        "Angka 7 hari/Hari Ini/Kemarin ada di tab AH dan OU, "
+        "cakupannya lebih kecil dari akumulasi ini.")
+    st.metric(
+        "Total Profit AH + OU (akumulasi)",
+        f"Rp {combined_total:+,.0f} · {_n_match_akumulasi} match akumulasi")
+    st.metric(
+        "Profit Akumulasi AH",
+        f"Rp {combined_ah:+,.0f} · {_n_ah_bets} taruhan AH akumulasi")
+    st.metric(
+        "Profit Akumulasi OU",
+        f"Rp {combined_ou:+,.0f} · {_n_ou_bets} taruhan OU akumulasi")
     if baseline:
         st.metric(
             "Baseline 109 match (backtest Apr–Sep 2026)",
@@ -3098,13 +3141,14 @@ def render_settlement(session: SessionManager, storage: StorageProvider):
         )
     st.metric(
         "Dataset seragam saat ini (mulai 4 Des 2026)",
-        f"Rp {live['total_profit']:+,.0f}")
+        f"Rp {live['total_profit']:+,.0f} · "
+        f"{live['n_matches']} match dataset seragam")
     st.metric(
         "Match akumulasi",
-        f"{base_n + live['n_matches']} (baseline {base_n} + saat ini "
+        f"{_n_match_akumulasi} (baseline {base_n} + saat ini "
         f"{live['n_matches']})")
-    st.metric("Taruhan AH", f"{int(baseline.get('ah', {}).get('n_bets', 0)) + live['n_ah_bets'] if baseline else live['n_ah_bets']}")
-    st.metric("Taruhan OU", f"{int(baseline.get('ou', {}).get('n_bets', 0)) + live['n_ou_bets'] if baseline else live['n_ou_bets']}")
+    st.metric("Taruhan AH (akumulasi)", f"{_n_ah_bets}")
+    st.metric("Taruhan OU (akumulasi)", f"{_n_ou_bets}")
     st.markdown("**Grafik Profit Kumulatif AH dan OU**")
     st.plotly_chart(cumulative_profit_chart(
         cumulative_profit_series(raw, baseline)), use_container_width=True)
@@ -3121,9 +3165,16 @@ def render_settlement(session: SessionManager, storage: StorageProvider):
 def render_ou_history(session: SessionManager, storage: StorageProvider):
     st.subheader("📈 OU History")
     db = DatabaseManager(storage)
-    try: raw = storage.load_dataframe(ResourceRegistry.HISTORY)
-    except: raw = pd.DataFrame()
-    if raw.empty: st.info("Belum ada data."); return
+    raw, _load_err = _load_history_df(storage)
+    if raw.empty:
+        if _load_err is not None:
+            st.warning(
+                "Gagal memuat history OU dari storage "
+                f"({type(_load_err).__name__}). Ini bukan berarti data "
+                "OU kosong — coba Refresh Data.")
+        else:
+            st.info("Belum ada data history OU.")
+        return
     if 'settlement_time' not in raw.columns: st.warning("Data history tidak memiliki kolom settlement_time."); return
 
     raw['settlement_dt'] = pd.to_datetime(raw['settlement_time'], errors='coerce')
@@ -3137,29 +3188,63 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
     raw['profit'] = [pc.calculate(row.to_dict(), 100000)[0] for _, row in raw.iterrows()]
     raw['status'] = [pc.calculate(row.to_dict(), 100000)[1] for _, row in raw.iterrows()]
     accumulated_profit_ou = market_accumulated_profit(raw, 'ou')
-    st.caption("Akumulasi = baseline 109 + dataset seragam mulai 4 Des 2026. Metrik 7 hari di bawah hanya settlement 6 hari lalu sampai hari ini.")
-    st.metric("Profit Akumulasi OU (baseline + dataset seragam)", f"Rp {accumulated_profit_ou:+,.0f}")
+    _baseline_ou = load_settlement_baseline()
+    _base_uids_ou = (set(_baseline_ou.get("match_uids", []))
+                     if _baseline_ou else set())
+    _live_ou = compute_settlement_totals(
+        raw, exclude_uids=_base_uids_ou,
+        start_date=CURRENT_DATASET_START)
+    _base_n_ou = int(_baseline_ou.get("n_matches", 0)) if _baseline_ou else 0
+    _n_match_akumulasi_ou = _base_n_ou + _live_ou['n_matches']
+    _n_bets_akumulasi_ou = (
+        (int(_baseline_ou.get('ou', {}).get('n_bets', 0))
+         + _live_ou['n_ou_bets']) if _baseline_ou
+        else _live_ou['n_ou_bets'])
+    st.markdown(
+        "### Akumulasi OU (baseline 109 + dataset seragam mulai 4 Des 2026)")
+    st.caption(
+        f"Cakupan akumulasi OU: {_n_match_akumulasi_ou} match "
+        f"(baseline {_base_n_ou} + dataset seragam "
+        f"{_live_ou['n_matches']}), {_n_bets_akumulasi_ou} taruhan OU. "
+        "Blok 7 hari di bawah cakupannya lebih kecil.")
+    st.metric(
+        "Profit Akumulasi OU (baseline + dataset seragam)",
+        f"Rp {accumulated_profit_ou:+,.0f} · "
+        f"{_n_match_akumulasi_ou} match · "
+        f"{_n_bets_akumulasi_ou} taruhan OU akumulasi")
 
     start_date = hari_ini - timedelta(days=6)
+    st.markdown(
+        f"### 7 Hari Terakhir OU (settlement {start_date.isoformat()} "
+        f"s.d. {hari_ini.isoformat()}, tanggal server/UTC)")
     mask = (raw['tanggal'] >= start_date) & (raw['tanggal'] <= hari_ini)
     df_recent = raw[mask].copy()
     if df_recent.empty:
-        st.info("Tidak ada data settlement dalam 7 hari terakhir.")
+        st.info("Tidak ada data settlement OU dalam 7 hari terakhir.")
         return
 
-    st.metric("Total Profit OU (7 Hari)", f"Rp {df_recent['profit'].sum():+,.0f}")
-    today_mask = df_recent['tanggal'] == hari_ini
-    total_profit_hari_ini = df_recent.loc[today_mask, 'profit'].sum() if today_mask.any() else 0.0
-    st.metric("Total Profit Hari Ini (dalam 7 Hari)", f"Rp {total_profit_hari_ini:+,.0f}")
-    yesterday_mask = df_recent['tanggal'] == hari_ini - timedelta(days=1)
-    total_profit_kemarin = df_recent.loc[yesterday_mask, 'profit'].sum() if yesterday_mask.any() else 0.0
-    st.metric("Total Profit Kemarin (dalam 7 Hari)", f"Rp {total_profit_kemarin:+,.0f}")
     _ou_bets = df_recent[df_recent['status'] != 'NO BET']
     _ou_wins = (_ou_bets['status'].astype(str).str.upper()
                 .isin(['FULL WIN', 'HALF WIN'])).sum()
+    _n_match_7d_ou = settled_match_count_7d(raw, hari_ini)
+    st.caption(
+        f"Cakupan 7 hari OU: {_n_match_7d_ou} pertandingan settle, "
+        f"{len(_ou_bets)} taruhan OU — bukan akumulasi.")
+    st.metric("Total Profit OU (7 Hari)", f"Rp {df_recent['profit'].sum():+,.0f}")
+    today_mask = df_recent['tanggal'] == hari_ini
+    total_profit_hari_ini = df_recent.loc[today_mask, 'profit'].sum() if today_mask.any() else 0.0
+    st.metric(
+        f"Total Profit Hari Ini OU ({hari_ini.isoformat()}, dalam 7 Hari)",
+        f"Rp {total_profit_hari_ini:+,.0f}")
+    yesterday_mask = df_recent['tanggal'] == hari_ini - timedelta(days=1)
+    total_profit_kemarin = df_recent.loc[yesterday_mask, 'profit'].sum() if yesterday_mask.any() else 0.0
+    st.metric(
+        "Total Profit Kemarin OU "
+        f"({(hari_ini - timedelta(days=1)).isoformat()}, dalam 7 Hari)",
+        f"Rp {total_profit_kemarin:+,.0f}")
     st.metric("Taruhan OU (7 Hari)", f"{len(_ou_bets)} (menang {_ou_wins})")
     st.metric("Total Pertandingan (7 Hari)",
-              f"{settled_match_count_7d(raw, hari_ini)}")
+              f"{_n_match_7d_ou}")
     _ou_stake = pd.to_numeric(_ou_bets.get('stake', 0), errors='coerce').fillna(0).sum()
     if _ou_stake > 0:
         st.metric("ROI OU (7 Hari)",
@@ -3538,10 +3623,7 @@ def render_opposite_ah_shadow_summary(storage: StorageProvider, history_df):
 
 def render_ah_history(session: SessionManager, storage: StorageProvider):
     st.subheader("🎯 AH History")
-    try:
-        raw = storage.load_dataframe(ResourceRegistry.HISTORY)
-    except:
-        raw = pd.DataFrame()
+    raw, _load_err = _load_history_df(storage)
     render_opposite_ah_shadow_summary(storage, raw)
     st.caption(
         "Paper AH sejak 14 Des 2026: rekomendasi AH tetap dicatat, "
@@ -3565,7 +3647,13 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                       f"{_paper_eval['pending_n']} Pending · "
                       "profit nyata Rp0")
     if raw.empty:
-        st.info("Belum ada data history.")
+        if _load_err is not None:
+            st.warning(
+                "Gagal memuat history AH dari storage "
+                f"({type(_load_err).__name__}). Ini bukan berarti data "
+                "AH kosong — coba Refresh Data.")
+        else:
+            st.info("Belum ada data history AH.")
         return
 
     if 'prediction_ah' not in raw.columns:
@@ -3621,11 +3709,40 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
         else:
             bets_df['profit_ah'] = pd.to_numeric(bets_df['profit_ah'], errors='coerce').fillna(0.0)
             accumulated_profit_ah = market_accumulated_profit(raw, 'ah')
-            st.caption("Akumulasi = baseline 109 + dataset seragam mulai 4 Des 2026. Metrik 7 hari di bawah hanya settlement 6 hari lalu sampai hari ini.")
-            st.metric("Profit Akumulasi AH (baseline + dataset seragam)", f"Rp {accumulated_profit_ah:+,.0f}")
+            _baseline_ah = load_settlement_baseline()
+            _base_uids_ah = (set(_baseline_ah.get("match_uids", []))
+                             if _baseline_ah else set())
+            _live_ah = compute_settlement_totals(
+                raw, exclude_uids=_base_uids_ah,
+                start_date=CURRENT_DATASET_START)
+            _base_n_ah = (int(_baseline_ah.get("n_matches", 0))
+                          if _baseline_ah else 0)
+            _n_match_akumulasi_ah = _base_n_ah + _live_ah['n_matches']
+            _n_bets_akumulasi_ah = (
+                (int(_baseline_ah.get('ah', {}).get('n_bets', 0))
+                 + _live_ah['n_ah_bets']) if _baseline_ah
+                else _live_ah['n_ah_bets'])
+            st.markdown(
+                "### Akumulasi AH (baseline 109 + dataset seragam "
+                "mulai 4 Des 2026)")
+            st.caption(
+                f"Cakupan akumulasi AH: {_n_match_akumulasi_ah} match "
+                f"(baseline {_base_n_ah} + dataset seragam "
+                f"{_live_ah['n_matches']}), "
+                f"{_n_bets_akumulasi_ah} taruhan AH. "
+                "Blok 7 hari di bawah cakupannya lebih kecil.")
+            st.metric(
+                "Profit Akumulasi AH (baseline + dataset seragam)",
+                f"Rp {accumulated_profit_ah:+,.0f} · "
+                f"{_n_match_akumulasi_ah} match · "
+                f"{_n_bets_akumulasi_ah} taruhan AH akumulasi")
 
             hari_ini = datetime.now().date()
             start_date = hari_ini - timedelta(days=6)
+            st.markdown(
+                f"### 7 Hari Terakhir AH (settlement "
+                f"{start_date.isoformat()} s.d. {hari_ini.isoformat()}, "
+                "tanggal server/UTC)")
             bets_df_7d = bets_df[(bets_df['tanggal'] >= start_date) & (bets_df['tanggal'] <= hari_ini)].copy()
             if bets_df_7d.empty:
                 st.info("Tidak ada data AH aktif dalam 7 hari terakhir.")
@@ -3634,16 +3751,25 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                 total_bets = len(bets_df_7d)
                 win_count = (bets_df_7d['result_ah'].astype(str).str.upper().isin(['FULL WIN', 'HALF WIN'])).sum()
                 total_stake = pd.to_numeric(bets_df_7d.get('stake_ah', 0), errors='coerce').fillna(0).sum()
+                _n_match_7d_ah = settled_match_count_7d(raw, hari_ini)
+                st.caption(
+                    f"Cakupan 7 hari AH: {_n_match_7d_ah} pertandingan "
+                    f"settle, {total_bets} taruhan AH — bukan akumulasi.")
                 st.metric("Total Profit AH (7 Hari)", f"Rp {total_profit:+,.0f}")
                 _today = bets_df_7d[bets_df_7d['tanggal'] == hari_ini]
                 _yday = bets_df_7d[bets_df_7d['tanggal'] == hari_ini - timedelta(days=1)]
-                st.metric("Total Profit Hari Ini (dalam 7 Hari)",
-                          f"Rp {_today['profit_ah'].sum() if not _today.empty else 0:+,.0f}")
-                st.metric("Total Profit Kemarin (dalam 7 Hari)",
-                          f"Rp {_yday['profit_ah'].sum() if not _yday.empty else 0:+,.0f}")
+                st.metric(
+                    f"Total Profit Hari Ini AH ({hari_ini.isoformat()}, "
+                    "dalam 7 Hari)",
+                    f"Rp {_today['profit_ah'].sum() if not _today.empty else 0:+,.0f}")
+                st.metric(
+                    "Total Profit Kemarin AH "
+                    f"({(hari_ini - timedelta(days=1)).isoformat()}, "
+                    "dalam 7 Hari)",
+                    f"Rp {_yday['profit_ah'].sum() if not _yday.empty else 0:+,.0f}")
                 st.metric("Taruhan AH (7 Hari)", f"{total_bets} (menang {win_count})")
                 st.metric("Total Pertandingan (7 Hari)",
-                          f"{settled_match_count_7d(raw, hari_ini)}")
+                          f"{_n_match_7d_ah}")
                 if total_stake > 0:
                     st.metric("ROI AH (7 Hari)", f"{total_profit / total_stake * 100:+.1f}%")
     else:
@@ -5923,6 +6049,11 @@ def main():
                                 row['current_ah_line'] = session.ah_odds.get('current_line')
                                 row['current_ah_home'] = session.ah_odds.get('current_home')
                                 row['current_ah_away'] = session.ah_odds.get('current_away')
+                                # Flag audit parser garis split negatif
+                                # (2026-12-14); match lama tidak diubah.
+                                row['open_ah_line_raw'] = session.ah_odds.get('open_line_raw')
+                                row['current_ah_line_raw'] = session.ah_odds.get('current_line_raw')
+                                row['ah_line_parse_flag'] = session.ah_odds.get('line_parse_flag', '')
                             # Movements
                             btts_mv = summary.get('btts_movement', {})
                             row['btts_movement_yes'] = btts_mv.get('yes', 0.0)

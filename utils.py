@@ -597,21 +597,49 @@ def parse_odds_1x2_csv(file_content: bytes) -> dict:
         return {}
 
 
+def ah_line_split_negative_flag(val) -> str:
+    """Flag format garis split negatif yang dulu salah parse (2026-12-14).
+
+    Format bandar '-0.5/1' berarti -0.5 dan -1 (tanda minus berlaku
+    untuk kedua sub-garis), bukan -0.5 dan +1. Parser lama merata-rata
+    naif menjadi +0,25. Flag ini menandai match terdampak pada data
+    baru; match lama/profit tersimpan tidak diubah.
+    """
+    text = str(val or '').strip()
+    if '/' not in text:
+        return ''
+    first, _, second = text.partition('/')
+    first = first.strip()
+    second = second.strip()
+    if first.startswith('-') and second and second[0] not in '+-':
+        return 'ah_line_split_negative_corrected'
+    return ''
+
+
 def _parse_ah_line(val: str) -> float:
-    """Convert AH line from string like '0.5/1' to decimal."""
-    val = val.strip()
+    """Convert AH line from string like '0.5/1' to decimal.
+
+    Garis split negatif: '-0.5/1' = (-0.5 + -1)/2 = -0.75 dan
+    '-1/1.5' = -1.25; tanda di depan berlaku untuk kedua sub-garis
+    bila sub-garis kedua tidak bertanda sendiri. '-0/-0.5' = -0.25.
+    Format positif tidak berubah: '0.5/1' = 0.75.
+    """
+    val = str(val or '').strip()
     if '/' in val:
         parts = val.split('/')
         try:
             a = float(parts[0])
             b = float(parts[1])
+            second = parts[1].strip()
+            if parts[0].strip().startswith('-') and second[:1] not in ('+', '-'):
+                b = -abs(b)
             return (a + b) / 2.0
-        except:
+        except Exception:
             return 0.0
     else:
         try:
             return float(val)
-        except:
+        except Exception:
             return 0.0
 
 
@@ -860,13 +888,21 @@ def parse_combined_odds_csv(file_content: bytes) -> Dict[str, Any]:
                     float(data_row[cur_away_idx])
                 ]
                 odds_dec = _convert_hk_odds(raw_odds)
+                _line_flag = (
+                    ah_line_split_negative_flag(data_row[open_line_idx])
+                    or ah_line_split_negative_flag(data_row[cur_line_idx]))
                 result['ah'] = {
                     'open_line': open_line,
                     'open_home': odds_dec[0],
                     'open_away': odds_dec[1],
                     'current_line': cur_line,
                     'current_home': odds_dec[2],
-                    'current_away': odds_dec[3]
+                    'current_away': odds_dec[3],
+                    # Mentah + flag audit parser split negatif; hanya
+                    # data baru, match lama tidak diubah.
+                    'open_line_raw': str(data_row[open_line_idx]).strip(),
+                    'current_line_raw': str(data_row[cur_line_idx]).strip(),
+                    'line_parse_flag': _line_flag,
                 }
         except Exception as e:
             result['errors'].append(f'Asian Handicap tidak valid: {e}')
