@@ -233,9 +233,21 @@ def test_pending_contract_dan_teks_kartu():
         'cc_ou_confidence_production': 0.70,
         'cc_ou_confidence_shadow': 0.57,
     }, 'ou')
+    # Match lama: label legacy apa adanya.
     assert text == (
-        'Confidence OU: produksi 70% · shadow terkalibrasi 57% '
-        '(shadow, tidak memengaruhi taruhan)')
+        'Confidence OU (legacy): 70% · shadow terkalibrasi 57%')
+    # Match baru: hanya confidence R&D yang tampil.
+    text_rd = confidence_calibration_text({
+        'confidence_rd_version': 'confidence-rd-v1',
+        'confidence_ou': 0.53,
+        'confidence_ou_rd': 0.53,
+        'cc_ou_confidence_production': 0.86,
+        'cc_ou_confidence_shadow': 0.53,
+    }, 'ou')
+    assert text_rd == (
+        'Confidence OU (R&D): 53% '
+        '(blend pasar 80% + model 20%, disusutkan ke 50%)')
+    assert '86%' not in text_rd
     assert confidence_calibration_text({}, 'ah') == ''
 
 

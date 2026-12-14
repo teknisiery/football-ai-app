@@ -361,7 +361,25 @@ def reconstruct_summary_from_row(row) -> Optional[Dict[str, Any]]:
             "over_odds": _num(get('current_over_odds'), 0),
             "under_odds": _num(get('current_under_odds'), 0),
             "expected_goal": _num(get('expected_goal'), 0),
-            "confidence_ou": _num(get('confidence_ou'), 0),
+            # Confidence utama: R&D match baru (confidence_ou sudah
+            # berisi R&D), legacy match lama apa adanya.
+            "confidence_ou": _num(get('confidence_ou')),
+            "confidence_ah": _num(get('confidence_ah')),
+            "confidence_ou_rd": _num(get('confidence_ou_rd')),
+            "confidence_ah_rd": _num(get('confidence_ah_rd')),
+            "confidence_rd_version": _str(get('confidence_rd_version')) or None,
+            "confidence_rd_source": _str(get('confidence_rd_source')) or None,
+            "confidence_rd_snapshot_at": _str(
+                get('confidence_rd_snapshot_at')) or None,
+            "confidence_calibration_shadow": {
+                f"cc_{m}_confidence_production": _num(
+                    get(f"cc_{m}_confidence_production"))
+                for m in ("ou", "ah")
+            } | {
+                f"cc_{m}_confidence_shadow": _num(
+                    get(f"cc_{m}_confidence_shadow"))
+                for m in ("ou", "ah")
+            },
             "ev_over": _num(get('ev_over'), 0),
             "ev_under": _num(get('ev_under'), 0),
             "kelly_over": _num(get('kelly_over'), 0),
@@ -370,7 +388,10 @@ def reconstruct_summary_from_row(row) -> Optional[Dict[str, Any]]:
             "rec_color": "a" if rec == "TARUHAN" else "d",
             "stake": _num(get('stake'), 0),
             "btts_pred": btts_pred,
-            "confidence_btts": _num(get('confidence_btts')),
+            "confidence_btts": (
+                None if _str(get('confidence_rd_version'))
+                == 'confidence-rd-v1'
+                else _num(get('confidence_btts'))),
             "prob_btts": prob_btts,
             "ht0_pred": "N/A", "insights": [],
             "top3_scores": top3,

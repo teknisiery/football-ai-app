@@ -54,7 +54,13 @@ def render_prediction_card(summary: dict):
     def ev_c(v):
         return "#16a34a" if v > 0.02 else "#eab308" if v > 0 else "#ef4444"
 
-    def conf_color(pct):
+    def conf_color(pct, rd_era=False):
+        # Skala R&D realistis ~48-55%; legacy match lama skala lama.
+        if rd_era:
+            if pct >= 55: return "#16a34a"
+            elif pct >= 52: return "#65a30d"
+            elif pct >= 50: return "#eab308"
+            else: return "#334155"
         if pct >= 80: return "#16a34a"
         elif pct >= 70: return "#65a30d"
         elif pct >= 60: return "#eab308"
@@ -67,17 +73,23 @@ def render_prediction_card(summary: dict):
         if rec == 'YES': return "#16a34a"
         elif rec == 'NO': return "#eab308"
         elif rec == 'NO BET': return "#ef4444"
-        else: return btts_c(summary.get('confidence_btts', 0) if summary.get('confidence_btts') is not None else 0.5)
+        else: return btts_c(max(prob_btts, 1-prob_btts) if prob_btts is not None else 0.5)
 
     expected_goal = summary.get('expected_goal', 0)
-    confidence_ou = summary.get('confidence_ou', 0)
+    # Confidence utama: R&D match baru, legacy match lama.
+    _rd_era = str(summary.get('confidence_rd_version') or '') == 'confidence-rd-v1'
+    confidence_ou = summary.get('confidence_ou')
+    if confidence_ou is None:
+        confidence_ou = summary.get('confidence_ou_rd')
     ev_over = summary.get('ev_over', 0)
     ev_under = summary.get('ev_under', 0)
 
     # Baris pertama metrik
     _render_horizontal_metric_row([
         ("⚽", "Expected Goal", f"{expected_goal:.2f}", eg_c(expected_goal)),
-        ("📈", "Confidence", f"{confidence_ou:.0%}", conf_color(confidence_ou * 100)),
+        ("📈", "Confidence OU (R&D)" if _rd_era else "Confidence OU (legacy)",
+         f"{confidence_ou:.0%}" if confidence_ou is not None else "-",
+         conf_color((confidence_ou or 0) * 100, _rd_era)),
         ("💰", "EV Over", f"{ev_over:+.3f}<br>Odds: {over_odds:.2f}", ev_c(ev_over)),
         ("💰", "EV Under", f"{ev_under:+.3f}<br>Odds: {under_odds:.2f}", ev_c(ev_under)),
     ], allow_html=True)
@@ -109,8 +121,8 @@ def render_prediction_card(summary: dict):
             btts_value += f"<br><small>Yes {float(prob_btts):.0%} / No {1 - float(prob_btts):.0%}</small>"
     else:
         btts_value = safe_html(str(summary.get('btts_pred', 'N/A')))
-        if summary.get('confidence_btts') is not None:
-            btts_value += f" ({summary.get('confidence_btts', 0):.0%})"
+        if prob_btts is not None:
+            btts_value += f"<br><small>Yes {float(prob_btts):.0%} / No {1 - float(prob_btts):.0%}</small>"
 
     cards_row2 = [
         ("🎯", "AH",
@@ -122,33 +134,42 @@ def render_prediction_card(summary: dict):
         ("🤝", "BTTS",
          btts_value,
          btts_card_color(rec_btts) if rec_btts else btts_c(
-             summary.get('confidence_btts', 0) if summary.get('confidence_btts') is not None else 0.5)),
+             max(prob_btts, 1-prob_btts) if prob_btts is not None else 0.5)),
         ("💲", "Stake",
          f"Rp{stake_val:,.0f}" if stake_val > 0 else "Rp0",
          "#16a34a" if stake_val > 0 else "#6b7280"),
     ]
     _render_horizontal_metric_row(cards_row2, allow_html=True)
 
-    # Confidence produksi vs shadow terkalibrasi AH/OU. Shadow hanya
-    # dicatat untuk evaluasi prospektif dan tidak memengaruhi taruhan.
+    # Confidence utama AH/OU: match baru hanya R&D yang tampil;
+    # match lama dilabeli legacy + shadow terkalibrasi apa adanya.
     cc = summary.get('confidence_calibration_shadow') or {}
     if isinstance(cc, dict) and 'error' not in cc:
         parts = []
         for market in ('ou', 'ah'):
             production = cc.get(f'cc_{market}_confidence_production')
             shadow = cc.get(f'cc_{market}_confidence_shadow')
-            if production is None and shadow is None:
-                continue
-            production_txt = (
-                f"{float(production):.0%}" if production is not None else '-')
-            shadow_txt = (
-                f"{float(shadow):.0%}" if shadow is not None else '-')
-            parts.append(
-                f"{market.upper()} produksi {production_txt} · "
-                f"shadow terkalibrasi {shadow_txt}")
+            if _rd_era:
+                rd = summary.get(f'confidence_{market}_rd')
+                if rd is None:
+                    rd = shadow
+                if rd is None:
+                    continue
+                parts.append(f"{market.upper()} R&D {float(rd):.0%}")
+            else:
+                if production is None and shadow is None:
+                    continue
+                production_txt = (
+                    f"{float(production):.0%}" if production is not None else '-')
+                shadow_txt = (
+                    f"{float(shadow):.0%}" if shadow is not None else '-')
+                parts.append(
+                    f"{market.upper()} legacy {production_txt} · "
+                    f"shadow terkalibrasi {shadow_txt}")
         if parts:
             st.caption(
-                "Confidence shadow (tidak memengaruhi taruhan): "
+                ("Confidence R&D (blend pasar 80% + model 20%, "
+                 "disusutkan ke 50%): " if _rd_era else "Confidence: ")
                 + " | ".join(parts))
 
     # Baris ketiga: Correct Score top 3 (skor top-3 model).

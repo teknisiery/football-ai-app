@@ -126,6 +126,31 @@ except ImportError:  # redeploy sebagian: kalibrasi confidence belum tersedia
     compute_confidence_calibration_shadow = None
     evaluate_confidence_calibration_shadow = None
 try:
+    from services.confidence_rd import (
+        CONFIDENCE_FILTER_OPTIONS,
+        CONFIDENCE_RD_COLUMNS,
+        apply_confidence_rd_to_row,
+        apply_confidence_rd_to_summary,
+        confidence_badge_color,
+        confidence_filter_mask,
+        confidence_label,
+        is_confidence_rd,
+        main_confidence,
+    )
+except Exception:  # redeploy sebagian: confidence R&D belum tersedia
+    CONFIDENCE_FILTER_OPTIONS = ["ALL"]
+    CONFIDENCE_RD_COLUMNS = [
+        "confidence_rd_version", "confidence_rd_source",
+        "confidence_rd_snapshot_at", "confidence_ou_rd",
+        "confidence_ah_rd", "confidence_ah"]
+    apply_confidence_rd_to_row = None
+    apply_confidence_rd_to_summary = None
+    confidence_badge_color = None
+    confidence_filter_mask = None
+    confidence_label = None
+    is_confidence_rd = lambda row: False
+    main_confidence = lambda row, market: None
+try:
     from services.opposite_ah_shadow import (
         OPPOSITE_AH_COLUMNS,
         compute_opposite_ah_shadow,
@@ -404,7 +429,8 @@ class PendingContract:
         "shadow_prob_btts_no",
         "fusion_weights",
         "fusion_version",
-    ] + MARKET_ANCHOR_COLUMNS + CONFIDENCE_CALIBRATION_COLUMNS \
+    ] + CONFIDENCE_RD_COLUMNS + MARKET_ANCHOR_COLUMNS \
+        + CONFIDENCE_CALIBRATION_COLUMNS \
         + OPPOSITE_AH_COLUMNS + PURE_FAIR_ODDS_COLUMNS \
         + OU_EV_FORWARD_COLUMNS + OU_PARLAY_COLUMNS \
         + PROVENANCE_COLUMNS + CLOSING_COLUMNS
@@ -1325,6 +1351,14 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
             summary["confidence_calibration_shadow"] = {'error': str(e)}
     else:
         summary["confidence_calibration_shadow"] = None
+    # Confidence R&D jadi confidence utama match baru (Ery 2026-12-14):
+    # field confidence_ou/confidence_ah = blend pasar80+model20
+    # disusutkan ke 50% fraksional push. Decision/stake/threshold
+    # sudah final di atas dan tidak membaca field confidence, jadi
+    # tidak berubah. Legacy hanya tersimpan internal di
+    # cc_*_confidence_production untuk evaluator, tidak ditampilkan.
+    if apply_confidence_rd_to_summary is not None:
+        apply_confidence_rd_to_summary(summary)
     # Opposite AH shadow prospektif (definisi dibekukan 2026-12-13).
     # Hanya dicatat; keputusan/stake/threshold AH produksi tidak berubah.
     if compute_opposite_ah_shadow is not None:
@@ -1599,9 +1633,12 @@ def build_segment_snapshot(row, ah_wpl, ou_wpl, score_probs=None,
         counts = list(ou_wpl.get(
             (ou_direction, round(ou_line, 2)), [0.0, 0.0, 0.0]))
         ou_rate = segment_rate(*counts)
-        model_prob = _safe_float(row.get('confidence_ou'))
-        if model_prob is None:
-            model_prob = _safe_float(row.get('ou_prob_selected'))
+        # Probabilitas model mentah untuk conf segmen (pembanding
+        # terpisah): ou_prob_selected, BUKAN confidence_ou yang kini
+        # berisi confidence R&D pada match baru.
+        model_prob = _safe_float(row.get('ou_prob_selected'))
+        if model_prob is None and not is_confidence_rd(row):
+            model_prob = _safe_float(row.get('confidence_ou'))
         snapshot.update({
             'ou_segment_key': f"{ou_direction} {ou_line:.2f}",
             'ou_segment_w': counts[0],
@@ -1743,12 +1780,13 @@ def render_pending(session: SessionManager, storage: StorageProvider):
         status = st.selectbox("Status", ["ALL","PENDING","SCORE_ENTERED","VALIDATED"])
     tab_l, tab_c = st.tabs(["League","Confidence"])
     with tab_l: league = st.selectbox("League", ["ALL"]+sorted(df['league_name'].dropna().unique()))
-    with tab_c: conf = st.radio("Confidence", ["ALL",">70%",">80%",">90%"], horizontal=True)
+    with tab_c: conf = st.radio(
+        "Confidence (R&D match baru; legacy match lama)",
+        CONFIDENCE_FILTER_OPTIONS, horizontal=True)
     if status!="ALL": df = df[df['prediction_status']==status]
     if league!="ALL": df = df[df['league_name']==league]
-    if conf==">70%": df = df[df['confidence_ou']>0.7]
-    elif conf==">80%": df = df[df['confidence_ou']>0.8]
-    elif conf==">90%": df = df[df['confidence_ou']>0.9]
+    if conf != "ALL" and confidence_filter_mask is not None:
+        df = df[confidence_filter_mask(df, conf)]
 
     # Render bertahap: kartu Pending dibangun penuh walau expander tertutup,
     # jadi 100+ kartu membuat tab lambat. Default 30 kartu per halaman.
@@ -1775,17 +1813,15 @@ def render_pending(session: SessionManager, storage: StorageProvider):
         away_safe = safe_html(row['away_team'])
         match_uid = row['match_uid']
 
-        conf_val = row.get('confidence_ou')
+        # Badge = confidence utama OU: R&D match baru, legacy match
+        # lama (skala warna sadar era, R&D realistis ~48-55%).
+        _rd_era = is_confidence_rd(row)
+        conf_val = main_confidence(row, 'ou')
         if conf_val is not None and not pd.isna(conf_val):
             conf_pct = conf_val * 100
-            if conf_pct >= 80:
-                bg = "#16a34a"; text_color = "white"
-            elif conf_pct >= 70:
-                bg = "#65a30d"; text_color = "white"
-            elif conf_pct >= 60:
-                bg = "#eab308"; text_color = "black"
-            else:
-                bg = "#334155"; text_color = "white"
+            bg = (confidence_badge_color(conf_val, _rd_era)
+                  if confidence_badge_color else "#334155")
+            text_color = "black" if bg == "#eab308" else "white"
             conf_badge = f"{conf_pct:.0f}%"
         else:
             bg = "#334155"; text_color = "white"
@@ -1827,7 +1863,9 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                         except (TypeError, ValueError):
                             _okey = None
                         _ou_counts = list(ou_wpl.get(_okey, [])) if _okey else []
-                        _mc = _safe_float(row.get('confidence_ou'))
+                        _mc = _safe_float(row.get('ou_prob_selected'))
+                        if _mc is None and not is_confidence_rd(row):
+                            _mc = _safe_float(row.get('confidence_ou'))
                         _ou_conf = (
                             shadow_confidence(_mc, *_ou_counts)
                             if shadow_confidence and _mc is not None
@@ -2132,7 +2170,7 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                         st.markdown(f"**Rekomendasi:** :{'green' if res['recommendation'] != 'NO BET' else 'red'}[{res['recommendation']}]")
                         st.markdown(f"**EV Over:** {res['ev_over']:+.3f} | **EV Under:** {res['ev_under']:+.3f}")
                         st.markdown(f"**Kelly Over:** {res['kelly_over']:.1%} | **Kelly Under:** {res['kelly_under']:.1%}")
-                        st.markdown(f"**BTTS:** {res['btts_pred']} ({res['prob_btts_yes']:.1%} confidence {res['confidence_btts']:.1%})")
+                        st.markdown(f"**BTTS:** {res['btts_pred']} (Yes {res['prob_btts_yes']:.1%} / No {1 - res['prob_btts_yes']:.1%})")
 
                 # Lihat kartu prediksi lengkap — sama seperti tampilan awal
                 # saat upload 2 file (OU/AH/BTTS/CS + probabilitas + EV).
@@ -2586,19 +2624,30 @@ def ou_no_bet_text(row):
 
 
 def confidence_calibration_text(row, market):
-    """Confidence produksi vs shadow terkalibrasi; kosong tidak dikarang."""
+    """Confidence utama satu pasar; kosong tidak dikarang.
+
+    Match baru: hanya confidence R&D yang tampil (legacy tidak
+    ditampilkan). Match lama: label legacy + shadow terkalibrasi
+    apa adanya agar era tidak tercampur.
+    """
     market = str(market or '').strip().lower()
     if market not in ('ah', 'ou'):
         return ''
+    label = market.upper()
+    if is_confidence_rd(row):
+        rd = main_confidence(row, market)
+        if rd is None:
+            return f"Confidence {label} (R&D): -"
+        return (f"Confidence {label} (R&D): {rd:.0%} "
+                f"(blend pasar 80% + model 20%, disusutkan ke 50%)")
     production = _safe_float(row.get(f'cc_{market}_confidence_production'))
     shadow = _safe_float(row.get(f'cc_{market}_confidence_shadow'))
     if production is None and shadow is None:
         return ''
-    label = market.upper()
     production_txt = f"{production:.0%}" if production is not None else '-'
     shadow_txt = f"{shadow:.0%}" if shadow is not None else '-'
-    return (f"Confidence {label}: produksi {production_txt} · "
-            f"shadow terkalibrasi {shadow_txt} (shadow, tidak memengaruhi taruhan)")
+    return (f"Confidence {label} (legacy): {production_txt} · "
+            f"shadow terkalibrasi {shadow_txt}")
 
 
 def _confidence_pending_fallback(pending_df):
@@ -2764,8 +2813,13 @@ def ah_confidence_text(row, side):
         if ev is not None and odds is not None and odds > 1:
             model_prob = min(max((ev + 1.0) / odds, 0.0), 1.0)
     parts = []
-    if model_prob is not None:
-        parts.append(f"Conf AH: {model_prob:.0%}")
+    if is_confidence_rd(row):
+        rd = main_confidence(row, 'ah')
+        parts.append(
+            f"Conf AH (R&D): {rd:.0%}" if rd is not None
+            else "Conf AH (R&D): -")
+    elif model_prob is not None:
+        parts.append(f"Conf AH (legacy): {model_prob:.0%}")
     conf_segment = _safe_float(row.get('ah_conf_segment'))
     if conf_segment is not None:
         parts.append(f"Conf segmen AH: {conf_segment:.0%}")
@@ -3071,13 +3125,18 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
                 away_goals = int(row.get('away_goals', 0) or 0)
                 score = f"{home_goals}-{away_goals}"
 
-                conf_ou = row.get('confidence_ou')
-                conf_btts = row.get('confidence_btts')
                 conf_parts = []
-                if conf_ou is not None and not pd.isna(conf_ou):
-                    conf_parts.append(f"Conf OU: {float(conf_ou) * 100:.0f}%")
-                if conf_btts is not None and not pd.isna(conf_btts):
-                    conf_parts.append(f"Conf BTTS: {float(conf_btts) * 100:.0f}%")
+                _conf_ou = main_confidence(row, 'ou')
+                if _conf_ou is not None:
+                    _era = "R&D" if is_confidence_rd(row) else "legacy"
+                    conf_parts.append(
+                        f"Conf OU ({_era}): {_conf_ou * 100:.0f}%")
+                if not is_confidence_rd(row):
+                    conf_btts = row.get('confidence_btts')
+                    if conf_btts is not None and not pd.isna(conf_btts):
+                        conf_parts.append(
+                            f"Conf BTTS (legacy): "
+                            f"{float(conf_btts) * 100:.0f}%")
                 confidence_text = " | ".join(conf_parts)
                 if confidence_text:
                     confidence_text += " | "
@@ -4057,7 +4116,7 @@ def render_ou_parlay(session: SessionManager, storage: StorageProvider):
         "parlay: hanya parlay 3, 4, dan 5 leg nested yang dinilai "
         "terpisah (tidak ada parlay 2 leg). Freeze tiap jam UTC dari "
         "snapshot exact Save Pending sebelum kickoff, pool kickoff "
-        ">30 menit-3,5 jam, confidence shadow >=52% (blend pasar 80% + "
+        ">30 menit-3,5 jam, confidence R&D >=52% (blend pasar 80% + "
         "model 20% disusutkan ke 50%; legacy confidence tidak dipakai), "
         "EV shadow exact >0%, odds 1,70-2,10, garis 2,00-3,50, ranking "
         "EV lalu confidence, maksimum satu leg per liga, leg tidak "
@@ -4164,7 +4223,7 @@ def render_ou_parlay(session: SessionManager, storage: StorageProvider):
                     f"{ou_parlay_eval.get('incomplete_n', 0)} incomplete · "
                     f"{ou_parlay_eval.get('after_kickoff_n', 0)} "
                     "after_kickoff/late. Freeze tiap jam UTC, pool "
-                    "kickoff >30 menit-3,5 jam, confidence shadow "
+                    "kickoff >30 menit-3,5 jam, confidence R&D "
                     ">=52%, EV shadow exact >0%, odds 1,70-2,10, "
                     "garis 2,00-3,50, ranking EV lalu confidence, "
                     "maksimum satu leg per liga, leg tidak dipakai "
@@ -4204,7 +4263,7 @@ def render_ou_parlay(session: SessionManager, storage: StorageProvider):
                                 f"{_leg.get('side')} {_leg.get('line'):g}"
                                 if _leg.get("line") is not None else "-"),
                             "Odds": _leg.get("odds"),
-                            "Confidence shadow": _leg.get("confidence_shadow"),
+                            "Confidence R&D": _leg.get("confidence_shadow"),
                             "EV shadow": _leg.get("ev_shadow"),
                             "Conf segmen": _leg.get("conf_segment"),
                             "Seg n": _leg.get("segment_n"),
@@ -4445,8 +4504,9 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         f"{roi:+.1%}" if roi is not None else
                         f"Rekomendasi shadow {label}: belum ada taruhan.")
 
-        # Kalibrasi confidence shadow AH/OU terpisah (prospektif).
-        st.markdown("**Kalibrasi Confidence Shadow (AH dan OU terpisah)**")
+        # Confidence R&D AH/OU terpisah (prospektif); legacy hanya
+        # stratum pembanding internal evaluator.
+        st.markdown("**Confidence R&D (AH dan OU terpisah)**")
         try:
             pending_cc = storage.load_dataframe(ResourceRegistry.PENDING)
         except Exception:
@@ -4470,15 +4530,15 @@ def render_learning(session: SessionManager, storage: StorageProvider):
             for market in ("ah", "ou"))
         if not cc_total:
             st.info(
-                "Belum ada snapshot kalibrasi confidence shadow. "
+                "Belum ada snapshot confidence R&D. "
                 "Snapshot mulai tersimpan pada Save Pending berikutnya; "
-                "shadow tidak memengaruhi taruhan.")
+                "confidence tidak memengaruhi taruhan.")
         else:
             variant_labels = {
                 "model_raw": "Model mentah",
                 "market": "Pasar de-vig",
                 "blend80_20": "Blend pasar 80/model 20",
-                "shadow": "Confidence shadow terkalibrasi",
+                "shadow": "Confidence R&D",
             }
             for market in ("ou", "ah"):
                 market_eval = cc_eval.get(market, {})
@@ -4511,7 +4571,6 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                             side_line = f"{entry.get('side')} {entry['line']:.2f}"
                         else:
                             side_line = entry.get("side")
-                        production = entry.get("confidence_production")
                         shadow = entry.get("confidence_shadow")
                         stake = entry.get("stake")
                         pending_rows.append({
@@ -4519,10 +4578,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                             "Kickoff": entry.get("kickoff_time"),
                             "Status": entry.get("status"),
                             "Sisi/garis": side_line,
-                            "Confidence produksi": (
-                                f"{production:.0%}" if production is not None
-                                else "-"),
-                            "Confidence shadow": (
+                            "Confidence R&D": (
                                 f"{shadow:.0%}" if shadow is not None else "-"),
                             "Stake": (
                                 f"Rp{stake:,.0f}" if stake is not None else "-"),
@@ -4552,7 +4608,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                     .get("shadow", {}).get("bins", []))
                 if shadow_bins:
                     st.caption(
-                        f"Calibration bins confidence shadow {market.upper()}: "
+                        f"Calibration bins confidence R&D {market.upper()}: "
                         "mean confidence harus mendekati akurasi fraksional.")
                     st.dataframe(pd.DataFrame([{
                         "Bin": b.get("label"),
@@ -4564,7 +4620,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                 "Snapshot Pending hanya dihitung sebagai menunggu settlement. "
                 "Outcome garis kuarter fraksional (half win 0,75, push 0,5, "
                 "half lose 0,25). Promosi hanya setelah sampel prospektif "
-                "cukup dan shadow mengalahkan pasar/blend pada Brier, "
+                "cukup dan R&D mengalahkan pasar/blend pada Brier, "
                 "log-loss, bins/ECE, ROI flat, dan CLV.")
 
         # Opposite AH shadow prospektif (definisi dibekukan 2026-12-13).
@@ -4800,7 +4856,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
         if evaluate_conf_segment_forward is None:
             st.info(
                 "Modul evaluator forward conf segmen belum tersedia pada "
-                "deploy ini. Keputusan dan confidence produksi tidak berubah.")
+                "deploy ini. Keputusan dan confidence R&D tidak berubah.")
         else:
             # pending_cc/dataset_cc kini hanya dimuat di blok shadow
             # lazy di atas; muat sendiri bila blok itu tertutup.
@@ -4967,7 +5023,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "hanya dari match settle. Promosi hanya bila conf "
                         "segmen mengalahkan pasar secara prospektif pada "
                         "sampel cukup lintas pekan/liga; shadow tidak "
-                        "mengubah keputusan, stake, atau confidence produksi.")
+                        "mengubah keputusan, stake, atau confidence R&D.")
 
 
 def render_database(session: SessionManager, storage: StorageProvider):
@@ -5408,6 +5464,11 @@ def main():
                             prediction_payload = ps.prediction_result or {}
                             serialized = serialize_prediction(prediction_payload)
                             row.update(serialized)
+                            # Confidence utama match baru = R&D;
+                            # confidence_ou legacy dari serialize
+                            # ditimpa, confidence_btts dikosongkan.
+                            if apply_confidence_rd_to_row is not None:
+                                apply_confidence_rd_to_row(row, summary)
                             # PPG dari file unggahan (opsional)
                             if 'home_ppg_all' in session.uploaded_df.columns:
                                 row['home_ppg_all'] = session.uploaded_df.iloc[0].get('home_ppg_all')
