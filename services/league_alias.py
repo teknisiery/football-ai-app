@@ -213,3 +213,36 @@ def canonicalize_league_columns(df, code_column="league_code",
             canonical_league_name(code, name) or name
             for code, name in zip(codes, out[name_column])]
     return out
+
+
+def league_search_terms(code=None, name=None) -> list:
+    """Semua istilah pencarian satu liga: kanonis + alias + kode.
+
+    Baris lama alias (90003 "I Liga") dan baris kanonis (229
+    "Poland 1. Liga") harus sama-sama ketemu dicari dengan nama
+    mana pun, tanpa mengubah data tersimpan. Istilah ternormalisasi
+    (tanpa tanda baca) ikut disertakan agar "Poland 1 Liga" dan
+    "Poland 1. Liga" sama-sama cocok.
+    """
+    terms = []
+
+    def _add(term):
+        text = str(term or "").strip()
+        if text and text.lower() not in [t.lower() for t in terms]:
+            terms.append(text)
+
+    canonical = canonical_league_code(code)
+    if canonical is None:
+        canonical = _LEAGUE_NAME_ALIASES.get(_norm_name(name))
+    _add(canonical_league_name(code, name))
+    _add(name)
+    if canonical in CANONICAL_LEAGUE_NAMES:
+        _add(CANONICAL_LEAGUE_NAMES[canonical])
+        for alias_name, target in _LEAGUE_NAME_ALIASES.items():
+            if target == canonical:
+                _add(alias_name)
+        for equiv in equivalent_league_codes(canonical):
+            _add(str(equiv))
+    for term in list(terms):
+        _add(_norm_name(term))
+    return terms

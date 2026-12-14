@@ -95,3 +95,39 @@ def test_profit_by_league_merges_alias(monkeypatch, tmp_path):
     assert list(result) == ["Poland 1. Liga"]
     assert result["Poland 1. Liga"]["summary"]["total_bets"] == 2
     assert history["league_code"].tolist() == [90003, 229]
+
+
+def test_excel_search_alias_and_canonical_one_group():
+    """Kasus Ery 14 Des: Poland 1. Liga 0, I Liga 12 settle,
+    1. Liga 1 pending. Pencarian nama mana pun harus menemukan
+    alias + kanonis sebagai satu grup, data lama tidak diubah."""
+    from services.excel_table import build_excel_table_with_metadata
+    from services.loading_optimizations import filter_excel_table
+    history = pd.DataFrame([
+        {"home_team": f"Home{i}", "away_team": "Away",
+         "league_code": 90003.0, "league_name": "I Liga",
+         "kickoff_time": "2026-12-10 19:00"} for i in range(12)])
+    pending = pd.DataFrame([
+        {"home_team": "Next", "away_team": "Team",
+         "league_code": 229, "league_name": "Poland 1. Liga",
+         "kickoff_time": "2026-12-15 19:00"}])
+    table = build_excel_table_with_metadata(pending, history)
+    for query in ("Poland 1. Liga", "Poland 1 Liga", "I Liga",
+                  "1. Liga", "90003", "229"):
+        found = filter_excel_table(table, "Semua", query, None)
+        assert len(found) == 13, query
+        assert int((found["_status"] == "Settle").sum()) == 12, query
+        assert int((found["_status"] == "Pending").sum()) == 1, query
+    assert history["league_code"].tolist() == [90003.0] * 12
+    assert history["league_name"].tolist() == ["I Liga"] * 12
+
+
+def test_app_hist_loaded_defensively_in_lazy_evaluators():
+    """Evaluator Forward Conf Segmen tidak boleh error local
+    variable 'hist' bila blok evaluator lazy lain tertutup."""
+    import pathlib
+    source = pathlib.Path("app.py").read_text()
+    assert source.count(
+        "if 'hist' not in locals() or not isinstance(hist, pd.DataFrame):"
+    ) >= 2
+    assert '"excel_table_alias_v2"' in source

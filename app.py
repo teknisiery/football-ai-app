@@ -3287,6 +3287,7 @@ def render_excel_table(session: SessionManager, storage: StorageProvider):
 
     _excel_cols = [
         "match_uid", "kickoff_time", "home_team", "away_team", "league_name",
+        "league_code",
         "prediction", "recommendation", "current_ou", "current_over_odds",
         "current_under_odds", "stake", "prediction_ah", "ah_display_line",
         "ah_line", "ah_selected_odds", "stake_ah", "home_ht_goals",
@@ -3294,7 +3295,7 @@ def render_excel_table(session: SessionManager, storage: StorageProvider):
         "profit_ah", "result_ou", "result_ah", "settlement_time",
         "ou_no_bet_direction", "ah_model_side"]
     table = _cached_by_data(
-        "excel_table",
+        "excel_table_alias_v2",
         [(pending_df, _excel_cols), (history_df, _excel_cols)],
         lambda: build_excel_table_with_metadata(pending_df, history_df))
     if table.empty:
@@ -5254,6 +5255,13 @@ def render_learning(session: SessionManager, storage: StorageProvider):
     # evaluator + fingerprint sekaligus (crash Oh no 2026-12-13).
     if st.checkbox("Tampilkan Evaluator Shadow Learning (berat)",
                    value=False, key="show_shadow_evaluators"):
+        # hist hanya dimuat blok evaluator model di atas; muat sendiri
+        # bila blok itu tertutup (error local variable 'hist').
+        if 'hist' not in locals() or not isinstance(hist, pd.DataFrame):
+            try:
+                hist = storage.load_dataframe(ResourceRegistry.HISTORY)
+            except Exception:
+                hist = pd.DataFrame()
         st.markdown("**Registri Shadow (tata kelola)**")
         st.caption(
             "Metrik utama semua shadow: selisih Brier fraksional "
@@ -5864,8 +5872,14 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                 "Modul evaluator forward conf segmen belum tersedia pada "
                 "deploy ini. Keputusan dan confidence R&D tidak berubah.")
         else:
-            # pending_cc/dataset_cc kini hanya dimuat di blok shadow
-            # lazy di atas; muat sendiri bila blok itu tertutup.
+            # hist/pending_cc/dataset_cc kini hanya dimuat di blok
+            # lazy di atas; muat sendiri bila blok itu tertutup
+            # (error local variable 'hist' bila evaluator lain tertutup).
+            if 'hist' not in locals() or not isinstance(hist, pd.DataFrame):
+                try:
+                    hist = storage.load_dataframe(ResourceRegistry.HISTORY)
+                except Exception:
+                    hist = pd.DataFrame()
             if 'pending_cc' not in locals():
                 try:
                     pending_cc = storage.load_dataframe(ResourceRegistry.PENDING)

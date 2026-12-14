@@ -12,7 +12,8 @@ import pandas as pd
 from services.ah_decision import display_ah_line, settle_ah
 from services.nobet_accuracy import ah_nobet, ah_top_pick, ou_nobet
 from services.profit_calculator import ProfitCalculator
-from services.league_alias import canonical_league_name, league_row_key
+from services.league_alias import (
+    canonical_league_name, league_row_key, league_search_terms)
 
 
 EXCEL_TABLE_COLUMNS = [
@@ -380,8 +381,14 @@ def _row_to_excel(row: dict, status: str) -> dict:
         "_status": status,
         "_league": league,
         "_kickoff_dt": kickoff,
+        # Pencarian liga satu grup alias+kanonis: nama kanonis, nama
+        # asli baris lama, dan kedua kode sama-sama bisa dicari.
         "_search": " ".join(
-            part for part in (match, league, tips_ou, tips_ah) if part
+            part for part in (
+                [match, league, tips_ou, tips_ah]
+                + league_search_terms(
+                    row.get("league_code"), row.get("league_name")))
+            if part
         ).lower(),
         "_identity": _identity(row, kickoff),
     }
