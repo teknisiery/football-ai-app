@@ -7,8 +7,22 @@ tidak mengarang provenance.
 from __future__ import annotations
 
 import math
+import re
 from datetime import datetime, timedelta, timezone
 
+OU_OPEN_COLUMNS = [
+    "ou_open_line", "ou_open_over_odds", "ou_open_under_odds",
+    "ou_open_record_at_raw", "ou_open_timezone_offset_minutes",
+    "ou_open_timezone_verified", "ou_open_record_at_utc",
+    "ou_open_source", "ou_open_bookmaker", "ou_open_bookmaker_cid",
+    "ou_open_record_id",
+]
+OU_CLOSING_PROVENANCE_COLUMNS = [
+    "close_ou_record_at_raw", "close_ou_timezone_offset_minutes",
+    "close_ou_timezone_verified", "close_ou_record_at_utc",
+    "close_ou_source", "close_ou_bookmaker",
+    "close_ou_bookmaker_cid", "close_ou_record_id",
+]
 PROVENANCE_COLUMNS = [
     "prediction_after_kickoff",
     "odds_source", "odds_bookmaker", "odds_snapshot_at",
@@ -16,7 +30,7 @@ PROVENANCE_COLUMNS = [
     "league_stats_source", "league_stats_status",
     "league_stats_snapshot_at", "league_stats_total_matches",
     "league_stats_avg_goals",
-]
+] + OU_OPEN_COLUMNS
 
 CLOSING_COLUMNS = [
     "close_ou_line", "close_over_odds", "close_under_odds",
@@ -26,7 +40,7 @@ CLOSING_COLUMNS = [
     "close_1x2_home_odds", "close_1x2_draw_odds", "close_1x2_away_odds",
     "close_1x2_record_at", "clv_1x2",
     "closing_source",
-]
+] + OU_CLOSING_PROVENANCE_COLUMNS
 
 
 def _clean(value):
@@ -65,6 +79,181 @@ def _kickoff_utc(value):
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone(timedelta(hours=7)))
     return parsed.astimezone(timezone.utc)
+
+
+def _first(row, keys):
+    for key in keys:
+        value = _clean((row or {}).get(key))
+        if value is not None:
+            return value
+    return None
+
+
+def _bool(value):
+    if isinstance(value, bool):
+        return value
+    text = _clean(value)
+    if text is None:
+        return None
+    lowered = text.lower()
+    if lowered in ("true", "1", "yes", "ya", "verified"):
+        return True
+    if lowered in ("false", "0", "no", "tidak", "unverified"):
+        return False
+    return None
+
+
+def parse_timezone_offset_minutes(value):
+    """Offset eksplisit -> menit. Angka polos hanya dari kolom *_minutes.
+
+    String menerima UTC+6, +06:00, +0600, +6. Nilai di luar -12..+14 jam
+    ditolak agar offset tidak dikarang dari teks ambigu.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        minutes = int(value) if float(value).is_integer() else None
+        return minutes if minutes is not None and -720 <= minutes <= 840 else None
+    text = _clean(value)
+    if text is None:
+        return None
+    if re.fullmatch(r"[+-]?\d+", text):
+        minutes = int(text)
+        return minutes if -720 <= minutes <= 840 else None
+    match = re.fullmatch(
+        r"(?:UTC|GMT)?\s*([+-])(\d{1,2})(?::?(\d{2}))?", text, re.I)
+    if not match:
+        return None
+    sign = 1 if match.group(1) == "+" else -1
+    minutes = sign * (int(match.group(2)) * 60 + int(match.group(3) or 0))
+    return minutes if -720 <= minutes <= 840 else None
+
+
+def normalize_record_time(raw_value, offset_value=None,
+                          offset_is_minutes=True):
+    """Raw timestamp + offset terverifikasi -> (raw, offset_menit, UTC ISO).
+
+    Timestamp berzona pada raw dipakai apa adanya dan offsetnya diturunkan.
+    Timestamp naive hanya dikonversi bila offset eksplisit tersedia; tanpa
+    offset, UTC kosong (tidak mengasumsikan WIB/UTC).
+    """
+    raw = _clean(raw_value)
+    if raw is None:
+        return None, None, None
+    parsed = None
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            parsed = datetime.strptime(raw, fmt)
+            break
+        except ValueError:
+            continue
+    if parsed is None:
+        try:
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return raw, None, None
+    if parsed.tzinfo is not None:
+        offset = int(parsed.utcoffset().total_seconds() // 60)
+        return raw, offset, parsed.astimezone(timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ")
+    if offset_is_minutes:
+        offset = parse_timezone_offset_minutes(offset_value)
+    else:
+        hours = _num(offset_value)
+        offset = int(hours * 60) if hours is not None and -12 <= hours <= 14 else None
+    if offset is None:
+        return raw, None, None
+    parsed = parsed.replace(tzinfo=timezone(timedelta(minutes=offset)))
+    return raw, offset, parsed.astimezone(timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
+
+
+def _record_provenance(row, prefix, aliases):
+    raw = _first(row, aliases["raw"])
+    offset_raw = _first(row, aliases["offset_minutes"])
+    offset_is_minutes = True
+    if offset_raw is None:
+        offset_raw = _first(row, aliases["offset"])
+        offset_is_minutes = False
+    raw, offset, utc = normalize_record_time(
+        raw, offset_raw, offset_is_minutes=offset_is_minutes)
+    verified = _bool(_first(row, aliases["verified"]))
+    if verified is None and offset is not None:
+        # Offset eksplisit dari pipeline/form adalah bukti yang dicatat;
+        # raw naive tanpa offset tetap tidak terverifikasi.
+        verified = True
+    return {
+        f"{prefix}_record_at_raw": raw,
+        f"{prefix}_timezone_offset_minutes": offset,
+        f"{prefix}_timezone_verified": verified,
+        f"{prefix}_record_at_utc": utc,
+        f"{prefix}_source": _first(row, aliases["source"]),
+        f"{prefix}_bookmaker": _first(row, aliases["bookmaker"]),
+        f"{prefix}_bookmaker_cid": _first(row, aliases["cid"]),
+        f"{prefix}_record_id": _first(row, aliases["record_id"]),
+    }
+
+
+def build_ou_open_provenance(row) -> dict:
+    """Open OU exact dari CSV/Save Pending; kosong tidak dikarang."""
+    row = row or {}
+    out = _record_provenance(row, "ou_open", {
+        "raw": ("ou_open_record_at_raw", "ou_open_record_at",
+                "ou_open_snapshot_at", "open_ou_record_at",
+                "open_odds_snapshot_at", "odds_open_snapshot_at"),
+        "offset_minutes": ("ou_open_timezone_offset_minutes",
+                           "open_ou_timezone_offset_minutes"),
+        "offset": ("ou_open_timezone_offset", "open_ou_timezone_offset",
+                   "ou_open_utc_offset"),
+        "verified": ("ou_open_timezone_verified",),
+        "source": ("ou_open_source", "open_ou_source"),
+        "bookmaker": ("ou_open_bookmaker", "open_ou_bookmaker"),
+        "cid": ("ou_open_bookmaker_cid", "ou_open_cid", "open_ou_cid"),
+        "record_id": ("ou_open_record_id", "open_ou_record_id",
+                      "ou_open_goaloo_record_id"),
+    })
+    out.update({
+        "ou_open_line": _num(_first(row, (
+            "ou_open_line", "open_ou", "open_ou_line"))),
+        "ou_open_over_odds": _num(_first(row, (
+            "ou_open_over_odds", "open_over_odds"))),
+        "ou_open_under_odds": _num(_first(row, (
+            "ou_open_under_odds", "open_under_odds"))),
+    })
+    return {column: out.get(column) for column in OU_OPEN_COLUMNS}
+
+
+def build_ou_closing_provenance(row) -> dict:
+    """Closing OU raw/offset/UTC/cid/bookmaker/record id/source."""
+    row = row or {}
+    out = _record_provenance(row, "close_ou", {
+        "raw": ("close_ou_record_at_raw", "closing_ou_record_at_raw"),
+        "offset_minutes": ("close_ou_timezone_offset_minutes",
+                           "closing_ou_timezone_offset_minutes"),
+        "offset": ("close_ou_timezone_offset", "close_ou_utc_offset"),
+        "verified": ("close_ou_timezone_verified",),
+        "source": ("close_ou_source", "closing_ou_source"),
+        "bookmaker": ("close_ou_bookmaker", "closing_ou_bookmaker"),
+        "cid": ("close_ou_bookmaker_cid", "close_ou_cid"),
+        "record_id": ("close_ou_record_id", "closing_ou_record_id",
+                      "close_ou_goaloo_record_id"),
+    })
+    # Kompatibilitas: close_ou_record_at lama adalah UTC ISO. Bila raw
+    # baru kosong, turunkan raw=UTC lama dan offset 0 secara eksplisit;
+    # match lama tanpa field ini tetap kosong (tanpa backfill).
+    if out["close_ou_record_at_raw"] is None:
+        legacy = _clean(row.get("close_ou_record_at"))
+        if legacy is not None:
+            raw, offset, utc = normalize_record_time(legacy, 0)
+            if utc is not None:
+                out.update({
+                    "close_ou_record_at_raw": raw,
+                    "close_ou_timezone_offset_minutes": offset,
+                    "close_ou_timezone_verified": True,
+                    "close_ou_record_at_utc": utc,
+                })
+    return {column: out.get(column)
+            for column in OU_CLOSING_PROVENANCE_COLUMNS}
 
 
 def build_prediction_provenance(row, league_refresh_status=None,
@@ -107,4 +296,5 @@ def build_prediction_provenance(row, league_refresh_status=None,
         "league_stats_total_matches": (
             int(total_matches) if total_matches is not None else None),
         "league_stats_avg_goals": avg_goals,
+        **build_ou_open_provenance(row),
     }

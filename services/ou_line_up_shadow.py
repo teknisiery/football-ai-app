@@ -10,7 +10,7 @@ probabilitas model/R&D/pasar, EV, conf segmen exact bila tersedia.
 Metrik utama evaluator: selisih Brier fraksional berpasangan
 R&D vs pasar (pasar - R&D; positif = R&D lebih baik) pada kandidat
 settle. Gerbang sekunder ROI flat >0 dan CLV disesuaikan garis
-(close_quality valid 0-30 menit sebelum kickoff) >0. Minimum 200
+(close_quality valid 1-30 menit (exact_kickoff terpisah) sebelum kickoff) >0. Minimum 200
 kandidat settle lintas >=4 pekan sebelum promosi dipertimbangkan.
 Produksi OU/threshold/stake tidak dibaca sebagai perintah dan tidak
 diubah; rekomendasi/stake produksi hanya konteks audit.
@@ -53,6 +53,11 @@ OU_LINE_UP_COLUMNS = [
     "ou_line_up_conf_segment",
     "ou_line_up_odds_source", "ou_line_up_odds_bookmaker",
     "ou_line_up_open_snapshot_at_utc", "ou_line_up_open_snapshot_method",
+    "ou_line_up_open_record_at_raw",
+    "ou_line_up_open_timezone_offset_minutes",
+    "ou_line_up_open_timezone_verified", "ou_line_up_open_source",
+    "ou_line_up_open_bookmaker", "ou_line_up_open_bookmaker_cid",
+    "ou_line_up_open_record_id",
     "ou_line_up_current_snapshot_at_utc",
     "ou_line_up_current_snapshot_method",
     "ou_line_up_stake_hypothetical",
@@ -244,6 +249,13 @@ def compute_ou_line_up_shadow(summary, row=None, kickoff_time=None,
         or _text(summary.get("odds_source"))
     odds_bookmaker = _text(row.get("odds_bookmaker")) \
         or _text(summary.get("odds_bookmaker"))
+    open_source = _text(row.get("ou_open_source")) or odds_source
+    open_bookmaker = _text(row.get("ou_open_bookmaker")) or odds_bookmaker
+    open_cid = _text(row.get("ou_open_bookmaker_cid"))
+    open_record_id = _text(row.get("ou_open_record_id"))
+    open_raw_text = _text(row.get("ou_open_record_at_raw"))
+    open_offset = _num(row.get("ou_open_timezone_offset_minutes"))
+    open_verified = _bool(row.get("ou_open_timezone_verified"))
     current_raw, current_key = _first(row, (
         "odds_snapshot_at", "odds_snapshot_utc",
         "ou_current_snapshot_at", "current_odds_snapshot_at"))
@@ -252,10 +264,19 @@ def compute_ou_line_up_shadow(summary, row=None, kickoff_time=None,
             "odds_snapshot_at", "odds_snapshot_utc"))
     current_at = _parse_time(current_raw, naive_timezone=timezone.utc)
     open_raw, open_key = _first(row, (
+        "ou_open_record_at_utc", "ou_open_record_at_raw",
         "ou_open_snapshot_at", "open_odds_snapshot_at",
         "odds_open_snapshot_at", "open_snapshot_at"))
     if open_raw is not None:
-        open_at = _parse_time(open_raw, naive_timezone=timezone.utc)
+        if open_key == "ou_open_record_at_raw" and open_offset is not None:
+            open_at = _parse_time(
+                open_raw,
+                naive_timezone=timezone(timedelta(minutes=int(open_offset))))
+        elif open_key == "ou_open_record_at_raw":
+            # Raw naive tanpa offset tidak dikarang jadi UTC.
+            open_at = None
+        else:
+            open_at = _parse_time(open_raw, naive_timezone=timezone.utc)
         open_method = f"explicit:{open_key}"
     elif current_at is not None:
         open_at = current_at
@@ -336,6 +357,14 @@ def compute_ou_line_up_shadow(summary, row=None, kickoff_time=None,
         "ou_line_up_odds_bookmaker": odds_bookmaker,
         "ou_line_up_open_snapshot_at_utc": _iso_utc(open_at),
         "ou_line_up_open_snapshot_method": open_method,
+        "ou_line_up_open_record_at_raw": open_raw_text,
+        "ou_line_up_open_timezone_offset_minutes": (
+            int(open_offset) if open_offset is not None else None),
+        "ou_line_up_open_timezone_verified": open_verified,
+        "ou_line_up_open_source": open_source,
+        "ou_line_up_open_bookmaker": open_bookmaker,
+        "ou_line_up_open_bookmaker_cid": open_cid,
+        "ou_line_up_open_record_id": open_record_id,
         "ou_line_up_current_snapshot_at_utc": _iso_utc(current_at),
         "ou_line_up_current_snapshot_method": current_method,
         "ou_line_up_stake_hypothetical":
@@ -394,6 +423,8 @@ def _close_quality(kickoff_utc, record_at):
     minutes = (kickoff - record).total_seconds() / 60.0
     if minutes < 0:
         return "after_kickoff", minutes
+    if minutes == 0:
+        return "exact_kickoff", minutes
     if minutes <= 30:
         return "valid", minutes
     if minutes <= 60:
@@ -405,7 +436,7 @@ def _clv_adjusted(entry, row):
     """EV vs distribusi penutupan de-vig; hanya quality valid dihitung."""
     quality, minutes = _close_quality(
         entry.get("kickoff_utc") or row.get("kickoff_time"),
-        row.get("close_ou_record_at"))
+        row.get("close_ou_record_at_utc") or row.get("close_ou_record_at"))
     close_over = _odds(row.get("close_over_odds"))
     close_under = _odds(row.get("close_under_odds"))
     if quality != "valid" or not close_over or not close_under \

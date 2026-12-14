@@ -6,6 +6,7 @@ from services.settlement import SettlementEngine
 from services.resource_registry import ResourceRegistry
 from services.storage import StorageProvider, DatabaseManager
 from services.league_profile import update_league_profile
+from services.provenance import build_ou_closing_provenance
 from utils import normalize_kickoff, reorder_columns
 
 
@@ -68,12 +69,32 @@ class PendingService:
             else:
                 full_record[col] = value
         for col in ('close_ou_record_at', 'close_ah_record_at',
-                    'close_1x2_record_at', 'closing_source'):
+                    'close_1x2_record_at', 'closing_source',
+                    'close_ou_record_at_raw',
+                    'close_ou_timezone_offset_minutes',
+                    'close_ou_timezone_verified', 'close_ou_source',
+                    'close_ou_bookmaker', 'close_ou_bookmaker_cid',
+                    'close_ou_record_id'):
             if col in closing:
                 value = closing[col]
-                full_record[col] = (
-                    str(value).strip() if value is not None
-                    and str(value).strip() else None)
+                if isinstance(value, bool):
+                    full_record[col] = value
+                elif col == 'close_ou_timezone_offset_minutes':
+                    try:
+                        full_record[col] = int(float(value))
+                    except (TypeError, ValueError):
+                        full_record[col] = None
+                else:
+                    full_record[col] = (
+                        str(value).strip() if value is not None
+                        and str(value).strip() else None)
+        # Raw + offset terverifikasi -> UTC eksplisit. Tanpa offset,
+        # UTC tidak dikarang; close_ou_record_at lama tetap kompatibel.
+        _ou_close_prov = build_ou_closing_provenance(full_record)
+        full_record.update(_ou_close_prov)
+        if _ou_close_prov.get('close_ou_record_at_utc'):
+            full_record['close_ou_record_at'] = (
+                _ou_close_prov['close_ou_record_at_utc'])
 
         # Pastikan status VALIDATED terbawa ke history meskipun row_dict tidak mengirimkannya
         full_record['prediction_status'] = 'VALIDATED'
@@ -98,10 +119,7 @@ class PendingService:
         hist_record_df = pd.DataFrame([full_record])
         hist_record_df = reorder_columns(hist_record_df)
         hist = db.load_history()
-        # Concat guard: frame kosong/all-NA memicu FutureWarning dan
-        # salinan penuh; lewati frame kosong (hasil identik).
-        hist = (pd.concat([hist, hist_record_df], ignore_index=True)
-                if not hist.empty else hist_record_df.copy())
+        hist = pd.concat([hist, hist_record_df], ignore_index=True)
         db.save_history(hist)
 
         # Simpan ke dataset dengan goal
@@ -112,9 +130,7 @@ class PendingService:
         dataset_wg = db.load_dataset_with_goal()
         if not dataset_wg.empty and 'match_uid' in dataset_wg.columns:
             if full_record['match_uid'] not in dataset_wg['match_uid'].values:
-                dataset_wg = pd.concat(
-                    [f for f in (dataset_wg, dataset_record_df) if not f.empty],
-                    ignore_index=True)
+                dataset_wg = pd.concat([dataset_wg, dataset_record_df], ignore_index=True)
                 db.save_dataset_with_goal(dataset_wg)
         else:
             db.save_dataset_with_goal(dataset_record_df)

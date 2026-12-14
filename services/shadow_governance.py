@@ -10,7 +10,7 @@ keputusan probabilitas menyusut sebagai shadow.
   disusutkan sigmoid(0,75*logit) ke 50%, aturan beku EV shadow >2%.
 - CLV disesuaikan garis = EV taruhan terhadap distribusi penutupan
   tanpa margin (bukan hanya garis sama). close_quality valid hanya
-  record 0-30 menit sebelum kickoff; setelah kickoff dikeluarkan
+  record 1-30 menit sebelum kickoff; exact_kickoff dipisah; setelah kickoff dikeluarkan
   dari metrik utama; >60 menit sebelum kickoff ditandai stale.
 - Timestamp snapshot baru eksplisit UTC (akhiran Z). Migrasi skema
   bertahap dual-write; tidak ada cutover pada modul ini.
@@ -47,6 +47,9 @@ SHRUNK_DECISION_COLUMNS = [
 CLV_ADJUSTED_COLUMNS = [
     "clv_adj_ou", "clv_adj_ah", "close_quality_ou", "close_quality_ah",
     "close_ou_minutes_before_kickoff", "close_ah_minutes_before_kickoff",
+    "clv_same_line_ou", "clv_same_line_ah",
+    "clv_baseline_margin_ou", "clv_baseline_margin_ah",
+    "clv_adj_minus_baseline_ou", "clv_adj_minus_baseline_ah",
     "clv_adj_method",
 ]
 UTC_COLUMNS = [
@@ -387,7 +390,7 @@ def _profit_fractional(outcome, odds, stake):
 
 
 def close_quality(kickoff_time, record_at):
-    """(quality, minutes_before_kickoff). Valid 0-30m sebelum kickoff."""
+    """(quality, minutes_before_kickoff). Valid 1-30m sebelum kickoff; exact_kickoff terpisah."""
     kickoff = parse_time_utc(kickoff_time)
     record = parse_time_utc(record_at, naive_timezone=timezone.utc)
     if kickoff is None or record is None:
@@ -395,6 +398,8 @@ def close_quality(kickoff_time, record_at):
     minutes = (kickoff - record).total_seconds() / 60.0
     if minutes < 0:
         return "after_kickoff", minutes
+    if minutes == 0:
+        return "exact_kickoff", minutes
     if minutes <= 30:
         return "valid", minutes
     if minutes <= 60:
@@ -424,7 +429,7 @@ def clv_adjusted(row):
     out["clv_adj_method"] = "ev_vs_devig_closing_fractional"
     # OU
     quality, minutes = close_quality(
-        row.get("kickoff_time"), row.get("close_ou_record_at"))
+        row.get("kickoff_time"), row.get("close_ou_record_at_utc") or row.get("close_ou_record_at"))
     out["close_quality_ou"] = quality
     out["close_ou_minutes_before_kickoff"] = minutes
     side = str(row.get("ou_model_direction") or "").upper()
@@ -440,9 +445,33 @@ def clv_adjusted(row):
         # EV fraksional pendekatan: p*(odds-1) - (1-p), push diabaikan
         # pada distribusi penutupan de-vig dua arah.
         out["clv_adj_ou"] = p_close * (odds - 1.0) - (1.0 - p_close)
+    bet_line = _num(row.get("ou_model_line"))
+    if bet_line is None:
+        bet_line = _num(row.get("current_ou"))
+    close_line = _num(row.get("close_ou_line"))
+    close_selected = _num(row.get(
+        "close_over_odds" if side == "OVER" else "close_under_odds"))
+    if (bet_line is not None and close_line is not None
+            and abs(bet_line - close_line) < 1e-9
+            and odds and odds > 1 and close_selected and close_selected > 1):
+        out["clv_same_line_ou"] = odds / close_selected - 1.0
+    current_over = _num(row.get("ou_over_odds"))
+    if current_over is None:
+        current_over = _num(row.get("current_over_odds"))
+    current_under = _num(row.get("ou_under_odds"))
+    if current_under is None:
+        current_under = _num(row.get("current_under_odds"))
+    pc_over, pc_under = _devig_pair(current_over, current_under)
+    p_current = pc_over if side == "OVER" else pc_under if side == "UNDER" else None
+    if p_current is not None and odds and odds > 1:
+        out["clv_baseline_margin_ou"] = (
+            p_current * (odds - 1.0) - (1.0 - p_current))
+    if out["clv_adj_ou"] is not None and out["clv_baseline_margin_ou"] is not None:
+        out["clv_adj_minus_baseline_ou"] = (
+            out["clv_adj_ou"] - out["clv_baseline_margin_ou"])
     # AH
     quality, minutes = close_quality(
-        row.get("kickoff_time"), row.get("close_ah_record_at"))
+        row.get("kickoff_time"), row.get("close_ah_record_at_utc") or row.get("close_ah_record_at"))
     out["close_quality_ah"] = quality
     out["close_ah_minutes_before_kickoff"] = minutes
     side = str(row.get("prediction_ah") or "").upper()
@@ -454,6 +483,23 @@ def clv_adjusted(row):
     p_close = p_home if side == "HOME" else p_away if side == "AWAY" else None
     if p_close is not None and odds and odds > 1:
         out["clv_adj_ah"] = p_close * (odds - 1.0) - (1.0 - p_close)
+    bet_line = _num(row.get("ah_line"))
+    close_line = _num(row.get("close_ah_line_internal"))
+    close_selected = _num(row.get(
+        "close_ah_home_odds" if side == "HOME" else "close_ah_away_odds"))
+    if (bet_line is not None and close_line is not None
+            and abs(bet_line - close_line) < 1e-9
+            and odds and odds > 1 and close_selected and close_selected > 1):
+        out["clv_same_line_ah"] = odds / close_selected - 1.0
+    pc_home, pc_away = _devig_pair(
+        row.get("ah_home_odds"), row.get("ah_away_odds"))
+    p_current = pc_home if side == "HOME" else pc_away if side == "AWAY" else None
+    if p_current is not None and odds and odds > 1:
+        out["clv_baseline_margin_ah"] = (
+            p_current * (odds - 1.0) - (1.0 - p_current))
+    if out["clv_adj_ah"] is not None and out["clv_baseline_margin_ah"] is not None:
+        out["clv_adj_minus_baseline_ah"] = (
+            out["clv_adj_ah"] - out["clv_baseline_margin_ah"])
     return out
 
 
@@ -468,9 +514,9 @@ def utc_fields(row):
         "stats_snapshot_at_utc": iso_utc(
             row.get("stats_snapshot_at"), timezone.utc),
         "close_ou_record_at_utc": iso_utc(
-            row.get("close_ou_record_at"), timezone.utc),
+            row.get("close_ou_record_at_utc") or row.get("close_ou_record_at"), timezone.utc),
         "close_ah_record_at_utc": iso_utc(
-            row.get("close_ah_record_at"), timezone.utc),
+            row.get("close_ah_record_at_utc") or row.get("close_ah_record_at"), timezone.utc),
         "settlement_time_utc": iso_utc(
             row.get("settlement_time"), timezone.utc),
     }

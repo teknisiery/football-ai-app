@@ -99,11 +99,13 @@ try:
     from services.provenance import (
         CLOSING_COLUMNS,
         PROVENANCE_COLUMNS,
+        build_ou_closing_provenance,
         build_prediction_provenance,
     )
-except ImportError:  # redeploy sebagian
+except Exception:  # redeploy sebagian
     CLOSING_COLUMNS = []
     PROVENANCE_COLUMNS = []
+    build_ou_closing_provenance = None
     build_prediction_provenance = None
 try:
     from services.market_anchor_shadow import (
@@ -2198,6 +2200,16 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                 with c14: close_ou_record_at = st.text_input("Waktu record closing OU (UTC ISO)", value=str(row.get('close_ou_record_at') or ''), key=f"clout_{match_uid}")
                 with c15: close_ah_record_at = st.text_input("Waktu record closing AH (UTC ISO)", value=str(row.get('close_ah_record_at') or ''), key=f"claht_{match_uid}")
                 with c16: close_1x2_record_at = st.text_input("Waktu record closing 1X2 (UTC ISO)", value=str(row.get('close_1x2_record_at') or ''), key=f"cl1t_{match_uid}")
+                st.caption("Provenance closing OU: raw timestamp + offset zona terverifikasi dikonversi ke UTC eksplisit; kosong tidak dikarang.")
+                c17,c18,c19 = st.columns(3)
+                with c17: close_ou_record_at_raw = st.text_input("Raw timestamp closing OU", value=str(row.get('close_ou_record_at_raw') or ''), key=f"clouraw_{match_uid}")
+                with c18: close_ou_timezone_offset = st.text_input("Offset zona closing OU (menit, mis. 360)", value=str(row.get('close_ou_timezone_offset_minutes') or ''), key=f"clouoff_{match_uid}")
+                with c19: close_ou_timezone_verified = st.checkbox("Offset zona closing OU terverifikasi", value=bool(row.get('close_ou_timezone_verified')), key=f"clouver_{match_uid}")
+                c20,c21,c22 = st.columns(3)
+                with c20: close_ou_source = st.text_input("Source closing OU", value=str(row.get('close_ou_source') or ''), key=f"clousrc_{match_uid}")
+                with c21: close_ou_bookmaker = st.text_input("Bookmaker closing OU", value=str(row.get('close_ou_bookmaker') or ''), key=f"cloubm_{match_uid}")
+                with c22: close_ou_bookmaker_cid = st.text_input("CID bookmaker closing OU", value=str(row.get('close_ou_bookmaker_cid') or ''), key=f"cloucid_{match_uid}")
+                close_ou_record_id = st.text_input("Record ID closing OU", value=str(row.get('close_ou_record_id') or ''), key=f"clourid_{match_uid}")
 
                 processing_key = f"processing_{match_uid}"
                 if processing_key not in st.session_state:
@@ -2243,6 +2255,13 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                                     'close_ou_record_at': close_ou_record_at,
                                     'close_ah_record_at': close_ah_record_at,
                                     'close_1x2_record_at': close_1x2_record_at,
+                                    'close_ou_record_at_raw': close_ou_record_at_raw,
+                                    'close_ou_timezone_offset_minutes': close_ou_timezone_offset,
+                                    'close_ou_timezone_verified': close_ou_timezone_verified,
+                                    'close_ou_source': close_ou_source,
+                                    'close_ou_bookmaker': close_ou_bookmaker,
+                                    'close_ou_bookmaker_cid': close_ou_bookmaker_cid,
+                                    'close_ou_record_id': close_ou_record_id,
                                 },
                             )
                             if success:
@@ -4354,6 +4373,44 @@ def render_history(session: SessionManager, storage: StorageProvider):
                     "Waktu record closing 1X2 (UTC ISO)",
                     value=_close.get('close_1x2_record_at') or '',
                     key=f"corr_cl1t_{key_suffix}")
+            st.caption("Provenance closing OU: raw timestamp + offset zona terverifikasi dikonversi ke UTC eksplisit; kosong tidak dikarang.")
+            cc13, cc14, cc15 = st.columns(3)
+            with cc13:
+                corr_close_ou_raw = st.text_input(
+                    "Raw timestamp closing OU",
+                    value=_close.get('close_ou_record_at_raw') or '',
+                    key=f"corr_clouraw_{key_suffix}")
+            with cc14:
+                corr_close_ou_offset = st.text_input(
+                    "Offset zona closing OU (menit, mis. 360)",
+                    value=str(_close.get(
+                        'close_ou_timezone_offset_minutes') or ''),
+                    key=f"corr_clouoff_{key_suffix}")
+            with cc15:
+                corr_close_ou_verified = st.checkbox(
+                    "Offset zona closing OU terverifikasi",
+                    value=bool(_close.get('close_ou_timezone_verified')),
+                    key=f"corr_clouver_{key_suffix}")
+            cc16, cc17, cc18 = st.columns(3)
+            with cc16:
+                corr_close_ou_source = st.text_input(
+                    "Source closing OU",
+                    value=_close.get('close_ou_source') or '',
+                    key=f"corr_clousrc_{key_suffix}")
+            with cc17:
+                corr_close_ou_bookmaker = st.text_input(
+                    "Bookmaker closing OU",
+                    value=_close.get('close_ou_bookmaker') or '',
+                    key=f"corr_cloubm_{key_suffix}")
+            with cc18:
+                corr_close_ou_cid = st.text_input(
+                    "CID bookmaker closing OU",
+                    value=_close.get('close_ou_bookmaker_cid') or '',
+                    key=f"corr_cloucid_{key_suffix}")
+            corr_close_ou_record_id = st.text_input(
+                "Record ID closing OU",
+                value=_close.get('close_ou_record_id') or '',
+                key=f"corr_clourid_{key_suffix}")
 
             if st.button("💾 Simpan Koreksi Skor & Closing Odds",
                          key=f"corr_save_{key_suffix}"):
@@ -4388,6 +4445,13 @@ def render_history(session: SessionManager, storage: StorageProvider):
                             corr_close_1x2_away),
                         'close_1x2_record_at': corr_close_1x2_record,
                         'closing_source': corr_closing_source,
+                        'close_ou_record_at_raw': corr_close_ou_raw,
+                        'close_ou_timezone_offset_minutes': corr_close_ou_offset,
+                        'close_ou_timezone_verified': corr_close_ou_verified,
+                        'close_ou_source': corr_close_ou_source,
+                        'close_ou_bookmaker': corr_close_ou_bookmaker,
+                        'close_ou_bookmaker_cid': corr_close_ou_cid,
+                        'close_ou_record_id': corr_close_ou_record_id,
                     }
                     summary = correct_settled_score(
                         storage, str(selected_uid),
@@ -4852,30 +4916,67 @@ def render_learning(session: SessionManager, storage: StorageProvider):
         if clv_adjusted is not None:
             _adj_rows = []
             for _market, _label in (("ou", "OU"), ("ah", "AH")):
-                _vals, _qualities = [], {}
+                _vals, _same, _base, _diff = [], [], [], []
+                _qualities = {}
+                _active_n = _active_valid_n = 0
                 for _, _row in hist.iterrows():
-                    _adj = clv_adjusted(_row.to_dict())
+                    _rowd = _row.to_dict()
+                    _adj = clv_adjusted(_rowd)
                     _q = _adj.get(f"close_quality_{_market}")
                     _qualities[_q] = _qualities.get(_q, 0) + 1
-                    # Metrik utama hanya close valid 0-30m sebelum
-                    # kickoff; setelah kickoff/stale dikeluarkan.
-                    if _q == "valid" and _adj.get(
-                            f"clv_adj_{_market}") is not None:
-                        _vals.append(_adj[f"clv_adj_{_market}"])
+                    if _market == "ou":
+                        try:
+                            _stake = float(_rowd.get("stake") or 0)
+                        except (TypeError, ValueError):
+                            _stake = 0.0
+                        _rec = str(_rowd.get("recommendation") or "")
+                        if _stake > 0 and "TARUHAN" in _rec.upper():
+                            _active_n += 1
+                            if _q == "valid":
+                                _active_valid_n += 1
+                    # Metrik utama hanya close valid 1-30m sebelum
+                    # kickoff; exact_kickoff stratum sensitivitas
+                    # terpisah, setelah kickoff/stale dikeluarkan.
+                    if _q == "valid":
+                        if _adj.get(f"clv_adj_{_market}") is not None:
+                            _vals.append(_adj[f"clv_adj_{_market}"])
+                        if _adj.get(f"clv_same_line_{_market}") is not None:
+                            _same.append(_adj[f"clv_same_line_{_market}"])
+                        if _adj.get(
+                                f"clv_baseline_margin_{_market}") is not None:
+                            _base.append(
+                                _adj[f"clv_baseline_margin_{_market}"])
+                        if _adj.get(
+                                f"clv_adj_minus_baseline_{_market}") is not None:
+                            _diff.append(
+                                _adj[f"clv_adj_minus_baseline_{_market}"])
+                def _mean(values):
+                    return float(sum(values) / len(values)) if values else None
                 _adj_rows.append({
                     "Pasar": _label,
+                    "CLV same-line n (valid)": len(_same),
+                    "CLV same-line": _mean(_same),
                     "CLV disesuaikan garis n (valid)": len(_vals),
-                    "Rata-rata EV vs penutupan": (
-                        float(sum(_vals) / len(_vals)) if _vals else None),
+                    "CLV disesuaikan garis": _mean(_vals),
+                    "Baseline margin n": len(_base),
+                    "Baseline margin": _mean(_base),
+                    "CLV adj - baseline": _mean(_diff),
                     "close_quality": str(_qualities),
+                    "Target closing valid AKTIF OU": (
+                        f"{_active_valid_n}/{_active_n} "
+                        f"({(_active_valid_n / _active_n):.1%})"
+                        if _market == "ou" and _active_n else None),
                 })
-            st.markdown("**CLV Disesuaikan Garis + close_quality**")
+            st.markdown(
+                "**CLV Same-Line + Disesuaikan Garis + Baseline Margin**")
             st.dataframe(pd.DataFrame(_adj_rows), hide_index=True)
             st.caption(
-                "EV taruhan terhadap distribusi penutupan tanpa margin. "
-                "Valid hanya record 0-30 menit sebelum kickoff; "
-                "setelah kickoff dikeluarkan dari metrik utama; "
-                ">60 menit ditandai stale_gt_60m.")
+                "Ketiga CLV ditampilkan bersama agar tidak memilih yang "
+                "terlihat terbaik. Valid hanya record 1-30 menit sebelum "
+                "kickoff; exact_kickoff dipisah sebagai stratum "
+                "sensitivitas dan tidak masuk metrik utama; setelah "
+                "kickoff dikeluarkan; >60 menit stale_gt_60m. Target "
+                "pipeline: closing valid untuk semua AKTIF OU.")
 
     # Shadow market_anchor: dinilai prospektif dari snapshot Save Pending.
     # Lazy: evaluator shadow berat (market anchor, confidence, opposite,
@@ -6366,8 +6467,27 @@ def main():
                             # waktu prediksi presisi, sumber/waktu odds
                             # dari CSV bila ada, status statistik liga.
                             if build_prediction_provenance is not None:
+                                _uploaded_prov = getattr(
+                                    session, "uploaded_df", None)
+                                _raw_prov = {}
+                                if (_uploaded_prov is not None
+                                        and not _uploaded_prov.empty):
+                                    _raw_prov = _uploaded_prov.iloc[0].to_dict()
+                                # CSV mentah adalah sumber provenance
+                                # open/current exact; field prediksi row
+                                # tetap menang untuk keputusan/stake.
+                                _prov_row = {**_raw_prov, **row}
+                                for _key, _value in _raw_prov.items():
+                                    if (_key.startswith(("ou_open_", "open_ou_"))
+                                            or _key in (
+                                                "open_ou", "open_over_odds",
+                                                "open_under_odds",
+                                                "odds_source",
+                                                "odds_bookmaker",
+                                                "odds_snapshot_at")):
+                                        _prov_row[_key] = _value
                                 row.update(build_prediction_provenance(
-                                    row,
+                                    _prov_row,
                                     league_refresh_status=(
                                         session.state.league_refresh_status),
                                     league_refresh_at=(

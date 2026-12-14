@@ -16,6 +16,7 @@ import pandas as pd
 from services.ah_decision import settle_ah
 from services.resource_registry import ResourceRegistry
 from services.settlement import SettlementEngine
+from services.provenance import build_ou_closing_provenance
 from services.storage import DatabaseManager
 
 # Field closing odds yang boleh dikoreksi setelah settle. Nama kolom
@@ -28,6 +29,10 @@ CLOSING_EDIT_COLUMNS = [
     "close_1x2_home_odds", "close_1x2_draw_odds", "close_1x2_away_odds",
     "close_1x2_record_at",
     "closing_source",
+    "close_ou_record_at_raw", "close_ou_timezone_offset_minutes",
+    "close_ou_timezone_verified", "close_ou_record_at_utc",
+    "close_ou_source", "close_ou_bookmaker",
+    "close_ou_bookmaker_cid", "close_ou_record_id",
 ]
 _CLOSING_CLV_COLUMNS = ["clv_ou", "clv_ah", "clv_1x2"]
 _CLOSING_MARKETS = {
@@ -164,6 +169,38 @@ def normalize_closing_odds(closing_odds: Optional[dict]) -> Optional[dict]:
         normalized[spec["record"]] = record
     normalized["closing_source"] = _clean_text(
         closing_odds.get("closing_source"))
+    # Provenance closing OU: raw + offset terverifikasi -> UTC eksplisit.
+    # Field provenance tanpa odds OU adalah parsial dan ditolak.
+    _prov_input = {column: closing_odds.get(column) for column in (
+        "close_ou_record_at", "close_ou_record_at_raw",
+        "close_ou_timezone_offset_minutes",
+        "close_ou_timezone_verified", "close_ou_source",
+        "close_ou_bookmaker", "close_ou_bookmaker_cid",
+        "close_ou_record_id")}
+    if normalized["close_over_odds"] is None and any(
+            _clean_text(v) is not None for v in _prov_input.values()):
+        raise ValueError(
+            "Closing OU parsial: provenance terisi tetapi odds kosong.")
+    if normalized["close_over_odds"] is not None:
+        _offset = closing_odds.get("close_ou_timezone_offset_minutes")
+        if _clean_text(_offset) is not None:
+            try:
+                _offset = int(float(_offset))
+            except (TypeError, ValueError):
+                raise ValueError("Offset zona closing OU tidak valid.")
+            if not -720 <= _offset <= 840:
+                raise ValueError("Offset zona closing OU di luar rentang.")
+            _prov_input["close_ou_timezone_offset_minutes"] = _offset
+        _prov = build_ou_closing_provenance(_prov_input)
+        if (_clean_text(_prov_input.get("close_ou_record_at_raw"))
+                is not None and _prov["close_ou_record_at_utc"] is None):
+            raise ValueError(
+                "Raw timestamp closing OU tidak bisa dikonversi ke UTC; "
+                "periksa format dan offset zona terverifikasi.")
+        normalized.update(_prov)
+        if _prov.get("close_ou_record_at_utc"):
+            normalized["close_ou_record_at"] = _prov[
+                "close_ou_record_at_utc"]
     return normalized
 
 
@@ -175,7 +212,22 @@ def closing_defaults(row: dict) -> dict:
     defaults = {}
     for column in CLOSING_EDIT_COLUMNS:
         value = (row or {}).get(column)
-        if column.endswith("_record_at") or column == "closing_source":
+        if column in ("close_ou_timezone_offset_minutes",):
+            try:
+                defaults[column] = int(float(value))
+            except (TypeError, ValueError):
+                defaults[column] = None
+        elif column == "close_ou_timezone_verified":
+            defaults[column] = value if isinstance(value, bool) else (
+                str(value).strip().lower() in ("true", "1", "yes", "ya")
+                if _clean_text(value) is not None else None)
+        elif (column.endswith("_record_at")
+                or column.endswith("_record_at_raw")
+                or column.endswith("_record_at_utc")
+                or column in ("closing_source", "close_ou_source",
+                              "close_ou_bookmaker",
+                              "close_ou_bookmaker_cid",
+                              "close_ou_record_id")):
             defaults[column] = _clean_text(value) or ""
         else:
             try:

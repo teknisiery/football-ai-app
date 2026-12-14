@@ -24,7 +24,7 @@ workspace/review/ah-audit-perbaikan-20261214.md):
 - Metrik utama: selisih Brier fraksional berpasangan blend vs pasar
   perspektif HOME pada semua match paper complete settle (bukan hanya
   taruhan, agar bebas bias seleksi sisi). Gerbang sekunder: ROI flat
-  paper > 0 dan CLV disesuaikan garis (close_quality valid 0-30 menit
+  paper > 0 dan CLV disesuaikan garis (close_quality valid 1-30 menit (exact_kickoff terpisah)
   sebelum kickoff) > 0. Sampel menuju 700 paper settle.
 
 Paper AH produksi, rekomendasi tampil, dan keputusan produksi tidak
@@ -433,6 +433,8 @@ def _close_quality(kickoff_time, record_at):
     minutes = (kickoff - record).total_seconds() / 60.0
     if minutes < 0:
         return "after_kickoff", minutes
+    if minutes == 0:
+        return "exact_kickoff", minutes
     if minutes <= 30:
         return "valid", minutes
     if minutes <= 60:
@@ -509,7 +511,7 @@ def evaluate_ah_v3_shadow(history_df, pending_df=None, dataset_df=None):
             profit += gained
         quality, _minutes = _close_quality(
             row.get("kickoff_time") or row.get("ah_v3_kickoff_utc"),
-            row.get("close_ah_record_at"))
+            row.get("close_ah_record_at_utc") or row.get("close_ah_record_at"))
         p_close_home, p_close_away = _devig_pair(
             row.get("close_ah_home_odds"), row.get("close_ah_away_odds"))
         side = str(row.get("ah_v3_side") or "").upper()
