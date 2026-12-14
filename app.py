@@ -3370,12 +3370,113 @@ def render_1x2_history(session: SessionManager, storage: StorageProvider):
                 )
 
 
+def render_opposite_ah_shadow_summary(storage: StorageProvider, history_df):
+    """Ringkasan ROI/profit opposite AH shadow di tab AH.
+
+    Hanya snapshot prospektif exact Save Pending yang dinilai evaluator;
+    histori opposite sebelum shadow aktif tidak di-backfill. Tab AH
+    sendiri lazy (render hanya bila terbuka) dan evaluator di-cache
+    ber-fingerprint kolom opposite, jadi tab lain tidak ikut berat.
+    Shadow bukan rekomendasi dan tidak mengubah keputusan AH.
+    """
+    st.markdown("### 🔄 Opposite AH Shadow (prospektif)")
+    st.caption(
+        "Shadow pencatatan saja, bukan rekomendasi taruhan. Opposite "
+        "sisi berlawanan AH produksi dengan odds exact snapshot; "
+        "keputusan, threshold, dan stake AH produksi tidak berubah.")
+    if evaluate_opposite_ah_shadow is None:
+        st.info(
+            "Modul opposite AH shadow belum tersedia pada deploy ini. "
+            "Keputusan AH produksi tidak berubah.")
+        return
+    if not st.checkbox(
+            "Tampilkan ROI/profit Opposite AH Shadow",
+            value=True, key="ah_opposite_shadow_summary"):
+        return
+    try:
+        pending_df = storage.load_dataframe(ResourceRegistry.PENDING)
+    except Exception:
+        pending_df = pd.DataFrame()
+    try:
+        dataset_df = storage.load_dataframe(
+            ResourceRegistry.DATASET_WITH_GOAL)
+    except Exception:
+        dataset_df = pd.DataFrame()
+    hist = history_df if isinstance(history_df, pd.DataFrame) else pd.DataFrame()
+    _opp_cols = lambda df: [c for c in df.columns if str(c).startswith(
+        ("opp_", "match_uid", "home_goals", "away_goals",
+         "close_ah", "settlement"))]
+    try:
+        opp_eval = _cached_by_data(
+            "opposite_ah_eval_tab_ah",
+            [(hist, _opp_cols(hist)),
+             (pending_df, _opp_cols(pending_df)),
+             (dataset_df, _opp_cols(dataset_df))],
+            lambda: evaluate_opposite_ah_shadow(
+                hist, pending_df=pending_df, dataset_df=dataset_df))
+    except Exception as exc:
+        st.info(f"Evaluator opposite AH shadow belum bisa dihitung: {exc}")
+        return
+    if not opp_eval.get("total_n"):
+        st.info(
+            "Belum ada snapshot opposite AH shadow. Snapshot mulai "
+            "tersimpan pada Save Pending berikutnya; shadow tidak "
+            "memengaruhi taruhan.")
+        return
+    rows = []
+    for group, label in (
+            ("active", "AH aktif (stake sama produksi)"),
+            ("no_bet_hypothetical",
+             "AH NO BET hipotetis (flat Rp100.000)"),
+            ("combined", "Gabungan aktif + NO BET hipotetis")):
+        values = opp_eval.get(group, {})
+        roi = values.get("roi")
+        clv_mean = values.get("clv_mean")
+        clv_pos = values.get("clv_positive")
+        rows.append({
+            "Kelompok": label,
+            "Pending": values.get("pending_n"),
+            "Settle": values.get("settled_n"),
+            "W": values.get("w"),
+            "P": values.get("p"),
+            "L": values.get("l"),
+            "Modal settle": (
+                f"Rp{values.get('modal'):,.0f}"
+                if values.get("modal") is not None else "-"),
+            "Profit shadow": (
+                f"Rp{values.get('profit'):+,.0f}"
+                if values.get("profit") is not None else "-"),
+            "ROI shadow": f"{roi:+.2%}" if roi is not None else "-",
+            "CLV n": values.get("clv_n"),
+            "CLV rata-rata": (
+                f"{clv_mean:+.2%}" if clv_mean is not None else "-"),
+            "CLV positif": (
+                f"{clv_pos:.1%}" if clv_pos is not None else "-"),
+        })
+    st.dataframe(pd.DataFrame(rows), hide_index=True)
+    combined = opp_eval.get("combined", {})
+    if combined.get("settled_n"):
+        st.metric(
+            "ROI Opposite AH Shadow (gabungan settle)",
+            f"{combined.get('roi'):+.2%}"
+            if combined.get("roi") is not None else "-",
+            delta=f"Profit Rp{combined.get('profit'):+,.0f} · "
+                  f"modal Rp{combined.get('modal'):,.0f} · "
+                  f"{combined.get('settled_n')} settle")
+    st.caption(
+        "W/P/L fraksional (half win W0,5+P0,5, half lose P0,5+L0,5). "
+        "CLV hanya bila closing pada garis internal yang sama; kosong "
+        "berarti tidak ada data, bukan CLV 0. Evaluator yang sama tetap "
+        "tersedia di tab Learning.")
+
+
 def render_ah_history(session: SessionManager, storage: StorageProvider):
     st.subheader("🎯 AH History")
     try:
         raw = storage.load_dataframe(ResourceRegistry.HISTORY)
     except:
         raw = pd.DataFrame()
+    render_opposite_ah_shadow_summary(storage, raw)
     if raw.empty:
         st.info("Belum ada data history.")
         return

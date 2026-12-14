@@ -171,10 +171,20 @@ def test_evaluator_aktif_no_bet_dedupe_clv():
     assert no_bet['push'] == 1 and no_bet['profit'] == 0.0
     assert no_bet['roi'] == 0.0
     assert result['total_n'] == 5
+    combined = result['combined']
+    assert combined['pending_n'] == 2
+    assert combined['settled_n'] == 3
+    assert combined['w'] == 1.0 and combined['p'] == 1.5
+    assert combined['l'] == 0.5
+    assert combined['modal'] == 300000.0
+    assert abs(combined['profit'] - 45000.0) < 1e-9
+    assert abs(combined['roi'] - 0.15) < 1e-9
+    assert combined['clv_n'] == 1
 
     kosong = evaluate_opposite_ah_shadow(pd.DataFrame())
     assert kosong['total_n'] == 0
     assert kosong['active']['roi'] is None
+    assert kosong['combined']['roi'] is None
 
 
 class _FakeStorage:

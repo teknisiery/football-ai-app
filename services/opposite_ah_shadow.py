@@ -361,6 +361,16 @@ def evaluate_opposite_ah_shadow(history_df, pending_df=None,
         stats["settled_matches"] = [
             e for e in group_entries if e.get("result")]
         result[group] = stats
+    combined_entries = sorted(
+        entries["active"] + entries["no_bet_hypothetical"],
+        key=lambda e: (str(e.get("kickoff_time") or ""),
+                       e.get("match") or ""))
+    combined = _group_stats(combined_entries)
+    combined["pending_matches"] = [
+        e for e in combined_entries if not e.get("result")]
+    combined["settled_matches"] = [
+        e for e in combined_entries if e.get("result")]
+    result["combined"] = combined
     result["total_n"] = sum(result[group]["total_n"] for group in _GROUPS)
     result["pending_n"] = sum(
         result[group]["pending_n"] for group in _GROUPS)
