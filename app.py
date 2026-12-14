@@ -164,6 +164,16 @@ try:
 except Exception:  # redeploy sebagian/modul rusak: evaluator belum tersedia
     evaluate_conf_segment_forward = None
 try:
+    from services.ou_parlay_shadow import (
+        OU_PARLAY_COLUMNS,
+        compute_ou_parlay_shadow,
+        evaluate_ou_parlay_shadow,
+    )
+except Exception:  # redeploy sebagian/modul rusak: shadow belum tersedia
+    OU_PARLAY_COLUMNS = []
+    compute_ou_parlay_shadow = None
+    evaluate_ou_parlay_shadow = None
+try:
     from services.excel_table import (
         EXCEL_TABLE_COLUMNS,
         build_excel_table_with_metadata,
@@ -396,7 +406,7 @@ class PendingContract:
         "fusion_version",
     ] + MARKET_ANCHOR_COLUMNS + CONFIDENCE_CALIBRATION_COLUMNS \
         + OPPOSITE_AH_COLUMNS + PURE_FAIR_ODDS_COLUMNS \
-        + OU_EV_FORWARD_COLUMNS \
+        + OU_EV_FORWARD_COLUMNS + OU_PARLAY_COLUMNS \
         + PROVENANCE_COLUMNS + CLOSING_COLUMNS
     @classmethod
     def normalize(cls, df):
@@ -4593,6 +4603,149 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "ditandai pada snapshot. Shadow tidak mengubah "
                         "keputusan, stake, atau threshold OU produksi.")
 
+        # Shadow pencatatan parlay OU prospektif: freeze tiap jam dari
+        # snapshot exact Save Pending. Bukan rekomendasi taruhan.
+        st.markdown("**Parlay OU Shadow (prospektif)**")
+        if evaluate_ou_parlay_shadow is None:
+            st.info(
+                "Modul shadow parlay OU belum tersedia pada deploy ini. "
+                "Keputusan OU produksi tidak berubah.")
+        else:
+            _ou_parlay_cols = lambda df: [c for c in df.columns if str(c).startswith(
+                ("ou_parlay_", "match_uid", "home_goals", "away_goals",
+                 "close_ou", "close_over", "close_under", "settlement",
+                 "kickoff", "home_team", "away_team", "league_name",
+                 "league_code"))]
+            try:
+                ou_parlay_eval = _cached_by_data(
+                    "ou_parlay_shadow_eval",
+                    [(hist, _ou_parlay_cols(hist)),
+                     (pending_cc, _ou_parlay_cols(pending_cc)),
+                     (dataset_cc, _ou_parlay_cols(dataset_cc))],
+                    lambda: evaluate_ou_parlay_shadow(
+                        hist, pending_df=pending_cc, dataset_df=dataset_cc))
+            except Exception as e:
+                ou_parlay_eval = None
+                st.info(
+                    "Evaluator shadow parlay OU belum dapat dihitung "
+                    f"pada deploy ini ({e}). Keputusan OU produksi "
+                    "tidak berubah.")
+            if ou_parlay_eval is not None:
+                if not ou_parlay_eval.get("total_snapshot_n"):
+                    st.info(
+                        "Belum ada snapshot shadow parlay OU. Snapshot "
+                        "mulai tersimpan pada Save Pending berikutnya; "
+                        "shadow tidak memengaruhi taruhan.")
+                else:
+                    ou_parlay_rows = []
+                    for _size in (2, 3):
+                        _values = ou_parlay_eval.get("groups", {}).get(_size, {})
+                        _roi = _values.get("roi")
+                        _hit_rate = _values.get("hit_rate")
+                        _clv_mean = _values.get("clv_mean")
+                        _clv_positive = _values.get("clv_positive")
+                        _single_roi = _values.get("single_leg_roi")
+                        ou_parlay_rows.append({
+                            "Parlay": f"{_size} leg",
+                            "Pending": _values.get("pending_n"),
+                            "Settle": _values.get("settled_n"),
+                            "Hit": _values.get("hit_n"),
+                            "Hit rate": (
+                                f"{_hit_rate:.1%}"
+                                if _hit_rate is not None else "-"),
+                            "Profit flat": _values.get("profit"),
+                            "ROI": (
+                                f"{_roi:+.1%}" if _roi is not None else "-"),
+                            "Drawdown maks": _values.get("max_drawdown"),
+                            "Streak menang maks": _values.get("max_win_streak"),
+                            "Streak kalah maks": _values.get("max_lose_streak"),
+                            "Brier leg shadow": _values.get("brier_shadow"),
+                            "Brier leg pasar": _values.get("brier_market"),
+                            "CLV leg n": _values.get("clv_n"),
+                            "CLV leg rata-rata": (
+                                f"{_clv_mean:+.2%}"
+                                if _clv_mean is not None else "-"),
+                            "CLV leg positif": (
+                                f"{_clv_positive:.1%}"
+                                if _clv_positive is not None else "-"),
+                            "ROI leg single": (
+                                f"{_single_roi:+.1%}"
+                                if _single_roi is not None else "-"),
+                        })
+                    st.dataframe(pd.DataFrame(ou_parlay_rows), hide_index=True)
+                    st.caption(
+                        f"Snapshot complete exact sebelum kickoff: "
+                        f"{ou_parlay_eval.get('complete_snapshot_n', 0)} · "
+                        f"eligible {ou_parlay_eval.get('eligible_snapshot_n', 0)} · "
+                        f"tidak masuk evaluator: "
+                        f"{ou_parlay_eval.get('incomplete_n', 0)} incomplete · "
+                        f"{ou_parlay_eval.get('after_kickoff_n', 0)} "
+                        "after_kickoff/late. Freeze tiap jam UTC, pool "
+                        "kickoff >30 menit-3,5 jam, confidence shadow "
+                        ">=52%, EV shadow exact >0%, odds 1,70-2,10, "
+                        "garis 2,00-3,50, ranking EV lalu confidence, "
+                        "maksimum satu leg per liga, leg tidak dipakai "
+                        "ulang, parlay 2/3 leg nested terpisah. Legacy "
+                        "confidence tidak dipakai. Stake flat hipotetis "
+                        "Rp100.000, settlement Asian exact half/push. "
+                        "Pending hanya dihitung/didaftar; profit, ROI, "
+                        "drawdown, streak, Brier leg shadow vs pasar, "
+                        "dan CLV same-line hanya dari parlay settle. "
+                        "Bukan rekomendasi taruhan; keputusan/stake "
+                        "produksi tidak berubah.")
+                    _ou_parlay_list = []
+                    _ou_parlay_leg_list = []
+                    for _size in (2, 3):
+                        _group = ou_parlay_eval.get("groups", {}).get(_size, {})
+                        for _parlay in _group.get("parlays", []):
+                            _ou_parlay_list.append({
+                                "Freeze UTC": _parlay.get("freeze_at"),
+                                "Parlay": f"{_size} leg",
+                                "Status": _parlay.get("status"),
+                                "Leg": " + ".join(_parlay.get("leg_labels", [])),
+                                "Odds produk": _parlay.get("odds_product"),
+                                "Produk shadow": _parlay.get("shadow_product"),
+                                "Return": _parlay.get("return_multiplier"),
+                                "Profit flat": _parlay.get("profit"),
+                            })
+                        for _leg in _group.get("legs", []):
+                            _ou_parlay_leg_list.append({
+                                "Freeze UTC": _leg.get("freeze_at"),
+                                "Parlay": f"{_size} leg",
+                                "Match": _leg.get("match"),
+                                "Liga": _leg.get("league_name"),
+                                "Kickoff UTC": _leg.get("kickoff_utc"),
+                                "Snapshot UTC": _leg.get("snapshot_at"),
+                                "Tips OU": (
+                                    f"{_leg.get('side')} {_leg.get('line'):g}"
+                                    if _leg.get("line") is not None else "-"),
+                                "Odds": _leg.get("odds"),
+                                "Confidence shadow": _leg.get("confidence_shadow"),
+                                "EV shadow": _leg.get("ev_shadow"),
+                                "Conf segmen": _leg.get("conf_segment"),
+                                "Seg n": _leg.get("segment_n"),
+                                "Fair A expected": _leg.get("fair_a_expected"),
+                                "Fair A odds": _leg.get("fair_a_odds"),
+                                "Fair A searah": _leg.get("fair_a_same_direction"),
+                                "Fair B expected": _leg.get("fair_b_expected"),
+                                "Fair B odds": _leg.get("fair_b_odds"),
+                                "Fair B searah": _leg.get("fair_b_same_direction"),
+                                "FT": (
+                                    f"{_leg.get('home_goals')}-{_leg.get('away_goals')}"
+                                    if _leg.get("home_goals") is not None else "-"),
+                                "Hasil leg": _leg.get("result"),
+                                "Multiplier": _leg.get("multiplier"),
+                                "CLV": _leg.get("clv"),
+                            })
+                    if _ou_parlay_list:
+                        st.markdown("**Daftar parlay OU shadow**")
+                        st.dataframe(
+                            pd.DataFrame(_ou_parlay_list), hide_index=True)
+                    if _ou_parlay_leg_list:
+                        st.markdown("**Daftar leg parlay OU shadow**")
+                        st.dataframe(
+                            pd.DataFrame(_ou_parlay_leg_list), hide_index=True)
+
         # Lazy: evaluator berat hanya dihitung bila dibuka, agar tab
         # Learning tidak membebani memori/cold start (Oh no 2026-12-13).
     if st.checkbox("Tampilkan Evaluator Forward Conf Segmen",
@@ -5494,6 +5647,27 @@ def main():
                                 for _col in CONFIDENCE_CALIBRATION_COLUMNS:
                                     if _col in row:
                                         _cc_summary[_col] = row.get(_col)
+                                row['summary_json'] = summary_to_json(summary)
+                            # Snapshot shadow parlay OU dibekukan tepat
+                            # saat Save Pending, sesudah conf segmen
+                            # exact source='save' dan fair odds A/B.
+                            # Legacy confidence tidak dipakai seleksi;
+                            # keputusan/stake produksi tidak berubah.
+                            if compute_ou_parlay_shadow is not None:
+                                try:
+                                    summary["ou_parlay_shadow"] = (
+                                        compute_ou_parlay_shadow(
+                                            summary, row=row,
+                                            kickoff_time=row.get(
+                                                'kickoff_time')))
+                                except Exception as e:
+                                    summary["ou_parlay_shadow"] = {
+                                        'error': str(e)}
+                            ou_parlay_data = summary.get(
+                                'ou_parlay_shadow') or {}
+                            if ou_parlay_data and 'error' not in ou_parlay_data:
+                                for _col in OU_PARLAY_COLUMNS:
+                                    row[_col] = ou_parlay_data.get(_col)
                                 row['summary_json'] = summary_to_json(summary)
                             if not existing_hist.empty and 'match_uid' in existing_hist.columns:
                                 if row['match_uid'] in existing_hist['match_uid'].values:
