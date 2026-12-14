@@ -31,6 +31,10 @@ OU_PARLAY_MAX_LINE = 3.5
 OU_PARLAY_FREEZE_MIN_MINUTES = 30
 OU_PARLAY_FREEZE_MAX_MINUTES = 210
 OU_PARLAY_SHRINK_LOGIT = 0.75
+# Ery 2026-12-14: minimal 3 match per parlay; hanya 3/4/5 leg nested.
+OU_PARLAY_SIZES = (3, 4, 5)
+OU_PARLAY_MIN_SIZE = 3
+OU_PARLAY_MAX_SIZE = 5
 
 OU_PARLAY_COLUMNS = [
     "ou_parlay_version", "ou_parlay_snapshot_at", "ou_parlay_kickoff_utc",
@@ -662,10 +666,10 @@ def _form_parlays(records):
             if league:
                 leagues.add(league)
             teams.update(entry_teams)
-            if len(selected) == 3:
+            if len(selected) == OU_PARLAY_MAX_SIZE:
                 break
-        if len(selected) >= 2:
-            for size in (2, 3):
+        if len(selected) >= OU_PARLAY_MIN_SIZE:
+            for size in OU_PARLAY_SIZES:
                 if len(selected) >= size:
                     parlays.append({
                         "size": size,
@@ -846,8 +850,9 @@ def _group_stats(parlays):
 def evaluate_ou_parlay_shadow(history_df, pending_df=None, dataset_df=None):
     """Evaluator prospektif freeze tiap jam dari snapshot exact.
 
-    Snapshot lama tanpa versi, incomplete, dan after_kickoff/late
-    dikeluarkan. FT dan closing hanya diambil dari history/dataset;
+    Parlay hanya 3, 4, dan 5 leg nested terpisah (minimal 3 match;
+    tidak ada parlay 2 leg). Snapshot lama tanpa versi, incomplete,
+    dan after_kickoff/late dikeluarkan. FT dan closing hanya diambil dari history/dataset;
     pembentukan parlay tidak membaca FT. Parlay Pending hanya dihitung
     dan didaftar; profit/ROI/Brier/CLV hanya dari parlay settle.
     """
@@ -860,7 +865,7 @@ def evaluate_ou_parlay_shadow(history_df, pending_df=None, dataset_df=None):
     public = [_public_parlay(parlay) for parlay in raw_parlays]
     groups = {
         size: _group_stats([p for p in public if p["size"] == size])
-        for size in (2, 3)
+        for size in OU_PARLAY_SIZES
     }
     return {
         "version": OU_PARLAY_VERSION,
@@ -875,6 +880,8 @@ def evaluate_ou_parlay_shadow(history_df, pending_df=None, dataset_df=None):
         "settled_n": sum(g["settled_n"] for g in groups.values()),
         "total_n": sum(g["total_n"] for g in groups.values()),
         "groups": groups,
-        "parlay_2": groups[2],
+        "sizes": OU_PARLAY_SIZES,
         "parlay_3": groups[3],
+        "parlay_4": groups[4],
+        "parlay_5": groups[5],
     }

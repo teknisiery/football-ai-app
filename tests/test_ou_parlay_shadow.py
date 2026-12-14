@@ -9,6 +9,7 @@ from services.ou_parlay_shadow import (
     compute_ou_parlay_shadow,
     evaluate_ou_parlay_shadow,
     settle_ou_parlay_leg,
+    OU_PARLAY_SIZES,
 )
 
 
@@ -173,14 +174,12 @@ def test_evaluator_freeze_nested_pending_settle_and_exclusions():
     assert result["eligible_snapshot_n"] == 3
     assert result["incomplete_n"] == 1
     assert result["after_kickoff_n"] == 1
-    assert result["parlay_2"]["total_n"] == 1
+    assert OU_PARLAY_SIZES == (3, 4, 5)
+    assert set(result["groups"]) == {3, 4, 5}
+    assert "parlay_2" not in result
     assert result["parlay_3"]["total_n"] == 1
-    assert result["parlay_2"]["settled_n"] == 1
-    assert result["parlay_2"]["hit_n"] == 1
-    assert result["parlay_2"]["profit"] == pytest.approx(100000 * (1.9 * 1.9 - 1))
-    assert result["parlay_2"]["brier_shadow"] is not None
-    assert result["parlay_2"]["brier_market"] is not None
-    assert result["parlay_2"]["clv_n"] == 2
+    assert result["parlay_4"]["total_n"] == 0
+    assert result["parlay_5"]["total_n"] == 0
     assert result["parlay_3"]["pending_n"] == 1
     assert result["parlay_3"]["settled_n"] == 0
     assert len(result["parlay_3"]["legs"]) == 3
@@ -200,8 +199,9 @@ def test_evaluator_leg_not_reused_and_one_per_league():
     result = evaluate_ou_parlay_shadow(pd.DataFrame(), pending_df=pd.DataFrame(rows))
     # Freeze 11:00 memilih A (Liga A), E (Liga B), G (Liga C); C dilewati
     # karena liga sama dan tidak membentuk parlay kedua dari leg terpakai.
-    assert result["parlay_2"]["total_n"] == 1
     assert result["parlay_3"]["total_n"] == 1
+    assert result["parlay_4"]["total_n"] == 0
+    assert result["parlay_5"]["total_n"] == 0
     leg_uids = [leg["match_uid"] for leg in result["parlay_3"]["legs"]]
     assert leg_uids == ["A|B|x", "E|F|x", "G|H|x"]
 
@@ -212,11 +212,61 @@ def test_app_integration_lazy_and_save_pending():
     assert "OU_PARLAY_COLUMNS" in app
     assert "compute_ou_parlay_shadow(" in app
     assert "evaluate_ou_parlay_shadow(" in app
-    shadow_checkbox = app.index('Tampilkan Evaluator Shadow Learning (berat)')
-    parlay_eval = app.index("Parlay OU Shadow (prospektif)")
-    conf_checkbox = app.index('Tampilkan Evaluator Forward Conf Segmen')
-    assert shadow_checkbox < parlay_eval < conf_checkbox
+    # Tab sendiri Parlay OU, evaluator lazy di tab itu, bukan Learning.
+    assert '"🎯 Parlay OU"' in app
+    assert "def render_ou_parlay(" in app
+    assert "render_ou_parlay(session, db_storage)" in app
+    assert 'Tampilkan Evaluator Parlay OU (berat)' in app
+    parlay_fn = app.index("def render_ou_parlay(")
+    learning_fn = app.index("def render_learning(")
+    assert parlay_fn < learning_fn
+    learning_src = app[learning_fn:app.index("def render_database(")]
+    assert "evaluate_ou_parlay_shadow(" not in learning_src
+    assert "Parlay OU Shadow" not in learning_src
+    assert "for _size in (3, 4, 5):" in app
+    assert "for _size in (2, 3):" not in app
     save = app.index('st.button("💾 Save Pending")')
     snapshot = app.index("compute_ou_parlay_shadow(", save)
     segment = app.index("build_segment_snapshot(", save)
     assert save < segment < snapshot
+
+
+def test_evaluator_nested_3_4_5_and_minimum_3():
+    teams = [("A", "B"), ("C", "D"), ("E", "F"), ("G", "H"), ("I", "J")]
+    rows = [
+        _snapshot(f"{h}|{a}|x", f"Liga {i}",
+                  "2026-12-14T10:05:00+00:00",
+                  "2026-12-14T12:30:00+00:00",
+                  blend=(0.60 - 0.01 * i, 0.04, 0.36 + 0.01 * i))
+        for i, (h, a) in enumerate(teams)
+    ]
+    history = pd.DataFrame([
+        {**r, "home_goals": 2, "away_goals": 1,
+         "close_ou_line": 2.5, "close_over_odds": 1.80,
+         "close_under_odds": 2.0} for r in rows])
+    result = evaluate_ou_parlay_shadow(history)
+    for size in (3, 4, 5):
+        group = result[f"parlay_{size}"]
+        assert group["total_n"] == 1
+        assert group["settled_n"] == 1
+        assert group["hit_n"] == 1
+        assert len(group["legs"]) == size
+        assert group["profit"] == pytest.approx(
+            100000 * (1.9 ** size - 1))
+        assert group["brier_shadow"] is not None
+        assert group["brier_market"] is not None
+        assert group["clv_n"] == size
+    # Nested: leg 3 leg adalah awalan leg 4 dan 5 leg.
+    uids = {size: [leg["match_uid"]
+                   for leg in result[f"parlay_{size}"]["legs"]]
+            for size in (3, 4, 5)}
+    assert uids[4][:3] == uids[3]
+    assert uids[5][:4] == uids[4]
+
+    # Hanya 2 eligible: tidak ada parlay sama sekali (minimal 3).
+    two = evaluate_ou_parlay_shadow(
+        pd.DataFrame(), pending_df=pd.DataFrame(rows[:2]))
+    assert two["eligible_snapshot_n"] == 2
+    assert two["total_n"] == 0
+    assert all(two[f"parlay_{size}"]["total_n"] == 0
+               for size in (3, 4, 5))
