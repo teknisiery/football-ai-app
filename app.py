@@ -20,68 +20,251 @@ from typing import Optional, List, Dict, Tuple, Any
 from dataclasses import dataclass, field
 from pathlib import Path
 import plotly.express as px
+import html as _html
 
 # --- Modular imports ---
-from config import APP_TITLE, APP_VERSION, EXPECTED_FEATURES, load_league_round_config, CS_BETTING_ENABLED, BTTS_BETTING_ENABLED
-from utils import (
-    safe_html, calc_kelly, kelly_from_ev, reorder_columns, get_valid_time, normalize_kickoff,
-    parse_odds_csv, get_cs_recommendations, calculate_fair_probs,
-    ev_ou_from_total_probs, resolve_match_teams, platt_calibrate,
-    summary_to_json, summary_from_json, reconstruct_summary_from_row, round_stake,
-)
-from services.settlement import SettlementEngine
-from services.feature_eng import add_features
-from services.model_evaluator import evaluate_model
-from services.profit_calculator import ProfitCalculator
-from services.match_pnl import apply_1x2_odds_floor, ONE_X_TWO_MIN_ODDS
-from services.btts_filter import evaluate_btts_filter, normalize_btts_record, BTTS_FILTER_VERSION
-from services.nobet_accuracy import x12_nobet, ah_nobet, ou_nobet, btts_nobet, x12_top_pick, ah_top_pick, btts_top_pick, count_verdicts
-from services.resource_registry import Resource, ResourceRegistry, OPTIONAL_RESOURCES
-from services.storage import (
-    StorageProvider,
-    LocalStorageProvider,
-    GitHubStorageProvider,
-    DatabaseManager
-)
+# Streamlit dapat me-redeploy file satu per satu sementara sesi lain
+# mengimpor. Pada log 2026-12-14, watcher/import machinery menghapus
+# modul lokal dari sys.modules di tengah import sehingga Python
+# melempar KeyError (bukan ImportError) untuk config/utils/services/ui.
+# Karena itu SEMUA import lokal ditangkap dengan ``except Exception``.
+# Modul opsional (shadow/evaluator/display) menjadi None/stub; modul
+# inti yang gagal membuat aplikasi masuk mode aman di main(): tidak
+# ada upload, Save Pending, atau settlement yang ditulis dengan kode
+# setengah ter-deploy. Kode ini sengaja TIDAK menghapus/purge
+# sys.modules.
+_LOCAL_IMPORT_ERRORS = {}
+_CRITICAL_LOCAL_IMPORTS = set()
+
+
+def _record_local_import_error(module, exc, critical=False):
+    _LOCAL_IMPORT_ERRORS[module] = f"{type(exc).__name__}: {exc}"
+    if critical:
+        _CRITICAL_LOCAL_IMPORTS.add(module)
+
+
+def _unavailable_local(name):
+    def _raise(*args, **kwargs):
+        raise RuntimeError(
+            f"Modul lokal {name} belum tersedia pada deploy ini; "
+            "muat ulang setelah redeploy selesai.")
+    _raise.__name__ = str(name).replace('.', '_')
+    return _raise
+
+
+class _UnavailableLocal:
+    """Placeholder kelas/modul inti; pemakaian nyata gagal eksplisit."""
+
+    def __init__(self, name):
+        self._name = name
+
+    def __call__(self, *args, **kwargs):
+        raise RuntimeError(
+            f"Modul lokal {self._name} belum tersedia pada deploy ini; "
+            "muat ulang setelah redeploy selesai.")
+
+    def __getattr__(self, item):
+        return _unavailable_local(f"{self._name}.{item}")
+
+
+def _render_local_unavailable(*args, **kwargs):
+    st.warning(
+        "Fitur tampilan ini sementara tidak tersedia selama redeploy. "
+        "Upload, Pending, dan settlement tidak diubah oleh fitur ini.")
+
+
+def _critical_local_import_errors():
+    return {
+        module: _LOCAL_IMPORT_ERRORS[module]
+        for module in sorted(_CRITICAL_LOCAL_IMPORTS)
+        if module in _LOCAL_IMPORT_ERRORS
+    }
+
+try:
+    from config import APP_TITLE, APP_VERSION, EXPECTED_FEATURES, load_league_round_config, CS_BETTING_ENABLED, BTTS_BETTING_ENABLED
+except Exception as _exc:  # KeyError redeploy sebagian, dll.
+    _record_local_import_error('config', _exc, critical=True)
+    APP_TITLE = 'Football AI V2'
+    APP_VERSION = 'redeploy'
+    EXPECTED_FEATURES = []
+    load_league_round_config = lambda: {}
+    CS_BETTING_ENABLED = False
+    BTTS_BETTING_ENABLED = False
+try:
+    from utils import (
+        safe_html, calc_kelly, kelly_from_ev, reorder_columns, get_valid_time, normalize_kickoff,
+        parse_odds_csv, get_cs_recommendations, calculate_fair_probs,
+        ev_ou_from_total_probs, resolve_match_teams, platt_calibrate,
+        summary_to_json, summary_from_json, reconstruct_summary_from_row, round_stake,
+    )
+except Exception as _exc:  # KeyError redeploy sebagian, dll.
+    _record_local_import_error('utils', _exc, critical=True)
+    safe_html = lambda value: _html.escape(str(value))
+    calc_kelly = _unavailable_local('utils.calc_kelly')
+    kelly_from_ev = _unavailable_local('utils.kelly_from_ev')
+    reorder_columns = lambda df, *args, **kwargs: df
+    get_valid_time = _unavailable_local('utils.get_valid_time')
+    normalize_kickoff = _unavailable_local('utils.normalize_kickoff')
+    parse_odds_csv = _unavailable_local('utils.parse_odds_csv')
+    get_cs_recommendations = _unavailable_local('utils.get_cs_recommendations')
+    calculate_fair_probs = _unavailable_local('utils.calculate_fair_probs')
+    ev_ou_from_total_probs = _unavailable_local('utils.ev_ou_from_total_probs')
+    resolve_match_teams = _unavailable_local('utils.resolve_match_teams')
+    platt_calibrate = lambda p, *args, **kwargs: float(p)
+    summary_to_json = lambda summary: json.dumps(summary, default=str)
+    summary_from_json = lambda value: json.loads(value) if isinstance(value, str) else {}
+    reconstruct_summary_from_row = _unavailable_local('utils.reconstruct_summary_from_row')
+    round_stake = lambda value: value
+try:
+    from services.settlement import SettlementEngine
+except Exception as _exc:  # KeyError redeploy sebagian, dll.
+    _record_local_import_error('services.settlement', _exc, critical=True)
+    SettlementEngine = _UnavailableLocal('services.settlement.SettlementEngine')
+try:
+    from services.feature_eng import add_features
+except Exception as _exc:  # KeyError redeploy sebagian, dll.
+    _record_local_import_error('services.feature_eng', _exc, critical=True)
+    add_features = _unavailable_local('services.feature_eng.add_features')
+try:
+    from services.model_evaluator import evaluate_model
+except Exception as _exc:  # KeyError redeploy sebagian, dll.
+    _record_local_import_error('services.model_evaluator', _exc, critical=False)
+    evaluate_model = None
+try:
+    from services.profit_calculator import ProfitCalculator
+except Exception as _exc:  # KeyError redeploy sebagian, dll.
+    _record_local_import_error('services.profit_calculator', _exc, critical=True)
+    ProfitCalculator = _UnavailableLocal('services.profit_calculator.ProfitCalculator')
+try:
+    from services.match_pnl import apply_1x2_odds_floor, ONE_X_TWO_MIN_ODDS
+except Exception as _exc:  # KeyError redeploy sebagian, dll.
+    _record_local_import_error('services.match_pnl', _exc, critical=True)
+    apply_1x2_odds_floor = _unavailable_local('services.match_pnl.apply_1x2_odds_floor')
+    ONE_X_TWO_MIN_ODDS = 1.0
+try:
+    from services.btts_filter import evaluate_btts_filter, normalize_btts_record, BTTS_FILTER_VERSION
+except Exception as _exc:  # KeyError redeploy sebagian, dll.
+    _record_local_import_error('services.btts_filter', _exc, critical=True)
+    evaluate_btts_filter = _unavailable_local('services.btts_filter.evaluate_btts_filter')
+    normalize_btts_record = _unavailable_local('services.btts_filter.normalize_btts_record')
+    BTTS_FILTER_VERSION = 'unavailable'
+try:
+    from services.nobet_accuracy import x12_nobet, ah_nobet, ou_nobet, btts_nobet, x12_top_pick, ah_top_pick, btts_top_pick, count_verdicts
+except Exception as _exc:  # KeyError redeploy sebagian, dll.
+    _record_local_import_error('services.nobet_accuracy', _exc, critical=True)
+    x12_nobet = _unavailable_local('services.nobet_accuracy.x12_nobet')
+    ah_nobet = _unavailable_local('services.nobet_accuracy.ah_nobet')
+    ou_nobet = _unavailable_local('services.nobet_accuracy.ou_nobet')
+    btts_nobet = _unavailable_local('services.nobet_accuracy.btts_nobet')
+    x12_top_pick = _unavailable_local('services.nobet_accuracy.x12_top_pick')
+    ah_top_pick = _unavailable_local('services.nobet_accuracy.ah_top_pick')
+    btts_top_pick = _unavailable_local('services.nobet_accuracy.btts_top_pick')
+    count_verdicts = _unavailable_local('services.nobet_accuracy.count_verdicts')
+try:
+    from services.resource_registry import Resource, ResourceRegistry, OPTIONAL_RESOURCES
+except Exception as _exc:  # KeyError redeploy sebagian, dll.
+    _record_local_import_error('services.resource_registry', _exc, critical=True)
+    Resource = _UnavailableLocal('services.resource_registry.Resource')
+    ResourceRegistry = _UnavailableLocal('services.resource_registry.ResourceRegistry')
+    OPTIONAL_RESOURCES = []
+try:
+    from services.storage import (
+        StorageProvider,
+        LocalStorageProvider,
+        GitHubStorageProvider,
+        DatabaseManager
+    )
+except Exception as _exc:  # KeyError redeploy sebagian, dll.
+    _record_local_import_error('services.storage', _exc, critical=True)
+    StorageProvider = _UnavailableLocal('services.storage.StorageProvider')
+    LocalStorageProvider = _UnavailableLocal('services.storage.LocalStorageProvider')
+    GitHubStorageProvider = _UnavailableLocal('services.storage.GitHubStorageProvider')
+    DatabaseManager = _UnavailableLocal('services.storage.DatabaseManager')
 try:
     from ui.components import render_prediction_card
-except Exception:  # redeploy sebagian: kartu display tidak boleh mematikan app
+except Exception as _exc:  # redeploy sebagian: kartu display tidak boleh mematikan app
+    _record_local_import_error('ui.components', _exc)
     def render_prediction_card(summary):
         st.caption("Kartu prediksi sementara tidak tersedia; "
                    "upload, Pending, dan settlement tetap dapat dipakai.")
-from ui.league_editor import render_league_editor
-from services.live_bet import calculate_live_recommendation
-from services.odds_handler import process_combined_odds
-from services.decision_engine import evaluate_ou_decision, compute_1x2_hybrid_and_ev
-from services.league_profile import (
-    get_league_profile,
-    attach_league_profile,
-    update_league_profile,
-    add_new_league,
-)
+try:
+    from ui.league_editor import render_league_editor
+except Exception as _exc:  # KeyError redeploy sebagian, dll.
+    _record_local_import_error('ui.league_editor', _exc, critical=False)
+    render_league_editor = _render_local_unavailable
+try:
+    from services.live_bet import calculate_live_recommendation
+except Exception as _exc:  # KeyError redeploy sebagian, dll.
+    _record_local_import_error('services.live_bet', _exc, critical=False)
+    calculate_live_recommendation = _unavailable_local('services.live_bet.calculate_live_recommendation')
+try:
+    from services.odds_handler import process_combined_odds
+except Exception as _exc:  # KeyError redeploy sebagian, dll.
+    _record_local_import_error('services.odds_handler', _exc, critical=True)
+    process_combined_odds = _unavailable_local('services.odds_handler.process_combined_odds')
+try:
+    from services.decision_engine import evaluate_ou_decision, compute_1x2_hybrid_and_ev
+except Exception as _exc:  # KeyError redeploy sebagian, dll.
+    _record_local_import_error('services.decision_engine', _exc, critical=True)
+    evaluate_ou_decision = _unavailable_local('services.decision_engine.evaluate_ou_decision')
+    compute_1x2_hybrid_and_ev = _unavailable_local('services.decision_engine.compute_1x2_hybrid_and_ev')
+try:
+    from services.league_profile import (
+        get_league_profile,
+        attach_league_profile,
+        update_league_profile,
+        add_new_league,
+    )
+except Exception as _exc:  # KeyError redeploy sebagian, dll.
+    _record_local_import_error('services.league_profile', _exc, critical=True)
+    get_league_profile = _unavailable_local('services.league_profile.get_league_profile')
+    attach_league_profile = _unavailable_local('services.league_profile.attach_league_profile')
+    update_league_profile = _unavailable_local('services.league_profile.update_league_profile')
+    add_new_league = _unavailable_local('services.league_profile.add_new_league')
 # Auto-refresh statistik liga dari makeyourstats saat upload match.
 try:
     from services.league_stats_fetcher import refresh_league_profile, refresh_all_league_profiles, league_display_name
-except Exception:  # redeploy sebagian: modul lama belum punya fungsi baru
+except Exception as _exc:  # redeploy sebagian: modul lama belum punya fungsi baru
+    _record_local_import_error('services.league_stats_fetcher', _exc)
     try:
         from services.league_stats_fetcher import refresh_league_profile
-    except Exception:
+    except Exception as _exc:
+        _record_local_import_error('services.league_stats_fetcher', _exc)
         refresh_league_profile = None
     refresh_all_league_profiles = None
 
     def league_display_name(code, fallback=None, sources=None):
         return (fallback or f"liga {code}").strip()
-from services.pending_service import PendingService
+try:
+    from services.pending_service import PendingService
+except Exception as _exc:  # KeyError redeploy sebagian, dll.
+    _record_local_import_error('services.pending_service', _exc, critical=True)
+    PendingService = _UnavailableLocal('services.pending_service.PendingService')
 try:
     from services.score_correction import (
         correct_settled_score, closing_defaults, format_correction_success)
-except Exception:  # redeploy sebagian: fitur koreksi belum tersedia
+except Exception as _exc:  # redeploy sebagian: fitur koreksi belum tersedia
+    _record_local_import_error('services.score_correction', _exc)
     correct_settled_score = None
     closing_defaults = None
     format_correction_success = None
-from services.threshold_service import ThresholdService
-from services.coherence_filter import evaluate_coherence
-from services.ah_decision import decide_ah, settle_ah, display_ah_line
+try:
+    from services.threshold_service import ThresholdService
+except Exception as _exc:  # KeyError redeploy sebagian, dll.
+    _record_local_import_error('services.threshold_service', _exc, critical=True)
+    ThresholdService = _UnavailableLocal('services.threshold_service.ThresholdService')
+try:
+    from services.coherence_filter import evaluate_coherence
+except Exception as _exc:  # KeyError redeploy sebagian, dll.
+    _record_local_import_error('services.coherence_filter', _exc, critical=True)
+    evaluate_coherence = _unavailable_local('services.coherence_filter.evaluate_coherence')
+try:
+    from services.ah_decision import decide_ah, settle_ah, display_ah_line
+except Exception as _exc:  # KeyError redeploy sebagian, dll.
+    _record_local_import_error('services.ah_decision', _exc, critical=True)
+    decide_ah = _unavailable_local('services.ah_decision.decide_ah')
+    settle_ah = _unavailable_local('services.ah_decision.settle_ah')
+    display_ah_line = _unavailable_local('services.ah_decision.display_ah_line')
 try:
     from services.segment_confidence import (
         add_result,
@@ -93,7 +276,8 @@ try:
         status_outcome_score,
         weighted_score_probabilities,
     )
-except Exception:  # redeploy sebagian
+except Exception as _exc:  # redeploy sebagian
+    _record_local_import_error('services.segment_confidence', _exc)
     add_result = None
     format_wpl = None
     ou_outcome_score = None
@@ -102,7 +286,11 @@ except Exception:  # redeploy sebagian
     shadow_confidence = None
     status_outcome_score = None
     weighted_score_probabilities = None
-from services.shadow_predictor import compute_shadow_prediction
+try:
+    from services.shadow_predictor import compute_shadow_prediction
+except Exception as _exc:  # KeyError redeploy sebagian, dll.
+    _record_local_import_error('services.shadow_predictor', _exc, critical=False)
+    compute_shadow_prediction = _unavailable_local('services.shadow_predictor.compute_shadow_prediction')
 try:
     from services.provenance import (
         CLOSING_COLUMNS,
@@ -110,7 +298,8 @@ try:
         build_ou_closing_provenance,
         build_prediction_provenance,
     )
-except Exception:  # redeploy sebagian
+except Exception as _exc:  # redeploy sebagian
+    _record_local_import_error('services.provenance', _exc)
     CLOSING_COLUMNS = []
     PROVENANCE_COLUMNS = []
     build_ou_closing_provenance = None
@@ -121,7 +310,8 @@ try:
         compute_market_anchor_shadow,
         evaluate_market_anchor_shadow,
     )
-except Exception:  # redeploy sebagian: shadow market_anchor belum tersedia
+except Exception as _exc:  # redeploy sebagian: shadow market_anchor belum tersedia
+    _record_local_import_error('services.market_anchor_shadow', _exc)
     MARKET_ANCHOR_COLUMNS = []
     compute_market_anchor_shadow = None
     evaluate_market_anchor_shadow = None
@@ -131,7 +321,8 @@ try:
         compute_confidence_calibration_shadow,
         evaluate_confidence_calibration_shadow,
     )
-except Exception:  # redeploy sebagian: kalibrasi confidence belum tersedia
+except Exception as _exc:  # redeploy sebagian: kalibrasi confidence belum tersedia
+    _record_local_import_error('services.confidence_calibration_shadow', _exc)
     CONFIDENCE_CALIBRATION_COLUMNS = []
     compute_confidence_calibration_shadow = None
     evaluate_confidence_calibration_shadow = None
@@ -150,7 +341,8 @@ try:
         is_confidence_rd,
         main_confidence,
     )
-except Exception:  # redeploy sebagian: confidence R&D belum tersedia
+except Exception as _exc:  # redeploy sebagian: confidence R&D belum tersedia
+    _record_local_import_error('services.confidence_rd', _exc)
     CONFIDENCE_FILTER_OPTIONS = ["ALL"]
     CONFIDENCE_RD_COLUMNS = [
         "confidence_rd_version", "confidence_rd_source",
@@ -173,7 +365,8 @@ try:
         evaluate_opposite_ah_shadow,
         format_opposite_ah_text,
     )
-except Exception:  # redeploy sebagian: opposite AH shadow belum tersedia
+except Exception as _exc:  # redeploy sebagian: opposite AH shadow belum tersedia
+    _record_local_import_error('services.opposite_ah_shadow', _exc)
     OPPOSITE_AH_COLUMNS = []
     compute_opposite_ah_shadow = None
     evaluate_opposite_ah_shadow = None
@@ -185,7 +378,8 @@ try:
         compute_shrunk_decision_shadow, evaluate_paper_ah,
         evaluate_shrunk_decision_shadow, is_paper_ah, utc_fields,
     )
-except Exception:  # redeploy sebagian: tata kelola belum tersedia
+except Exception as _exc:  # redeploy sebagian: tata kelola belum tersedia
+    _record_local_import_error('services.shadow_governance', _exc)
     GOVERNANCE_COLUMNS = []
     SCHEMA_MIGRATION_DESIGN = {}
     SHADOW_REGISTRY = []
@@ -203,7 +397,8 @@ try:
         compute_ah_v3_shadow,
         evaluate_ah_v3_shadow,
     )
-except Exception:  # redeploy sebagian: AH V3 shadow belum tersedia
+except Exception as _exc:  # redeploy sebagian: AH V3 shadow belum tersedia
+    _record_local_import_error('services.ah_v3_shadow', _exc)
     AH_V3_COLUMNS = []
     compute_ah_v3_shadow = None
     evaluate_ah_v3_shadow = None
@@ -213,7 +408,8 @@ try:
         compute_pure_fair_odds_shadow,
         evaluate_pure_fair_odds_shadow,
     )
-except Exception:  # redeploy sebagian: fair odds murni belum tersedia
+except Exception as _exc:  # redeploy sebagian: fair odds murni belum tersedia
+    _record_local_import_error('services.pure_fair_odds_shadow', _exc)
     PURE_FAIR_ODDS_COLUMNS = []
     compute_pure_fair_odds_shadow = None
     evaluate_pure_fair_odds_shadow = None
@@ -223,7 +419,8 @@ try:
         compute_ou_ev_threshold_forward,
         evaluate_ou_ev_threshold_forward,
     )
-except Exception:  # redeploy sebagian: forward test EV OU belum tersedia
+except Exception as _exc:  # redeploy sebagian: forward test EV OU belum tersedia
+    _record_local_import_error('services.ou_ev_threshold_forward', _exc)
     OU_EV_FORWARD_COLUMNS = []
     compute_ou_ev_threshold_forward = None
     evaluate_ou_ev_threshold_forward = None
@@ -233,7 +430,8 @@ try:
         compute_ou_line_up_shadow,
         evaluate_ou_line_up_shadow,
     )
-except Exception:  # redeploy sebagian/modul rusak: shadow belum tersedia
+except Exception as _exc:  # redeploy sebagian/modul rusak: shadow belum tersedia
+    _record_local_import_error('services.ou_line_up_shadow', _exc)
     OU_LINE_UP_COLUMNS = []
     compute_ou_line_up_shadow = None
     evaluate_ou_line_up_shadow = None
@@ -241,7 +439,8 @@ try:
     from services.conf_segment_forward import (
         evaluate_conf_segment_forward,
     )
-except Exception:  # redeploy sebagian/modul rusak: evaluator belum tersedia
+except Exception as _exc:  # redeploy sebagian/modul rusak: evaluator belum tersedia
+    _record_local_import_error('services.conf_segment_forward', _exc)
     evaluate_conf_segment_forward = None
 try:
     from services.ou_parlay_shadow import (
@@ -249,7 +448,8 @@ try:
         compute_ou_parlay_shadow,
         evaluate_ou_parlay_shadow,
     )
-except Exception:  # redeploy sebagian/modul rusak: shadow belum tersedia
+except Exception as _exc:  # redeploy sebagian/modul rusak: shadow belum tersedia
+    _record_local_import_error('services.ou_parlay_shadow', _exc)
     OU_PARLAY_COLUMNS = []
     compute_ou_parlay_shadow = None
     evaluate_ou_parlay_shadow = None
@@ -259,7 +459,8 @@ try:
         build_excel_table_with_metadata,
         style_excel_table,
     )
-except Exception:  # redeploy sebagian: tabel Excel belum tersedia
+except Exception as _exc:  # redeploy sebagian: tabel Excel belum tersedia
+    _record_local_import_error('services.excel_table', _exc)
     EXCEL_TABLE_COLUMNS = []
     build_excel_table_with_metadata = None
     style_excel_table = None
@@ -271,7 +472,8 @@ try:
         paginate,
         session_cached,
     )
-except Exception:  # redeploy sebagian: tanpa optimasi, perilaku lama
+except Exception as _exc:  # redeploy sebagian: tanpa optimasi, perilaku lama
+    _record_local_import_error('services.loading_optimizations', _exc)
     dataframe_fingerprint = None
     excel_default_date_range = None
     filter_excel_table = None
@@ -4812,7 +5014,12 @@ def render_learning(session: SessionManager, storage: StorageProvider):
             # teks — model.pkl biner tidak bisa di-push lewat konektor GitHub.
             ou_cal_path = BASE_DIR / "ou_calibrator.json"
             try:
-                from utils import split_quarter_line, settle_basic
+                try:
+                    from utils import split_quarter_line, settle_basic
+                except Exception as _exc:
+                    _record_local_import_error('utils', _exc, critical=True)
+                    raise RuntimeError(
+                        'utils belum tersedia selama redeploy') from _exc
                 from sklearn.linear_model import LogisticRegression
                 import json as _json
                 _probs, _ys = [], []
@@ -4859,148 +5066,157 @@ def render_learning(session: SessionManager, storage: StorageProvider):
             st.success(f"Model dilatih dari {len(hist)} data! (OU + BTTS)")
 
     st.markdown("---")
-    st.subheader("📊 Evaluasi Model Saat Ini")
-    try:
-        hist = storage.load_dataframe(ResourceRegistry.HISTORY)
-    except Exception:
-        hist = pd.DataFrame()
-    eval_result = _cached_by_data(
-        "evaluate_model",
-        [(hist, ["match_uid", "home_goals", "away_goals", "expected_goal",
-                 "current_ou", "prediction_ou", "prob_over", "prob_btts",
-                 "prediction", "recommendation", "stake", "settlement_time"])],
-        lambda: evaluate_model(storage))
-    if eval_result.get("error"): st.info(eval_result["error"]); return
-
-    st.markdown("**Regresi (Prediksi Gol)**")
-    c1, c2 = st.columns(2)
-    c1.metric("📏 MAE", f"{eval_result['mae']:.2f}")
-    c2.metric("📐 RMSE", f"{eval_result['rmse']:.2f}")
-
-    st.markdown("**Klasifikasi Over/Under**")
-    if eval_result['accuracy'] is not None:
-        c1,c2,c3,c4 = st.columns(4)
-        c1.metric("Akurasi", f"{eval_result['accuracy']:.2%}")
-        c2.metric("Precision", f"{eval_result['precision']:.2%}")
-        c3.metric("Recall", f"{eval_result['recall']:.2%}")
-        c4.metric("F1‑Score", f"{eval_result['f1']:.2%}")
-        if eval_result['cm'] is not None:
-            cm_df = pd.DataFrame(eval_result['cm'], index=['Actual Under','Actual Over'], columns=['Pred Under','Pred Over'])
-            st.table(cm_df)
-    else: st.info("Data klasifikasi tidak mencukupi.")
-
-    st.markdown("**Kalibrasi Probabilitas Over/Under**")
-    if eval_result['brier'] is not None:
-        c1, c2 = st.columns(2)
-        c1.metric("Brier Score OU", f"{eval_result['brier']:.4f}")
-        c2.metric("Log Loss OU", f"{eval_result['logloss']:.4f}")
-    else: st.info("Data kalibrasi OU tidak tersedia.")
-
-    st.markdown("**Evaluasi BTTS**")
-    if eval_result.get('brier_btts') is not None:
-        c1, c2 = st.columns(2)
-        c1.metric("Brier Score BTTS", f"{eval_result['brier_btts']:.4f}")
-        c2.metric("Log Loss BTTS", f"{eval_result['logloss_btts']:.4f}")
-    else: st.info("Data evaluasi BTTS belum cukup.")
-
-    st.markdown("**Finansial (hanya taruhan yang direkomendasikan)**")
-    if eval_result['win_rate'] is not None:
-        c1,c2,c3 = st.columns(3)
-        c1.metric("Win Rate", f"{eval_result['win_rate']:.2f}%")
-        c2.metric("ROI", f"{eval_result['roi']:.2f}%")
-        c3.metric("Yield", f"{eval_result['yield_pct']:.2f}%")
-        st.caption(f"Berdasarkan {eval_result['total_bets_fin']} taruhan, total profit Rp {eval_result['total_profit_fin']:+,.0f}")
-    else: st.info("Belum ada taruhan yang dipasang.")
-
-    # CLV OU/AH terpisah; hanya closing pada garis yang sama.
-    st.markdown("**Closing Line Value (CLV)**")
-    # hist sudah dimuat sekali di atas untuk evaluator; jangan baca ulang.
-    if hist is None or hist.empty:
-        st.info("Belum ada data CLV. Isi closing odds saat settlement untuk mulai melacak CLV.")
-    else:
-        clv_rows = []
-        for label, col, fallback in (
-                ("OU", "clv_ou", "clv"), ("AH", "clv_ah", None)):
-            series_col = col if col in hist.columns else fallback
-            if not series_col or series_col not in hist.columns:
-                continue
-            values = pd.to_numeric(hist[series_col], errors='coerce').dropna()
-            if not values.empty:
-                clv_rows.append({
-                    "Pasar": label,
-                    "Taruhan dengan CLV": len(values),
-                    "Rata-rata CLV": float(values.mean()),
-                    "CLV positif": float((values > 0).mean()),
-                })
-        if not clv_rows:
-            st.info("Belum ada taruhan dengan closing odds pada garis yang sama. Kosong berarti tidak ada data, bukan CLV 0.")
+    # Lazy: evaluator model + CLV berat hanya dihitung bila dibuka.
+    # Membuka Learning saja tidak boleh membebani cold start/redeploy.
+    if st.checkbox("Tampilkan Evaluator Model & CLV (berat)",
+                   value=False, key="show_model_evaluator"):
+        if evaluate_model is None:
+            st.info(
+                "Modul evaluator model belum tersedia pada deploy ini. "
+                "Upload, Pending, dan settlement tidak terpengaruh.")
         else:
-            st.dataframe(pd.DataFrame(clv_rows), hide_index=True)
-            st.caption("CLV = odds taruhan / odds penutupan − 1, hanya bila garis closing sama dengan garis taruhan. Closing pada garis berbeda disimpan sebagai pergerakan pasar, bukan CLV.")
-        if clv_adjusted is not None:
-            _adj_rows = []
-            for _market, _label in (("ou", "OU"), ("ah", "AH")):
-                _vals, _same, _base, _diff = [], [], [], []
-                _qualities = {}
-                _active_n = _active_valid_n = 0
-                for _, _row in hist.iterrows():
-                    _rowd = _row.to_dict()
-                    _adj = clv_adjusted(_rowd)
-                    _q = _adj.get(f"close_quality_{_market}")
-                    _qualities[_q] = _qualities.get(_q, 0) + 1
-                    if _market == "ou":
-                        try:
-                            _stake = float(_rowd.get("stake") or 0)
-                        except (TypeError, ValueError):
-                            _stake = 0.0
-                        _rec = str(_rowd.get("recommendation") or "")
-                        if _stake > 0 and "TARUHAN" in _rec.upper():
-                            _active_n += 1
+            st.subheader("📊 Evaluasi Model Saat Ini")
+            try:
+                hist = storage.load_dataframe(ResourceRegistry.HISTORY)
+            except Exception:
+                hist = pd.DataFrame()
+            eval_result = _cached_by_data(
+                "evaluate_model",
+                [(hist, ["match_uid", "home_goals", "away_goals", "expected_goal",
+                         "current_ou", "prediction_ou", "prob_over", "prob_btts",
+                         "prediction", "recommendation", "stake", "settlement_time"])],
+                lambda: evaluate_model(storage))
+            if eval_result.get("error"): st.info(eval_result["error"]); return
+
+            st.markdown("**Regresi (Prediksi Gol)**")
+            c1, c2 = st.columns(2)
+            c1.metric("📏 MAE", f"{eval_result['mae']:.2f}")
+            c2.metric("📐 RMSE", f"{eval_result['rmse']:.2f}")
+
+            st.markdown("**Klasifikasi Over/Under**")
+            if eval_result['accuracy'] is not None:
+                c1,c2,c3,c4 = st.columns(4)
+                c1.metric("Akurasi", f"{eval_result['accuracy']:.2%}")
+                c2.metric("Precision", f"{eval_result['precision']:.2%}")
+                c3.metric("Recall", f"{eval_result['recall']:.2%}")
+                c4.metric("F1‑Score", f"{eval_result['f1']:.2%}")
+                if eval_result['cm'] is not None:
+                    cm_df = pd.DataFrame(eval_result['cm'], index=['Actual Under','Actual Over'], columns=['Pred Under','Pred Over'])
+                    st.table(cm_df)
+            else: st.info("Data klasifikasi tidak mencukupi.")
+
+            st.markdown("**Kalibrasi Probabilitas Over/Under**")
+            if eval_result['brier'] is not None:
+                c1, c2 = st.columns(2)
+                c1.metric("Brier Score OU", f"{eval_result['brier']:.4f}")
+                c2.metric("Log Loss OU", f"{eval_result['logloss']:.4f}")
+            else: st.info("Data kalibrasi OU tidak tersedia.")
+
+            st.markdown("**Evaluasi BTTS**")
+            if eval_result.get('brier_btts') is not None:
+                c1, c2 = st.columns(2)
+                c1.metric("Brier Score BTTS", f"{eval_result['brier_btts']:.4f}")
+                c2.metric("Log Loss BTTS", f"{eval_result['logloss_btts']:.4f}")
+            else: st.info("Data evaluasi BTTS belum cukup.")
+
+            st.markdown("**Finansial (hanya taruhan yang direkomendasikan)**")
+            if eval_result['win_rate'] is not None:
+                c1,c2,c3 = st.columns(3)
+                c1.metric("Win Rate", f"{eval_result['win_rate']:.2f}%")
+                c2.metric("ROI", f"{eval_result['roi']:.2f}%")
+                c3.metric("Yield", f"{eval_result['yield_pct']:.2f}%")
+                st.caption(f"Berdasarkan {eval_result['total_bets_fin']} taruhan, total profit Rp {eval_result['total_profit_fin']:+,.0f}")
+            else: st.info("Belum ada taruhan yang dipasang.")
+
+            # CLV OU/AH terpisah; hanya closing pada garis yang sama.
+            st.markdown("**Closing Line Value (CLV)**")
+            # hist sudah dimuat sekali di atas untuk evaluator; jangan baca ulang.
+            if hist is None or hist.empty:
+                st.info("Belum ada data CLV. Isi closing odds saat settlement untuk mulai melacak CLV.")
+            else:
+                clv_rows = []
+                for label, col, fallback in (
+                        ("OU", "clv_ou", "clv"), ("AH", "clv_ah", None)):
+                    series_col = col if col in hist.columns else fallback
+                    if not series_col or series_col not in hist.columns:
+                        continue
+                    values = pd.to_numeric(hist[series_col], errors='coerce').dropna()
+                    if not values.empty:
+                        clv_rows.append({
+                            "Pasar": label,
+                            "Taruhan dengan CLV": len(values),
+                            "Rata-rata CLV": float(values.mean()),
+                            "CLV positif": float((values > 0).mean()),
+                        })
+                if not clv_rows:
+                    st.info("Belum ada taruhan dengan closing odds pada garis yang sama. Kosong berarti tidak ada data, bukan CLV 0.")
+                else:
+                    st.dataframe(pd.DataFrame(clv_rows), hide_index=True)
+                    st.caption("CLV = odds taruhan / odds penutupan − 1, hanya bila garis closing sama dengan garis taruhan. Closing pada garis berbeda disimpan sebagai pergerakan pasar, bukan CLV.")
+                if clv_adjusted is not None:
+                    _adj_rows = []
+                    for _market, _label in (("ou", "OU"), ("ah", "AH")):
+                        _vals, _same, _base, _diff = [], [], [], []
+                        _qualities = {}
+                        _active_n = _active_valid_n = 0
+                        for _, _row in hist.iterrows():
+                            _rowd = _row.to_dict()
+                            _adj = clv_adjusted(_rowd)
+                            _q = _adj.get(f"close_quality_{_market}")
+                            _qualities[_q] = _qualities.get(_q, 0) + 1
+                            if _market == "ou":
+                                try:
+                                    _stake = float(_rowd.get("stake") or 0)
+                                except (TypeError, ValueError):
+                                    _stake = 0.0
+                                _rec = str(_rowd.get("recommendation") or "")
+                                if _stake > 0 and "TARUHAN" in _rec.upper():
+                                    _active_n += 1
+                                    if _q == "valid":
+                                        _active_valid_n += 1
+                            # Metrik utama hanya close valid 1-30m sebelum
+                            # kickoff; exact_kickoff stratum sensitivitas
+                            # terpisah, setelah kickoff/stale dikeluarkan.
                             if _q == "valid":
-                                _active_valid_n += 1
-                    # Metrik utama hanya close valid 1-30m sebelum
-                    # kickoff; exact_kickoff stratum sensitivitas
-                    # terpisah, setelah kickoff/stale dikeluarkan.
-                    if _q == "valid":
-                        if _adj.get(f"clv_adj_{_market}") is not None:
-                            _vals.append(_adj[f"clv_adj_{_market}"])
-                        if _adj.get(f"clv_same_line_{_market}") is not None:
-                            _same.append(_adj[f"clv_same_line_{_market}"])
-                        if _adj.get(
-                                f"clv_baseline_margin_{_market}") is not None:
-                            _base.append(
-                                _adj[f"clv_baseline_margin_{_market}"])
-                        if _adj.get(
-                                f"clv_adj_minus_baseline_{_market}") is not None:
-                            _diff.append(
-                                _adj[f"clv_adj_minus_baseline_{_market}"])
-                def _mean(values):
-                    return float(sum(values) / len(values)) if values else None
-                _adj_rows.append({
-                    "Pasar": _label,
-                    "CLV same-line n (valid)": len(_same),
-                    "CLV same-line": _mean(_same),
-                    "CLV disesuaikan garis n (valid)": len(_vals),
-                    "CLV disesuaikan garis": _mean(_vals),
-                    "Baseline margin n": len(_base),
-                    "Baseline margin": _mean(_base),
-                    "CLV adj - baseline": _mean(_diff),
-                    "close_quality": str(_qualities),
-                    "Target closing valid AKTIF OU": (
-                        f"{_active_valid_n}/{_active_n} "
-                        f"({(_active_valid_n / _active_n):.1%})"
-                        if _market == "ou" and _active_n else None),
-                })
-            st.markdown(
-                "**CLV Same-Line + Disesuaikan Garis + Baseline Margin**")
-            st.dataframe(pd.DataFrame(_adj_rows), hide_index=True)
-            st.caption(
-                "Ketiga CLV ditampilkan bersama agar tidak memilih yang "
-                "terlihat terbaik. Valid hanya record 1-30 menit sebelum "
-                "kickoff; exact_kickoff dipisah sebagai stratum "
-                "sensitivitas dan tidak masuk metrik utama; setelah "
-                "kickoff dikeluarkan; >60 menit stale_gt_60m. Target "
-                "pipeline: closing valid untuk semua AKTIF OU.")
+                                if _adj.get(f"clv_adj_{_market}") is not None:
+                                    _vals.append(_adj[f"clv_adj_{_market}"])
+                                if _adj.get(f"clv_same_line_{_market}") is not None:
+                                    _same.append(_adj[f"clv_same_line_{_market}"])
+                                if _adj.get(
+                                        f"clv_baseline_margin_{_market}") is not None:
+                                    _base.append(
+                                        _adj[f"clv_baseline_margin_{_market}"])
+                                if _adj.get(
+                                        f"clv_adj_minus_baseline_{_market}") is not None:
+                                    _diff.append(
+                                        _adj[f"clv_adj_minus_baseline_{_market}"])
+                        def _mean(values):
+                            return float(sum(values) / len(values)) if values else None
+                        _adj_rows.append({
+                            "Pasar": _label,
+                            "CLV same-line n (valid)": len(_same),
+                            "CLV same-line": _mean(_same),
+                            "CLV disesuaikan garis n (valid)": len(_vals),
+                            "CLV disesuaikan garis": _mean(_vals),
+                            "Baseline margin n": len(_base),
+                            "Baseline margin": _mean(_base),
+                            "CLV adj - baseline": _mean(_diff),
+                            "close_quality": str(_qualities),
+                            "Target closing valid AKTIF OU": (
+                                f"{_active_valid_n}/{_active_n} "
+                                f"({(_active_valid_n / _active_n):.1%})"
+                                if _market == "ou" and _active_n else None),
+                        })
+                    st.markdown(
+                        "**CLV Same-Line + Disesuaikan Garis + Baseline Margin**")
+                    st.dataframe(pd.DataFrame(_adj_rows), hide_index=True)
+                    st.caption(
+                        "Ketiga CLV ditampilkan bersama agar tidak memilih yang "
+                        "terlihat terbaik. Valid hanya record 1-30 menit sebelum "
+                        "kickoff; exact_kickoff dipisah sebagai stratum "
+                        "sensitivitas dan tidak masuk metrik utama; setelah "
+                        "kickoff dikeluarkan; >60 menit stale_gt_60m. Target "
+                        "pipeline: closing valid untuk semua AKTIF OU.")
 
     # Shadow market_anchor: dinilai prospektif dari snapshot Save Pending.
     # Lazy: evaluator shadow berat (market anchor, confidence, opposite,
@@ -5819,6 +6035,22 @@ def render_performance(session: SessionManager, app_storage, db_storage):
 # ============================================================
 def main():
     st.set_page_config(page_title=APP_TITLE, layout="wide", initial_sidebar_state="expanded")
+    _critical_errors = _critical_local_import_errors()
+    if _critical_errors:
+        # Fallback aman saat redeploy sebagian: tampilkan halaman
+        # pemulihan, jangan instansiasi storage dan jangan izinkan
+        # upload/Save Pending/settlement dengan modul inti hilang.
+        st.title(f"⚽ {APP_TITLE}")
+        st.error(
+            "Aplikasi sedang menyelesaikan redeploy dan modul inti "
+            "belum lengkap. Upload, Save Pending, dan settlement "
+            "ditahan sementara agar dataset tidak tertulis setengah jadi.")
+        st.caption(
+            "Modul inti yang belum tersedia: "
+            + ", ".join(sorted(_critical_errors)))
+        if st.button("🔄 Coba muat ulang", key="retry_local_imports"):
+            st.rerun()
+        return
     load_css()
     session = SessionManager()
 
