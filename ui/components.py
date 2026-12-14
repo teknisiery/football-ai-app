@@ -98,6 +98,7 @@ def render_prediction_card(summary: dict):
     stake_val = summary.get('stake', 0)
     rec_ah = summary.get('prediction_ah')
     stake_ah = summary.get('stake_ah', 0)
+    _paper_ah = bool(summary.get('ah_paper_mode'))
     ah_line = summary.get('ah_line')
     if rec_ah and rec_ah != 'NO BET' and ah_line is not None:
         try:
@@ -125,11 +126,13 @@ def render_prediction_card(summary: dict):
             btts_value += f"<br><small>Yes {float(prob_btts):.0%} / No {1 - float(prob_btts):.0%}</small>"
 
     cards_row2 = [
-        ("🎯", "AH",
+        ("🎯", "Paper AH" if _paper_ah else "AH",
          ah_label,
          "#16a34a" if rec_ah and rec_ah != 'NO BET' else ("#ef4444" if rec_ah == 'NO BET' else "#334155")),
-        ("💵", "Stake AH",
-         f"Rp{stake_ah:,.0f}" if (rec_ah and rec_ah != 'NO BET') else "Rp0",
+        ("💵", "Stake AH (nyata)" if _paper_ah else "Stake AH",
+         ("Rp0<br><small>paper flat Rp100.000</small>" if _paper_ah
+          and summary.get('ah_paper_would_be_active') else
+          f"Rp{stake_ah:,.0f}" if (rec_ah and rec_ah != 'NO BET') else "Rp0"),
          "#16a34a" if stake_ah > 0 else "#6b7280"),
         ("🤝", "BTTS",
          btts_value,

@@ -163,6 +163,25 @@ except ImportError:  # redeploy sebagian: opposite AH shadow belum tersedia
     evaluate_opposite_ah_shadow = None
     format_opposite_ah_text = None
 try:
+    from services.shadow_governance import (
+        GOVERNANCE_COLUMNS, SCHEMA_MIGRATION_DESIGN, SHADOW_REGISTRY,
+        TOTAL_HYPOTHESES, apply_paper_ah_to_summary, clv_adjusted,
+        compute_shrunk_decision_shadow, evaluate_paper_ah,
+        evaluate_shrunk_decision_shadow, is_paper_ah, utc_fields,
+    )
+except Exception:  # redeploy sebagian: tata kelola belum tersedia
+    GOVERNANCE_COLUMNS = []
+    SCHEMA_MIGRATION_DESIGN = {}
+    SHADOW_REGISTRY = []
+    TOTAL_HYPOTHESES = 0
+    apply_paper_ah_to_summary = None
+    clv_adjusted = None
+    compute_shrunk_decision_shadow = None
+    evaluate_paper_ah = None
+    evaluate_shrunk_decision_shadow = None
+    is_paper_ah = lambda row: False
+    utc_fields = None
+try:
     from services.pure_fair_odds_shadow import (
         PURE_FAIR_ODDS_COLUMNS,
         compute_pure_fair_odds_shadow,
@@ -432,7 +451,7 @@ class PendingContract:
     ] + CONFIDENCE_RD_COLUMNS + MARKET_ANCHOR_COLUMNS \
         + CONFIDENCE_CALIBRATION_COLUMNS \
         + OPPOSITE_AH_COLUMNS + PURE_FAIR_ODDS_COLUMNS \
-        + OU_EV_FORWARD_COLUMNS + OU_PARLAY_COLUMNS \
+        + OU_EV_FORWARD_COLUMNS + OU_PARLAY_COLUMNS + GOVERNANCE_COLUMNS \
         + PROVENANCE_COLUMNS + CLOSING_COLUMNS
     @classmethod
     def normalize(cls, df):
@@ -1359,12 +1378,28 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
     # cc_*_confidence_production untuk evaluator, tidak ditampilkan.
     if apply_confidence_rd_to_summary is not None:
         apply_confidence_rd_to_summary(summary)
+    # Paper AH (tiga keputusan Ery 2026-12-14): AH dijeda taruhan
+    # nyata; rekomendasi/sisi/garis/odds/EV/confidence R&D tetap
+    # dicatat, stake nyata Rp0, stake hipotetis flat Rp100.000
+    # terpisah. OU tidak berubah. Match lama tidak diubah.
+    if apply_paper_ah_to_summary is not None:
+        apply_paper_ah_to_summary(summary)
+        _cc = summary.get("confidence_calibration_shadow")
+        if isinstance(_cc, dict) and "error" not in _cc:
+            _cc["cc_ah_stake"] = 0.0
+            _cc["cc_ah_active"] = bool(
+                summary.get("ah_paper_would_be_active"))
     # Opposite AH shadow prospektif (definisi dibekukan 2026-12-13).
     # Hanya dicatat; keputusan/stake/threshold AH produksi tidak berubah.
     if compute_opposite_ah_shadow is not None:
         try:
+            _opp_summary = dict(summary)
+            # Definisi opposite beku memakai stake would-be produksi;
+            # paper tidak mengubah status/stake shadow opposite.
+            _opp_summary["stake_ah"] = summary.get(
+                "ah_stake_would_be", summary.get("stake_ah"))
             summary["opposite_ah_shadow"] = (
-                compute_opposite_ah_shadow(summary))
+                compute_opposite_ah_shadow(_opp_summary))
         except Exception as e:
             summary["opposite_ah_shadow"] = {'error': str(e)}
     else:
@@ -1403,6 +1438,18 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
             summary["pure_fair_odds_shadow"] = {'error': str(e)}
     else:
         summary["pure_fair_odds_shadow"] = None
+    # Shadow keputusan probabilitas menyusut 80/20+sigmoid0,75,
+    # aturan beku EV shadow >2%, stake flat hipotetis. Bukan
+    # rekomendasi; keputusan OU dan Paper AH tidak berubah.
+    if compute_shrunk_decision_shadow is not None:
+        try:
+            summary["shrunk_decision_shadow"] = (
+                compute_shrunk_decision_shadow(
+                    summary, kickoff_time=df.get("kickoff_time")))
+        except Exception as e:
+            summary["shrunk_decision_shadow"] = {'error': str(e)}
+    else:
+        summary["shrunk_decision_shadow"] = None
     return summary
 
 
@@ -1907,7 +1954,26 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                 # Asian Handicap — pasar sisi pengganti 1X2.
                 pred_ah = row.get('prediction_ah')
                 stake_ah = row.get('stake_ah')
-                if pred_ah and pred_ah != 'NO BET' and stake_ah is not None and float(stake_ah) > 0:
+                if is_paper_ah(row):
+                    _paper_line = _safe_float(row.get('ah_line'))
+                    _paper_side = str(pred_ah or row.get(
+                        'ah_model_side') or '').strip().upper()
+                    _paper_odds = _safe_float(row.get('ah_selected_odds'))
+                    _line_txt = (
+                        f" {display_ah_line(_paper_line, _paper_side):+.2f}"
+                        if _paper_line is not None
+                        and _paper_side in ('HOME', 'AWAY') else "")
+                    _odds_txt = (
+                        f" @{_paper_odds:.2f}"
+                        if _paper_odds and _paper_odds > 1 else "")
+                    _hypo = _safe_float(
+                        row.get('ah_paper_stake_hypothetical')) or 0.0
+                    lines.append(
+                        f"Paper AH ({_paper_side or 'NO BET'}{_line_txt}"
+                        f"{_odds_txt} - stake nyata Rp0"
+                        + (f", paper flat Rp{_hypo:,.0f})" if _hypo > 0
+                           else ", NO BET paper)"))
+                elif pred_ah and pred_ah != 'NO BET' and stake_ah is not None and float(stake_ah) > 0:
                     ah_line = row.get('ah_line')
                     odds_col = 'ah_home_odds' if str(pred_ah).upper() == 'HOME' else 'ah_away_odds'
                     odds_ah = row.get(odds_col)
@@ -3477,6 +3543,27 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
     except:
         raw = pd.DataFrame()
     render_opposite_ah_shadow_summary(storage, raw)
+    st.caption(
+        "Paper AH sejak 14 Des 2026: rekomendasi AH tetap dicatat, "
+        "stake nyata Rp0, ROI paper flat Rp100.000 terpisah dari "
+        "akumulasi taruhan nyata. Match lama tidak diubah.")
+    if evaluate_paper_ah is not None:
+        try:
+            _paper_pending = storage.load_dataframe(
+                ResourceRegistry.PENDING)
+        except Exception:
+            _paper_pending = pd.DataFrame()
+        _paper_eval = evaluate_paper_ah(
+            raw, pending_df=_paper_pending)
+        if _paper_eval.get("settled_n") or _paper_eval.get("pending_n"):
+            st.metric(
+                "ROI Paper AH (flat hipotetis)",
+                f"{_paper_eval['roi_paper']:+.2%}"
+                if _paper_eval.get("roi_paper") is not None else "-",
+                delta=f"Profit paper Rp{_paper_eval['profit_paper']:+,.0f} "
+                      f"· {_paper_eval['paper_bets']} paper settle · "
+                      f"{_paper_eval['pending_n']} Pending · "
+                      "profit nyata Rp0")
     if raw.empty:
         st.info("Belum ada data history.")
         return
@@ -3486,7 +3573,8 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
         return
 
     df = raw.dropna(subset=['prediction_ah']).copy()
-    bets_df = df[df['prediction_ah'] != 'NO BET'].copy()
+    bets_df = df[(df['prediction_ah'] != 'NO BET') & ~df.apply(
+        lambda r: is_paper_ah(r.to_dict()), axis=1)].copy()
     nobet_df = df[df['prediction_ah'] == 'NO BET'].copy()
 
     if not bets_df.empty:
@@ -3624,6 +3712,33 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                     bg = "#334155"
                     pred_str = "AH tidak tersedia"
                     status_str = ""
+                elif is_paper_ah(row.to_dict()):
+                    top_pick = pred if pred in ('HOME', 'AWAY') else ah_top_pick(row.to_dict())
+                    display_line = _safe_float(row.get('ah_display_line'))
+                    if display_line is None and top_pick:
+                        internal_line = _safe_float(row.get('ah_line'))
+                        display_line = (
+                            display_ah_line(internal_line, top_pick)
+                            if internal_line is not None else None)
+                    pred_str = (
+                        f"Paper AH {top_pick} {display_line:+.2f}"
+                        if top_pick and display_line is not None
+                        else "Paper AH")
+                    _hypo = _safe_float(
+                        row.get('ah_paper_stake_hypothetical')) or 0.0
+                    _odds = _safe_float(row.get('ah_selected_odds'))
+                    _paper_profit = 0.0
+                    _paper_result = ""
+                    if _hypo > 0 and top_pick and _odds and _odds > 1:
+                        _paper_profit, _paper_result = settle_ah(
+                            home_goals, away_goals,
+                            _safe_float(row.get('ah_line')) or 0.0,
+                            top_pick, _hypo, _odds)
+                    status_str = (
+                        f"Stake nyata Rp0 | paper flat Rp{_hypo:,.0f} | "
+                        f"{_paper_result} | profit paper "
+                        f"Rp {_paper_profit:+,.0f}")
+                    bg = "#334155"
                 elif pred == 'NO BET' or stake_ah <= 0:
                     # Tampilkan pilihan model (sisi + line) dan label
                     # NO BET eksplisit beserta verdict-nya.
@@ -4550,6 +4665,33 @@ def render_learning(session: SessionManager, storage: StorageProvider):
         else:
             st.dataframe(pd.DataFrame(clv_rows), hide_index=True)
             st.caption("CLV = odds taruhan / odds penutupan − 1, hanya bila garis closing sama dengan garis taruhan. Closing pada garis berbeda disimpan sebagai pergerakan pasar, bukan CLV.")
+        if clv_adjusted is not None:
+            _adj_rows = []
+            for _market, _label in (("ou", "OU"), ("ah", "AH")):
+                _vals, _qualities = [], {}
+                for _, _row in hist.iterrows():
+                    _adj = clv_adjusted(_row.to_dict())
+                    _q = _adj.get(f"close_quality_{_market}")
+                    _qualities[_q] = _qualities.get(_q, 0) + 1
+                    # Metrik utama hanya close valid 0-30m sebelum
+                    # kickoff; setelah kickoff/stale dikeluarkan.
+                    if _q == "valid" and _adj.get(
+                            f"clv_adj_{_market}") is not None:
+                        _vals.append(_adj[f"clv_adj_{_market}"])
+                _adj_rows.append({
+                    "Pasar": _label,
+                    "CLV disesuaikan garis n (valid)": len(_vals),
+                    "Rata-rata EV vs penutupan": (
+                        float(sum(_vals) / len(_vals)) if _vals else None),
+                    "close_quality": str(_qualities),
+                })
+            st.markdown("**CLV Disesuaikan Garis + close_quality**")
+            st.dataframe(pd.DataFrame(_adj_rows), hide_index=True)
+            st.caption(
+                "EV taruhan terhadap distribusi penutupan tanpa margin. "
+                "Valid hanya record 0-30 menit sebelum kickoff; "
+                "setelah kickoff dikeluarkan dari metrik utama; "
+                ">60 menit ditandai stale_gt_60m.")
 
     # Shadow market_anchor: dinilai prospektif dari snapshot Save Pending.
     # Lazy: evaluator shadow berat (market anchor, confidence, opposite,
@@ -4558,6 +4700,65 @@ def render_learning(session: SessionManager, storage: StorageProvider):
     # evaluator + fingerprint sekaligus (crash Oh no 2026-12-13).
     if st.checkbox("Tampilkan Evaluator Shadow Learning (berat)",
                    value=False, key="show_shadow_evaluators"):
+        st.markdown("**Registri Shadow (tata kelola)**")
+        st.caption(
+            "Metrik utama semua shadow: selisih Brier fraksional "
+            "berpasangan vs pasar (pasar - shadow; positif = shadow "
+            "lebih baik). Gerbang sekunder wajib ROI stake flat dan "
+            "CLV disesuaikan garis. Promosi hanya setelah sampel "
+            "minimum dan koreksi Holm keluarga shadow.")
+        if SHADOW_REGISTRY:
+            st.dataframe(pd.DataFrame([{
+                "Shadow": r["shadow"],
+                "Beku": r["freeze_date"],
+                "Metrik utama": r["primary_metric"],
+                "Gerbang sekunder": r["secondary_gates"],
+                "Sampel minimum": r["min_sample"],
+                "Hipotesis": r["hypotheses"],
+                "Holm alpha keluarga": r["holm_alpha_family"],
+            } for r in SHADOW_REGISTRY]), hide_index=True)
+            st.caption(
+                f"Total hipotesis registri: {TOTAL_HYPOTHESES}. "
+                f"Migrasi skema: {SCHEMA_MIGRATION_DESIGN.get('status')} "
+                "— dual-write matches/odds_snapshots/predictions/"
+                "shadows/results, rekonsiliasi paralel, belum cutover.")
+        st.markdown("**Shadow Keputusan Probabilitas Menyusut 80/20**")
+        if evaluate_shrunk_decision_shadow is None:
+            st.info("Modul shadow keputusan menyusut belum tersedia.")
+        else:
+            try:
+                _shrunk_pending = storage.load_dataframe(
+                    ResourceRegistry.PENDING)
+            except Exception:
+                _shrunk_pending = pd.DataFrame()
+            try:
+                _shrunk_dataset = storage.load_dataframe(
+                    ResourceRegistry.DATASET_WITH_GOAL)
+            except Exception:
+                _shrunk_dataset = pd.DataFrame()
+            _shrunk_eval = evaluate_shrunk_decision_shadow(
+                hist, pending_df=_shrunk_pending,
+                dataset_df=_shrunk_dataset)
+            if not _shrunk_eval.get("total_snapshot_n"):
+                st.info(
+                    "Belum ada snapshot shadow keputusan menyusut. "
+                    "Snapshot mulai tersimpan pada Save Pending "
+                    "berikutnya; aturan beku EV shadow >2%, stake "
+                    "flat hipotetis Rp100.000.")
+            else:
+                st.dataframe(pd.DataFrame([{
+                    "Pasar": _m.upper(),
+                    "Pending": _shrunk_eval[_m]["pending_n"],
+                    "Settle": _shrunk_eval[_m]["settled_n"],
+                    "Taruhan shadow": _shrunk_eval[_m]["bets"],
+                    "Brier shadow": _shrunk_eval[_m]["brier_shadow"],
+                    "Brier pasar": _shrunk_eval[_m]["brier_market"],
+                    "Selisih Brier (utama)": _shrunk_eval[_m][
+                        "brier_diff_market_minus_shadow"],
+                    "ROI flat": _shrunk_eval[_m]["roi_flat"],
+                    "CLV adj n": _shrunk_eval[_m]["clv_adj_n"],
+                    "CLV adj rata-rata": _shrunk_eval[_m]["clv_adj_mean"],
+                } for _m in ("ou", "ah")]), hide_index=True)
         st.markdown("**Shadow Market Anchor**")
         if evaluate_market_anchor_shadow is None:
             st.info("Modul shadow market_anchor belum tersedia.")
@@ -5810,6 +6011,22 @@ def main():
                                     row[_col] = ou_fwd_data.get(_col)
                                 row['summary_json'] = summary_to_json(summary)
 
+                            # Paper AH + shadow keputusan menyusut
+                            # dibekukan saat Save Pending. Stake AH
+                            # nyata Rp0; OU tidak berubah.
+                            for _col in GOVERNANCE_COLUMNS:
+                                if _col in summary:
+                                    row[_col] = summary.get(_col)
+                            _shrunk_data = summary.get(
+                                'shrunk_decision_shadow') or {}
+                            if _shrunk_data and 'error' not in _shrunk_data:
+                                for _col in GOVERNANCE_COLUMNS:
+                                    if _col in _shrunk_data:
+                                        row[_col] = _shrunk_data.get(_col)
+                            if clv_adjusted is not None:
+                                row.update(clv_adjusted(row))
+                            if utc_fields is not None:
+                                row.update(utc_fields(row))
                             # Provenance dibekukan saat Save Pending:
                             # waktu prediksi presisi, sumber/waktu odds
                             # dari CSV bila ada, status statistik liga.
@@ -5820,6 +6037,8 @@ def main():
                                         session.state.league_refresh_status),
                                     league_refresh_at=(
                                         session.state.league_refresh_at)))
+                            if utc_fields is not None:
+                                row.update(utc_fields(row))
 
                             db = DatabaseManager(db_storage)
                             existing_hist = db.load_history()

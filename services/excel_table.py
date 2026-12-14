@@ -173,9 +173,20 @@ def _ah_side(row: dict) -> str:
     return ""
 
 
+def _is_paper_ah(row: dict) -> bool:
+    value = row.get("ah_paper_mode")
+    if isinstance(value, bool):
+        return value
+    return _text(value).lower() in ("true", "1", "yes", "ya")
+
+
 def _ah_state(row: dict) -> str:
     prediction = _text(row.get("prediction_ah")).upper()
     stake = _num(row.get("stake_ah"))
+    if _is_paper_ah(row):
+        # Paper AH (Ery 2026-12-14): rekomendasi tetap dicatat,
+        # stake nyata Rp0; bukan NO BET dan bukan taruhan aktif.
+        return "paper"
     if prediction == "NO BET" or (
             prediction in ("HOME", "AWAY") and stake == 0):
         return "no_bet"
@@ -241,6 +252,19 @@ def _ah_result_profit(row: dict, settled: bool):
     if not settled:
         return "", None
     state = _ah_state(row)
+    if state == "paper":
+        # Profit nyata Rp0; hasil paper ditandai terpisah.
+        side = _ah_side(row)
+        home_goals = _int_score(row.get("home_goals"))
+        away_goals = _int_score(row.get("away_goals"))
+        line = _num(row.get("ah_line"))
+        odds = _ah_odds(row, side)
+        hypo = _num(row.get("ah_paper_stake_hypothetical")) or 0.0
+        if None in (home_goals, away_goals, line, odds) or hypo <= 0:
+            return "Paper AH", 0.0
+        paper_profit, result = settle_ah(
+            home_goals, away_goals, line, side, hypo, odds)
+        return f"Paper AH {result} (hipotetis Rp{paper_profit:+,.0f})", 0.0
     if state == "no_bet":
         return _no_bet_result(ah_nobet(row)), 0.0
     if state != "active":
@@ -306,14 +330,16 @@ def _row_to_excel(row: dict, status: str) -> dict:
         tips_ah = ah_side
         if ah_display_line is not None:
             tips_ah += f" {ah_display_line:+.2f}"
-        if ah_state == "no_bet":
+        if ah_state == "paper":
+            tips_ah = f"Paper AH {tips_ah}"
+        elif ah_state == "no_bet":
             tips_ah = f"NO BET {tips_ah}"
     elif ah_state == "no_bet":
         tips_ah = "NO BET"
     else:
         tips_ah = "-"
     stake_ah = _num(row.get("stake_ah"))
-    if ah_state == "no_bet":
+    if ah_state in ("no_bet", "paper"):
         stake_ah = 0.0
     elif ah_state != "active":
         stake_ah = None
