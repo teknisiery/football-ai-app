@@ -219,3 +219,94 @@ def confidence_filter_mask(df, option):
     if option == "Legacy >70%":
         return (~rd) & (conf > 0.70)
     return pd.Series(True, index=df.index)
+
+
+CONFIDENCE_DISPLAY_VERSION = "confidence-rd-range-cap60-v1"
+CONFIDENCE_DISPLAY_CAP = 0.60
+NO_BET_ZONE = (0.48, 0.52)
+BIN_PROOF_MIN_N = 300
+BIN_PROOF_MAX_DIFF_PP = 3.0
+
+
+def confidence_display_range(value) -> Optional[str]:
+    """Rentang tampil blend; exact tersimpan tidak diubah, cap 60%."""
+    prob = _prob(value)
+    if prob is None:
+        return None
+    if prob >= CONFIDENCE_DISPLAY_CAP:
+        return "60% (cap)"
+    if prob < 0.48:
+        return "<48%"
+    if prob < 0.52:
+        return "48–52%"
+    if prob < 0.55:
+        return "52–55%"
+    if prob < 0.58:
+        return "55–58%"
+    return "58–60%"
+
+
+def confidence_zone(value) -> Optional[str]:
+    prob = _prob(value)
+    if prob is None:
+        return None
+    return "zona NO BET 48–52% (shadow/display)" if 0.48 <= prob < 0.52 else None
+
+
+def confidence_direction(row, market) -> Optional[str]:
+    market = str(market or "").strip().lower()
+    candidates = []
+    if market == "ou":
+        candidates = [_get(row, "cc_ou_side"), _get(row, "prediction"),
+                      _get(row, "ou_direction")]
+    elif market == "ah":
+        candidates = [_get(row, "cc_ah_side"), _get(row, "ah_model_side"),
+                      _get(row, "ah_side")]
+    for value in candidates:
+        text = str(value or "").strip().upper()
+        for token in ("OVER", "UNDER", "HOME", "AWAY"):
+            if text.startswith(token):
+                return token
+    return None
+
+
+def confidence_display_text(row, market) -> Optional[str]:
+    """Arah + rentang + zona; display saja, bukan keputusan."""
+    if not is_confidence_rd(row):
+        return None
+    value = rd_confidence(row, market)
+    display = confidence_display_range(value)
+    if display is None:
+        return None
+    parts = []
+    direction = confidence_direction(row, market)
+    if direction:
+        parts.append(direction)
+    parts.append(display)
+    zone = confidence_zone(value)
+    if zone:
+        parts.append(zone)
+    return " · ".join(parts)
+
+
+def bin_proof(mean_confidence, accuracy, n):
+    """Bukti bin: n>=300, |klaim-nyata|<=3pp, CI90 selisih (pp).
+
+    CI memakai SE binomial outcome fraksional sebagai aproksimasi
+    konservatif sederhana; bukan gerbang promosi keputusan.
+    """
+    mean = _prob(mean_confidence); acc = _prob(accuracy)
+    try:
+        count = int(n)
+    except (TypeError, ValueError):
+        count = 0
+    if mean is None or acc is None or count <= 0:
+        return {"proven": False, "diff_pp": None, "ci90_pp": None}
+    diff_pp = (mean - acc) * 100.0
+    se_pp = 100.0 * math.sqrt(max(acc * (1.0 - acc), 0.0) / count)
+    half = 1.645 * se_pp
+    return {
+        "proven": count >= BIN_PROOF_MIN_N and abs(diff_pp) <= BIN_PROOF_MAX_DIFF_PP,
+        "diff_pp": diff_pp,
+        "ci90_pp": (diff_pp - half, diff_pp + half),
+    }

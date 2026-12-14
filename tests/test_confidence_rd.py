@@ -158,3 +158,25 @@ def test_app_wiring_no_legacy_display_for_new_matches():
     decision = (ROOT / "services" / "decision_engine.py")
     if decision.exists():
         assert "confidence" not in decision.read_text()
+
+
+def test_confidence_display_range_cap_and_zone():
+    from services.confidence_rd import (
+        confidence_display_range, confidence_display_text)
+    assert confidence_display_range(0.535) == "52–55%"
+    assert confidence_display_range(0.50) == "48–52%"
+    assert confidence_display_range(0.72) == "60% (cap)"
+    row = {"confidence_rd_version": "confidence-rd-v1",
+           "confidence_ou_rd": 0.50, "cc_ou_side": "UNDER"}
+    assert confidence_display_text(row, "ou") == (
+        "UNDER · 48–52% · zona NO BET 48–52% (shadow/display)")
+    legacy = {"confidence_ou": 0.82, "prediction": "OVER"}
+    assert confidence_display_text(legacy, "ou") is None
+
+
+def test_bin_proof_definition():
+    from services.confidence_rd import bin_proof
+    assert bin_proof(0.53, 0.51, 300)["proven"] is True
+    assert bin_proof(0.53, 0.51, 299)["proven"] is False
+    assert bin_proof(0.60, 0.55, 500)["proven"] is False
+    assert bin_proof(0.53, 0.51, 300)["ci90_pp"] is not None

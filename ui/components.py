@@ -3,6 +3,11 @@
 import streamlit as st
 from services.ah_decision import display_ah_line
 from utils import safe_html, round_stake
+try:
+    from services.confidence_rd import confidence_display_range, confidence_display_text
+except Exception:
+    confidence_display_range = lambda value: None
+    confidence_display_text = lambda row, market: None
 
 
 def _render_horizontal_metric_row(cards, allow_html=False):
@@ -88,7 +93,7 @@ def render_prediction_card(summary: dict):
     _render_horizontal_metric_row([
         ("⚽", "Expected Goal", f"{expected_goal:.2f}", eg_c(expected_goal)),
         ("📈", "Confidence OU (R&D)" if _rd_era else "Confidence OU (legacy)",
-         f"{confidence_ou:.0%}" if confidence_ou is not None else "-",
+         (confidence_display_text(summary, 'ou') or confidence_display_range(confidence_ou) or "-") if _rd_era else (f"{confidence_ou:.0%}" if confidence_ou is not None else "-"),
          conf_color((confidence_ou or 0) * 100, _rd_era)),
         ("💰", "EV Over", f"{ev_over:+.3f}<br>Odds: {over_odds:.2f}", ev_c(ev_over)),
         ("💰", "EV Under", f"{ev_under:+.3f}<br>Odds: {under_odds:.2f}", ev_c(ev_under)),
@@ -98,7 +103,6 @@ def render_prediction_card(summary: dict):
     stake_val = summary.get('stake', 0)
     rec_ah = summary.get('prediction_ah')
     stake_ah = summary.get('stake_ah', 0)
-    _paper_ah = bool(summary.get('ah_paper_mode'))
     ah_line = summary.get('ah_line')
     if rec_ah and rec_ah != 'NO BET' and ah_line is not None:
         try:
@@ -126,13 +130,11 @@ def render_prediction_card(summary: dict):
             btts_value += f"<br><small>Yes {float(prob_btts):.0%} / No {1 - float(prob_btts):.0%}</small>"
 
     cards_row2 = [
-        ("🎯", "Paper AH" if _paper_ah else "AH",
+        ("🎯", "AH",
          ah_label,
          "#16a34a" if rec_ah and rec_ah != 'NO BET' else ("#ef4444" if rec_ah == 'NO BET' else "#334155")),
-        ("💵", "Stake AH (nyata)" if _paper_ah else "Stake AH",
-         ("Rp0<br><small>paper flat Rp100.000</small>" if _paper_ah
-          and summary.get('ah_paper_would_be_active') else
-          f"Rp{stake_ah:,.0f}" if (rec_ah and rec_ah != 'NO BET') else "Rp0"),
+        ("💵", "Stake AH",
+         f"Rp{stake_ah:,.0f}" if (rec_ah and rec_ah != 'NO BET') else "Rp0",
          "#16a34a" if stake_ah > 0 else "#6b7280"),
         ("🤝", "BTTS",
          btts_value,
@@ -158,7 +160,9 @@ def render_prediction_card(summary: dict):
                     rd = shadow
                 if rd is None:
                     continue
-                parts.append(f"{market.upper()} R&D {float(rd):.0%}")
+                _row = dict(summary); _row[f'confidence_{market}_rd'] = rd
+                _disp = confidence_display_text(_row, market) or confidence_display_range(rd)
+                parts.append(f"{market.upper()} R&D {_disp}")
             else:
                 if production is None and shadow is None:
                     continue
@@ -172,7 +176,8 @@ def render_prediction_card(summary: dict):
         if parts:
             st.caption(
                 ("Confidence R&D (blend pasar 80% + model 20%, "
-                 "disusutkan ke 50%): " if _rd_era else "Confidence: ")
+                 "rentang tampil cap 60%, zona NO BET 48–52% "
+                 "shadow/display): " if _rd_era else "Confidence: ")
                 + " | ".join(parts))
 
     # Baris ketiga: Correct Score top 3 (skor top-3 model).

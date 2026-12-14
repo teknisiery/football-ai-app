@@ -133,7 +133,10 @@ try:
         CONFIDENCE_RD_COLUMNS,
         apply_confidence_rd_to_row,
         apply_confidence_rd_to_summary,
+        bin_proof,
         confidence_badge_color,
+        confidence_display_range,
+        confidence_display_text,
         confidence_filter_mask,
         confidence_label,
         is_confidence_rd,
@@ -147,7 +150,10 @@ except Exception:  # redeploy sebagian: confidence R&D belum tersedia
         "confidence_ah_rd", "confidence_ah"]
     apply_confidence_rd_to_row = None
     apply_confidence_rd_to_summary = None
+    bin_proof = None
     confidence_badge_color = None
+    confidence_display_range = lambda value: None
+    confidence_display_text = lambda row, market: None
     confidence_filter_mask = None
     confidence_label = None
     is_confidence_rd = lambda row: False
@@ -1929,7 +1935,7 @@ def render_pending(session: SessionManager, storage: StorageProvider):
             bg = (confidence_badge_color(conf_val, _rd_era)
                   if confidence_badge_color else "#334155")
             text_color = "black" if bg == "#eab308" else "white"
-            conf_badge = f"{conf_pct:.0f}%"
+            conf_badge = (confidence_display_range(conf_val) if _rd_era else f"{conf_pct:.0f}%") or "?"
         else:
             bg = "#334155"; text_color = "white"
             conf_badge = "?"
@@ -2799,8 +2805,10 @@ def confidence_calibration_text(row, market):
         rd = main_confidence(row, market)
         if rd is None:
             return f"Confidence {label} (R&D): -"
-        return (f"Confidence {label} (R&D): {rd:.0%} "
-                f"(blend pasar 80% + model 20%, disusutkan ke 50%)")
+        display = confidence_display_text(row, market) or confidence_display_range(rd)
+        return (f"Confidence {label} (R&D): {display} "
+                f"(blend pasar 80% + model 20%, rentang tampil cap 60%; "
+                f"exact tersimpan tidak diubah)")
     production = _safe_float(row.get(f'cc_{market}_confidence_production'))
     shadow = _safe_float(row.get(f'cc_{market}_confidence_shadow'))
     if production is None and shadow is None:
@@ -2976,8 +2984,9 @@ def ah_confidence_text(row, side):
     parts = []
     if is_confidence_rd(row):
         rd = main_confidence(row, 'ah')
+        display = confidence_display_text(row, 'ah')
         parts.append(
-            f"Conf AH (R&D): {rd:.0%}" if rd is not None
+            f"Conf AH (R&D): {display}" if display
             else "Conf AH (R&D): -")
     elif model_prob is not None:
         parts.append(f"Conf AH (legacy): {model_prob:.0%}")
@@ -3357,8 +3366,9 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
                 _conf_ou = main_confidence(row, 'ou')
                 if _conf_ou is not None:
                     _era = "R&D" if is_confidence_rd(row) else "legacy"
-                    conf_parts.append(
-                        f"Conf OU ({_era}): {_conf_ou * 100:.0f}%")
+                    _disp = (confidence_display_text(row, 'ou')
+                             if _era == "R&D" else f"{_conf_ou * 100:.0f}%")
+                    conf_parts.append(f"Conf OU ({_era}): {_disp}")
                 if not is_confidence_rd(row):
                     conf_btts = row.get('confidence_btts')
                     if conf_btts is not None and not pd.isna(conf_btts):
@@ -5170,6 +5180,21 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                 "Snapshot mulai tersimpan pada Save Pending berikutnya; "
                 "confidence tidak memengaruhi taruhan.")
         else:
+            try:
+                import hashlib as _hashlib
+                _snap = hist[_cc_cols(hist)] if len(hist) else hist
+                _hash = _hashlib.sha256(
+                    _snap.to_csv(index=False).encode()).hexdigest()[:16]
+                _period = ""
+                if "kickoff_time" in hist.columns and len(hist):
+                    _ko = hist["kickoff_time"].dropna().astype(str)
+                    if len(_ko):
+                        _period = f" · periode kickoff {_ko.min()} s.d. {_ko.max()}"
+                st.caption(
+                    f"Reproduksibilitas evaluator: hash snapshot {_hash} · "
+                    f"versi confidence-rd-v1/range-cap60-v1{_period}.")
+            except Exception:
+                pass
             variant_labels = {
                 "model_raw": "Model mentah",
                 "market": "Pasar de-vig",
@@ -5215,7 +5240,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                             "Status": entry.get("status"),
                             "Sisi/garis": side_line,
                             "Confidence R&D": (
-                                f"{shadow:.0%}" if shadow is not None else "-"),
+                                confidence_display_range(shadow) or "-"),
                             "Stake": (
                                 f"Rp{stake:,.0f}" if stake is not None else "-"),
                         })
@@ -5246,12 +5271,27 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                     st.caption(
                         f"Calibration bins confidence R&D {market.upper()}: "
                         "mean confidence harus mendekati akurasi fraksional.")
-                    st.dataframe(pd.DataFrame([{
-                        "Bin": b.get("label"),
-                        "n": b.get("n"),
-                        "Mean confidence": b.get("mean_confidence"),
-                        "Akurasi fraksional": b.get("accuracy"),
-                    } for b in shadow_bins]), hide_index=True)
+                    bin_rows = []
+                    for b in shadow_bins:
+                        proof = (bin_proof(b.get("mean_confidence"),
+                                           b.get("accuracy"), b.get("n"))
+                                 if bin_proof else {})
+                        ci = proof.get("ci90_pp")
+                        bin_rows.append({
+                            "Bin": b.get("label"), "n": b.get("n"),
+                            "Mean confidence": b.get("mean_confidence"),
+                            "Akurasi fraksional": b.get("accuracy"),
+                            "Selisih pp": proof.get("diff_pp"),
+                            "CI90 selisih pp": (
+                                f"[{ci[0]:+.1f}, {ci[1]:+.1f}]" if ci else "-"),
+                            "Terbukti (n≥300, |selisih|≤3pp)": (
+                                "ya" if proof.get("proven") else "belum"),
+                        })
+                    st.dataframe(pd.DataFrame(bin_rows), hide_index=True)
+                    st.caption(
+                        "Bin terbukti hanya bila n≥300 dan |klaim−nyata|≤3pp "
+                        "dengan CI90 ditampilkan; cap tampil 60% tidak "
+                        "mengubah exact tersimpan.")
             st.caption(
                 "Snapshot Pending hanya dihitung sebagai menunggu settlement. "
                 "Outcome garis kuarter fraksional (half win 0,75, push 0,5, "
