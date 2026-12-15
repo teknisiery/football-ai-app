@@ -60,6 +60,99 @@ def _num(value):
     return out if math.isfinite(out) else None
 
 
+STATS_SOURCE_REQUIRED = "makeyourstats"
+
+
+def parse_iso_utc(value):
+    """Timestamp ISO berzona -> string UTC '...Z', selain itu None.
+
+    Tanggal polos dan timestamp naive tanpa zona ditolak: provenance
+    stats wajib eksplisit UTC, tidak ditebak zonanya.
+    """
+    text = _clean(value)
+    if not text or "T" not in text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def resolve_stats_provenance(row) -> dict:
+    """Baca provenance stats, termasuk 60 baris lama 13-14 Des 2026 yang
+    timestamp-nya nyangkut di stats_source dan stats_snapshot_at kosong.
+
+    Data tersimpan tidak diubah; ini hanya pembacaan evaluator. Sumber
+    baris tertukar tidak dikarang (None) karena nilai aslinya tertimpa
+    timestamp.
+    """
+    row = row or {}
+    source = _clean(row.get("stats_source")
+                    or row.get("team_stats_source"))
+    snapshot = _clean(row.get("stats_snapshot_at")
+                      or row.get("stats_snapshot_utc"))
+    snapshot_utc = parse_iso_utc(snapshot)
+    if snapshot_utc is not None:
+        return {
+            "stats_source": (
+                None if parse_iso_utc(source) is not None else source),
+            "stats_snapshot_at": snapshot_utc,
+            "stats_provenance_swapped": False,
+        }
+    source_utc = parse_iso_utc(source)
+    if source_utc is not None:
+        return {
+            "stats_source": None,
+            "stats_snapshot_at": source_utc,
+            "stats_provenance_swapped": True,
+        }
+    return {
+        "stats_source": source,
+        "stats_snapshot_at": None,
+        "stats_provenance_swapped": False,
+    }
+
+
+def validate_stats_provenance(row) -> list:
+    """Gate sebelum upload/Save Pending: tolak provenance stats yang
+    kosong/tertukar agar pola geser kolom 13-14 Des tidak terulang."""
+    row = row or {}
+    source = _clean(row.get("stats_source")
+                    or row.get("team_stats_source"))
+    snapshot = _clean(row.get("stats_snapshot_at")
+                      or row.get("stats_snapshot_utc"))
+    errors = []
+    if source is None:
+        errors.append(
+            "stats_source kosong: wajib 'makeyourstats'.")
+    elif parse_iso_utc(source) is not None:
+        errors.append(
+            f"stats_source berisi timestamp ({source}) — kolom "
+            "tertukar: timestamp wajib di stats_snapshot_at dan "
+            "stats_source wajib 'makeyourstats'.")
+    elif source.lower() != STATS_SOURCE_REQUIRED:
+        errors.append(
+            f"stats_source='{source}' tidak diterima: wajib "
+            "'makeyourstats'.")
+    if snapshot is None:
+        errors.append(
+            "stats_snapshot_at kosong: wajib timestamp UTC ISO, "
+            "contoh 2026-12-15T01:00:00Z.")
+    elif snapshot.lower() == STATS_SOURCE_REQUIRED:
+        errors.append(
+            "stats_snapshot_at berisi 'makeyourstats' — kolom "
+            "tertukar: timestamp UTC ISO wajib di stats_snapshot_at "
+            "dan stats_source wajib 'makeyourstats'.")
+    elif parse_iso_utc(snapshot) is None:
+        errors.append(
+            f"stats_snapshot_at='{snapshot}' bukan timestamp UTC "
+            "ISO berzona: wajib format 2026-12-15T01:00:00Z.")
+    return errors
+
+
 def _kickoff_utc(value):
     text = _clean(value)
     if not text:
@@ -277,6 +370,9 @@ def build_prediction_provenance(row, league_refresh_status=None,
     avg_goals = _num((league_refresh_status or {}).get("league_avg_goals"))
     if avg_goals is None:
         avg_goals = _num(row.get("league_avg_goals"))
+    # Baris lama tertukar dibaca timestamp-nya dari stats_source;
+    # baris baru sudah ditolak gate validate_stats_provenance.
+    stats_prov = resolve_stats_provenance(row)
     return {
         "prediction_time": now.isoformat(),
         "prediction_after_kickoff": (
@@ -285,11 +381,8 @@ def build_prediction_provenance(row, league_refresh_status=None,
         "odds_bookmaker": _clean(row.get("odds_bookmaker")),
         "odds_snapshot_at": _clean(
             row.get("odds_snapshot_at") or row.get("odds_snapshot_utc")),
-        "stats_source": _clean(
-            row.get("stats_source") or row.get("team_stats_source"))
-        or "unknown",
-        "stats_snapshot_at": _clean(
-            row.get("stats_snapshot_at") or row.get("stats_snapshot_utc")),
+        "stats_source": stats_prov["stats_source"] or "unknown",
+        "stats_snapshot_at": stats_prov["stats_snapshot_at"],
         "league_stats_source": league_source,
         "league_stats_status": status,
         "league_stats_snapshot_at": _clean(league_refresh_at),

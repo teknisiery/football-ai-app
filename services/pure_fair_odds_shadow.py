@@ -19,6 +19,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
+try:
+    from services.provenance import resolve_stats_provenance
+except Exception:  # redeploy sebagian: modul lama belum punya helper
+    resolve_stats_provenance = None
+
 PURE_FAIR_ODDS_VERSION = "pure-fair-odds-shadow-v1"
 _CANDIDATES = ("a", "b")
 _MARKETS = ("1x2", "ah", "ou", "cs")
@@ -256,6 +261,15 @@ def _provenance(row, kickoff_utc):
     for name, (source_names, time_names) in specs.items():
         source = _get(row, *source_names)
         stamp_raw = _get(row, *time_names)
+        swapped = False
+        if name == "stats" and resolve_stats_provenance is not None:
+            # 60 baris lama: timestamp nyangkut di stats_source dibaca
+            # sebagai snapshot; sumber asli tertimpa, tidak dikarang,
+            # tetapi bukti snapshot sebelum kickoff tetap diakui.
+            resolved = resolve_stats_provenance(row)
+            source = resolved["stats_source"]
+            stamp_raw = resolved["stats_snapshot_at"]
+            swapped = resolved["stats_provenance_swapped"]
         stamp = _parse_time(stamp_raw)
         # Timestamp provenance rutinitas dinyatakan UTC ISO. Bila tanpa
         # offset, jangan tafsirkan sebagai WIB seperti kickoff.
@@ -277,8 +291,9 @@ def _provenance(row, kickoff_utc):
             "source": str(source) if source else None,
             "snapshot_at_utc": stamp.isoformat() if stamp else None,
             "before_kickoff": before,
+            "swapped_legacy": swapped,
         }
-        complete = complete and bool(source) and before
+        complete = complete and (bool(source) or swapped) and before
     out["complete_before_kickoff"] = complete
     return out
 

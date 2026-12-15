@@ -37,6 +37,11 @@ import math
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+try:
+    from services.provenance import resolve_stats_provenance
+except Exception:  # redeploy sebagian: modul lama belum punya helper
+    resolve_stats_provenance = None
+
 AH_V3_VERSION = "ah-v3-residual-paper-v1-20261214"
 AH_V3_RULE = ("lambda_xga_aware_as_l5_home_adv_0.35_dc_rho_-0.1_"
               "blend80_market_20_v3_ev_blend_gt_2pct_paper_flat100k")
@@ -351,11 +356,18 @@ def compute_ah_v3_shadow(feature_row=None, summary=None,
         "ah_v3_odds_snapshot_at_utc": _iso_utc(_get(
             feature_row, "ah_v3_odds_snapshot_at_utc",
             "odds_snapshot_at"), timezone.utc),
+        # Baris lama tertukar: timestamp di stats_source dibaca
+        # sebagai snapshot, sumber tidak dikarang.
         "ah_v3_stats_source": _text(_get(
-            feature_row, "ah_v3_stats_source", "stats_source")),
+            feature_row, "ah_v3_stats_source")) or (
+            resolve_stats_provenance(feature_row)["stats_source"]
+            if resolve_stats_provenance is not None
+            else _text(_get(feature_row, "stats_source"))),
         "ah_v3_stats_snapshot_at_utc": _iso_utc(_get(
-            feature_row, "ah_v3_stats_snapshot_at_utc",
-            "stats_snapshot_at"), timezone.utc),
+            feature_row, "ah_v3_stats_snapshot_at_utc") or (
+            resolve_stats_provenance(feature_row)["stats_snapshot_at"]
+            if resolve_stats_provenance is not None
+            else _get(feature_row, "stats_snapshot_at")), timezone.utc),
         "ah_v3_lambda_total": lambdas[2] if lambdas else lambda_total_in,
         "ah_v3_lambda_home": lambdas[0] if lambdas else None,
         "ah_v3_lambda_away": lambdas[1] if lambdas else None,

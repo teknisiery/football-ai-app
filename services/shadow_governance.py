@@ -21,6 +21,11 @@ import math
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+try:
+    from services.provenance import resolve_stats_provenance
+except Exception:  # redeploy sebagian: modul lama belum punya helper
+    resolve_stats_provenance = None
+
 PAPER_AH_VERSION = "paper-ah-v1-20261214"
 PAPER_AH_STAKE_HYPOTHETICAL = 100000.0
 SHRUNK_DECISION_VERSION = "shrunk-decision-shadow-v1-20261214"
@@ -511,8 +516,12 @@ def utc_fields(row):
             row.get("prediction_time"), timezone.utc),
         "odds_snapshot_at_utc": iso_utc(
             row.get("odds_snapshot_at"), timezone.utc),
+        # 60 baris lama: timestamp nyangkut di stats_source dibaca
+        # sebagai snapshot; data tersimpan tidak diubah.
         "stats_snapshot_at_utc": iso_utc(
-            row.get("stats_snapshot_at"), timezone.utc),
+            (resolve_stats_provenance(row)["stats_snapshot_at"]
+             if resolve_stats_provenance is not None
+             else row.get("stats_snapshot_at")), timezone.utc),
         "close_ou_record_at_utc": iso_utc(
             row.get("close_ou_record_at_utc") or row.get("close_ou_record_at"), timezone.utc),
         "close_ah_record_at_utc": iso_utc(

@@ -319,6 +319,12 @@ except Exception as _exc:  # redeploy sebagian
     build_ou_closing_provenance = None
     build_prediction_provenance = None
 try:
+    from services.provenance import validate_stats_provenance
+except Exception as _exc:  # modul lama saat redeploy sebagian
+    _record_local_import_error(
+        'services.provenance.validate_stats_provenance', _exc)
+    validate_stats_provenance = None
+try:
     from services.market_anchor_shadow import (
         MARKET_ANCHOR_COLUMNS,
         compute_market_anchor_shadow,
@@ -1142,6 +1148,26 @@ def serialize_prediction(result: Any) -> dict:
     }
 
 
+def _stats_provenance_errors(df):
+    """Gate provenance stats CSV unggahan (persetujuan Ery 2026-12-15).
+
+    stats_source wajib 'makeyourstats' dan stats_snapshot_at wajib
+    timestamp UTC ISO; kosong/tertukar ditolak sebelum upload dan
+    sebelum Save Pending. Validator belum termuat (redeploy sebagian)
+    juga ditolak, bukan diloloskan.
+    """
+    if validate_stats_provenance is None:
+        return ["Validator provenance stats belum termuat pada deploy "
+                "ini; muat ulang setelah redeploy selesai."]
+    if df is None or getattr(df, "empty", True):
+        return ["CSV stats kosong: provenance stats tidak terbukti."]
+    errors = []
+    for _idx, _row in df.iterrows():
+        for _err in validate_stats_provenance(_row.to_dict()):
+            errors.append(f"Baris {_idx}: {_err}")
+    return errors
+
+
 def render_upload_section(session: SessionManager):
     with st.expander("📤 Upload File CSV", expanded=True):
         f = st.file_uploader("Pilih CSV", type=["csv"])
@@ -1153,6 +1179,12 @@ def render_upload_section(session: SessionManager):
             missing = [c for c in required if c not in df.columns]
             if missing:
                 st.error(f"Kolom wajib tidak ditemukan: {', '.join(missing)}. File tidak valid.")
+                return
+            _prov_errors = _stats_provenance_errors(df)
+            if _prov_errors:
+                st.error(
+                    "Provenance stats ditolak, file tidak di-upload: "
+                    + " ".join(_prov_errors))
                 return
             session.uploaded_file = f
             session.uploaded_df = df
@@ -6496,6 +6528,14 @@ def main():
                                         "— memakai nilai tersimpan.")
                         render_prediction_card(summary)
                         if st.button("💾 Save Pending"):
+                            _prov_errors = _stats_provenance_errors(
+                                session.uploaded_df)
+                            if _prov_errors:
+                                st.error(
+                                    "Save Pending ditolak, provenance "
+                                    "stats tidak valid: "
+                                    + " ".join(_prov_errors))
+                                st.stop()
                             ps = session.get_prediction_state()
                             row = ps.prediction_dataframe.iloc[0].to_dict()
                             prediction_payload = ps.prediction_result or {}
