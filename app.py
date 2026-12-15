@@ -467,6 +467,17 @@ except Exception as _exc:  # redeploy sebagian/modul rusak: shadow belum tersedi
     compute_other_shadow = None
     evaluate_other_shadow = None
 try:
+    from services.xgb_shrink_anchor_shadow import (
+        XGB_SHRINK_ANCHOR_COLUMNS,
+        compute_xgb_shrink_anchor_shadow,
+        evaluate_xgb_shrink_anchor_shadow,
+    )
+except Exception as _exc:  # redeploy sebagian/modul rusak: shadow belum tersedia
+    _record_local_import_error('services.xgb_shrink_anchor_shadow', _exc)
+    XGB_SHRINK_ANCHOR_COLUMNS = []
+    compute_xgb_shrink_anchor_shadow = None
+    evaluate_xgb_shrink_anchor_shadow = None
+try:
     from services.conf_segment_forward import (
         evaluate_conf_segment_forward,
     )
@@ -1804,6 +1815,23 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
             summary["other_shadow"] = {'error': str(e)}
     else:
         summary["other_shadow"] = None
+    # Shadow XGB shrinkage + anchor 80/20 (Ery 2026-12-15): model
+    # beku snapshot exact, blend 80% pasar + 20% model, EV>2% flat
+    # hipotetis. Hanya pencatatan; keputusan/stake tidak berubah.
+    if compute_xgb_shrink_anchor_shadow is not None:
+        try:
+            _uploaded_xsa = getattr(session, "uploaded_df", None)
+            _raw_xsa = {}
+            if _uploaded_xsa is not None and not _uploaded_xsa.empty:
+                _raw_xsa = _uploaded_xsa.iloc[0].to_dict()
+            summary["xgb_shrink_anchor_shadow"] = (
+                compute_xgb_shrink_anchor_shadow(
+                    summary, row={**_raw_xsa, **df.to_dict()},
+                    kickoff_time=df.get("kickoff_time")))
+        except Exception as e:
+            summary["xgb_shrink_anchor_shadow"] = {'error': str(e)}
+    else:
+        summary["xgb_shrink_anchor_shadow"] = None
     return summary
 
 
@@ -6012,6 +6040,69 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "bootstrap cluster liga; lihat pertama n=100, "
                         "keputusan paling cepat n=200. Shadow tidak "
                         "mengubah keputusan, stake, atau threshold produksi.")
+        # Shadow XGB shrinkage + anchor 80/20: prospektif complete.
+        st.markdown("**Shadow XGB Shrinkage + Anchor 80/20 (prospektif)**")
+        if evaluate_xgb_shrink_anchor_shadow is None:
+            st.info(
+                "Modul Shadow XGB Shrinkage belum tersedia pada deploy "
+                "ini. Keputusan OU produksi tidak berubah.")
+        else:
+            _xsa_cols = lambda df: [c for c in df.columns if str(c).startswith(
+                ("xsa_", "match_uid", "home_goals", "away_goals",
+                 "close_ou", "close_over", "close_under", "close_quality",
+                 "kickoff", "home_team", "away_team"))]
+            try:
+                xsa_eval = _cached_by_data(
+                    "xgb_shrink_anchor_eval_v1",
+                    [(hist, _xsa_cols(hist)),
+                     (pending_cc, _xsa_cols(pending_cc)),
+                     (dataset_cc, _xsa_cols(dataset_cc))],
+                    lambda: evaluate_xgb_shrink_anchor_shadow(
+                        hist, pending_df=pending_cc,
+                        dataset_df=dataset_cc))
+            except Exception as e:
+                xsa_eval = None
+                st.info(
+                    "Evaluator Shadow XGB Shrinkage belum dapat "
+                    f"dihitung pada deploy ini ({e}). Keputusan OU "
+                    "produksi tidak berubah.")
+            if xsa_eval is not None:
+                if not xsa_eval.get("total_snapshot_n"):
+                    st.info(
+                        "Belum ada snapshot Shadow XGB Shrinkage + "
+                        "Anchor 80/20. Snapshot mulai tersimpan pada "
+                        "Save Pending berikutnya; target 1300 complete "
+                        "prospektif settle, EV blend >2%, flat "
+                        "hipotetis Rp100.000.")
+                else:
+                    _x_roi = xsa_eval.get("roi_flat")
+                    _x_clv = xsa_eval.get("clv_adj_mean")
+                    st.dataframe(pd.DataFrame([{
+                        "Pending": xsa_eval.get("pending_n"),
+                        "Complete settle": xsa_eval.get("settled_n"),
+                        "Target": xsa_eval.get("target_n"),
+                        "Taruhan shadow": xsa_eval.get("bets"),
+                        "Brier blend": xsa_eval.get("brier_blend"),
+                        "Brier pasar": xsa_eval.get("brier_market"),
+                        "Selisih Brier (utama)": xsa_eval.get(
+                            "brier_diff_market_minus_blend"),
+                        "Profit flat": xsa_eval.get("profit_flat"),
+                        "ROI flat": (f"{_x_roi:+.1%}"
+                                     if _x_roi is not None else "-"),
+                        "CLV adj n": xsa_eval.get("clv_adj_n"),
+                        "CLV adj rata-rata": (
+                            f"{_x_clv:+.2%}" if _x_clv is not None else "-"),
+                        "Progres": xsa_eval.get("sample_progress"),
+                    }]), hide_index=True)
+                    st.caption(
+                        f"Snapshot complete {xsa_eval.get('complete_n', 0)}, "
+                        f"incomplete {xsa_eval.get('incomplete_n', 0)}, "
+                        f"after_kickoff {xsa_eval.get('after_kickoff_n', 0)}. "
+                        "Metrik utama selisih Brier fraksional "
+                        "berpasangan vs pasar; gerbang ROI flat >0 dan "
+                        "CLV disesuaikan garis >0 pada n>=1300 complete "
+                        "prospektif settle. Shadow tidak mengubah "
+                        "keputusan, stake, atau threshold produksi.")
         # Lazy: evaluator berat hanya dihitung bila dibuka, agar tab
         # Learning tidak membebani memori/cold start (Oh no 2026-12-13).
     if st.checkbox("Tampilkan Evaluator Forward Conf Segmen",
@@ -7120,6 +7211,33 @@ def main():
                             if other_data and 'error' not in other_data:
                                 for _col in OTHER_SHADOW_COLUMNS:
                                     row[_col] = other_data.get(_col)
+                                row['summary_json'] = summary_to_json(summary)
+                            # Snapshot XGB shrinkage + anchor 80/20
+                            # dibekukan ulang tepat saat Save Pending.
+                            if compute_xgb_shrink_anchor_shadow is not None:
+                                try:
+                                    _raw_xsa_save = {}
+                                    _uploaded_xsa_save = getattr(
+                                        session, "uploaded_df", None)
+                                    if (_uploaded_xsa_save is not None
+                                            and not _uploaded_xsa_save.empty):
+                                        _raw_xsa_save = (
+                                            _uploaded_xsa_save.iloc[0]
+                                            .to_dict())
+                                    summary["xgb_shrink_anchor_shadow"] = (
+                                        compute_xgb_shrink_anchor_shadow(
+                                            summary,
+                                            row={**_raw_xsa_save, **row},
+                                            kickoff_time=row.get(
+                                                'kickoff_time')))
+                                except Exception as e:
+                                    summary["xgb_shrink_anchor_shadow"] = {
+                                        'error': str(e)}
+                            xsa_data = summary.get(
+                                'xgb_shrink_anchor_shadow') or {}
+                            if xsa_data and 'error' not in xsa_data:
+                                for _col in XGB_SHRINK_ANCHOR_COLUMNS:
+                                    row[_col] = xsa_data.get(_col)
                                 row['summary_json'] = summary_to_json(summary)
                             if not existing_hist.empty and 'match_uid' in existing_hist.columns:
                                 if row['match_uid'] in existing_hist['match_uid'].values:

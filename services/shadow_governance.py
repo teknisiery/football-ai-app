@@ -116,6 +116,11 @@ SHADOW_REGISTRY = [
      "secondary_gates": "Brier model vs pasar + CLV disesuaikan garis",
      "min_sample": "200 kandidat settle (lihat pertama 100)",
      "hypotheses": 1},
+    {"shadow": "xgb_shrink_anchor80", "freeze_date": "2026-12-15",
+     "primary_metric": PRIMARY_METRIC,
+     "secondary_gates": "ROI flat + CLV disesuaikan garis",
+     "min_sample": "1300 complete prospektif OU settle",
+     "hypotheses": 1},
 ]
 TOTAL_HYPOTHESES = sum(r["hypotheses"] for r in SHADOW_REGISTRY)
 for _row in SHADOW_REGISTRY:
