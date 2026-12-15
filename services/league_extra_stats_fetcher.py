@@ -108,7 +108,8 @@ def load_goaloo_sources() -> Dict[str, Dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 def fetch_correct_score_distribution(
-    slug: str, session: Optional[requests.Session] = None
+    slug: str, session: Optional[requests.Session] = None,
+    timeout: Optional[float] = None
 ) -> Tuple[Dict[str, float], int, Optional[int]]:
     """Ambil distribusi Correct Score sebuah liga dari futbol24.
 
@@ -123,7 +124,7 @@ def fetch_correct_score_distribution(
     meta = s.get(
         f"{FUTBOL24_API}/stats/league/meta",
         params={"slug": slug},
-        timeout=REQUEST_TIMEOUT,
+        timeout=REQUEST_TIMEOUT if timeout is None else timeout,
     ).json()
     if not isinstance(meta, dict) or "id" not in meta:
         raise ValueError(f"meta futbol24 gagal untuk slug {slug!r}: {meta}")
@@ -139,7 +140,7 @@ def fetch_correct_score_distribution(
     r = s.get(
         f"{FUTBOL24_API}/stats/league/correct_scores",
         params=params,
-        timeout=REQUEST_TIMEOUT,
+        timeout=REQUEST_TIMEOUT if timeout is None else timeout,
     )
     r.raise_for_status()
     cs_list = r.json()
@@ -201,6 +202,7 @@ def fetch_round_avg_goals(
     sub_league_name: Optional[str] = None,
     session: Optional[requests.Session] = None,
     min_matches_per_round: int = 4,
+    timeout: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Hitung last/prev round avg goal sebuah liga dari goaloo.
 
@@ -220,7 +222,7 @@ def fetch_round_avg_goals(
     s = session or requests.Session()
     s.headers.update(_HEADERS)
     url = f"{GOALOO_BASE}/jsData/matchResult/json/{season}/s{goaloo_id}_en.json"
-    r = s.get(url, timeout=REQUEST_TIMEOUT)
+    r = s.get(url, timeout=REQUEST_TIMEOUT if timeout is None else timeout)
     r.raise_for_status()
     data = json.loads(r.content.decode("utf-8-sig"))
 
@@ -394,6 +396,7 @@ def fetch_round_avg_goals_mys(
     mys_id: int,
     session: Optional[requests.Session] = None,
     min_matches_per_round: int = 4,
+    timeout: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Ambil last/prev round avg goal dari API makeyourstats.
 
@@ -405,7 +408,8 @@ def fetch_round_avg_goals_mys(
     headers["accesstoken"] = str(uuid.uuid4())
     headers["referer"] = MYS_BASE + "/"
     r = s.get(f"{MYS_API_BASE}/leagues/{int(mys_id)}",
-              headers=headers, timeout=REQUEST_TIMEOUT)
+              headers=headers,
+              timeout=REQUEST_TIMEOUT if timeout is None else timeout)
     r.raise_for_status()
     data = r.json()
     if not isinstance(data, dict):
@@ -424,7 +428,8 @@ def fetch_round_avg_goals_mys(
 # ---------------------------------------------------------------------------
 
 def refresh_league_extra_stats(
-    storage, league_code, session: Optional[Any] = None
+    storage, league_code, session: Optional[Any] = None,
+    request_timeout: Optional[float] = None
 ) -> Dict[str, Any]:
     """Perbarui kolom Correct Score + round avg goal profil liga.
 
@@ -459,7 +464,9 @@ def refresh_league_extra_stats(
     # Profil lama berkode sementara 9000x memakai pemetaan berkunci kode
     # Sofascore asli; baris profil yang diperbarui tetap kode aslinya.
     from services.league_alias import league_code_mask
-    from services.league_stats_fetcher import resolve_league_code
+    from services.league_stats_fetcher import (
+        _call_with_supported_kwargs, resolve_league_code,
+        stamp_league_profile_component, stamp_league_provenance)
     code = str(resolve_league_code(league_code))
     details = []
 
@@ -470,13 +477,15 @@ def refresh_league_extra_stats(
         details.append("Correct Score: liga belum terpetakan di futbol24")
     else:
         try:
-            dist, total, _fid = fetch_correct_score_distribution(
-                entry["futbol24_slug"]
-            )
+            dist, total, _fid = _call_with_supported_kwargs(
+                fetch_correct_score_distribution, entry["futbol24_slug"],
+                timeout=request_timeout)
             profile_df = storage.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
             mask = league_code_mask(profile_df, league_code)
             if mask.any():
                 profile_df.loc[mask, "score_combination_distribution"] = json.dumps(dist)
+                stamp_league_provenance(
+                    profile_df, mask, "correct_score", "updated")
                 storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profile_df)
                 if session is not None:
                     session.invalidate_league_profile_cache()
@@ -495,6 +504,11 @@ def refresh_league_extra_stats(
             status["correct_score"] = "fetch_failed"
             details.append(f"Correct Score: gagal ({e})")
 
+    if status["correct_score"] != "updated":
+        stamp_league_profile_component(
+            storage, league_code, "correct_score",
+            status["correct_score"], session=session)
+
     # --- Round avg goal (makeyourstats utama, goaloo fallback) ---
     from services.league_stats_fetcher import load_league_sources
     mys_entry = load_league_sources().get(code) or {}
@@ -506,17 +520,19 @@ def refresh_league_extra_stats(
     mys_error = None
     if mys_id:
         try:
-            res = fetch_round_avg_goals_mys(int(mys_id))
+            res = _call_with_supported_kwargs(
+                fetch_round_avg_goals_mys, int(mys_id),
+                timeout=request_timeout)
             source = "makeyourstats"
         except Exception as e:
             mys_error = e
     if res is None and gentry:
         try:
-            res = fetch_round_avg_goals(
-                int(gentry["goaloo_id"]),
+            res = _call_with_supported_kwargs(
+                fetch_round_avg_goals, int(gentry["goaloo_id"]),
                 str(gentry["season"]),
                 sub_league_name=gentry.get("sub_league_name"),
-            )
+                timeout=request_timeout)
             source = "goaloo"
         except Exception as e:
             status["round_avg"] = "fetch_failed"
@@ -538,6 +554,8 @@ def refresh_league_extra_stats(
                 profile_df.loc[mask, "last_round_avg_goals"] = float(last["avg_goals"])
                 if prev is not None:
                     profile_df.loc[mask, "prev_round_avg_goals"] = float(prev["avg_goals"])
+                stamp_league_provenance(
+                    profile_df, mask, "round_avg", "updated", source=source)
                 storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profile_df)
                 if session is not None:
                     session.invalidate_league_profile_cache()
@@ -574,6 +592,11 @@ def refresh_league_extra_stats(
             details.append(
                 "Round avg goal: liga belum terpetakan di "
                 "makeyourstats/goaloo")
+
+    if status["round_avg"] != "updated":
+        stamp_league_profile_component(
+            storage, league_code, "round_avg", status["round_avg"],
+            session=session)
 
     status["detail"] = "; ".join(details)
     return status

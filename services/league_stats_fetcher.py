@@ -25,10 +25,13 @@ Keamanan/gagal-aman (non-blocking):
   network error, parse error) mengembalikan status, TIDAK raise — prediksi
   tetap jalan dengan profil tersimpan + peringatan di UI.
 """
+import inspect
 import json
 import re
+import time
 import unicodedata
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -39,6 +42,11 @@ from config import BASE_DIR
 
 # P0-5: semua request HTTP memakai timeout.
 REQUEST_TIMEOUT = 30
+# Jalur massal memakai timeout lebih pendek dan deadline total agar satu
+# sumber lambat tidak menghabiskan jendela harian. Refresh satu liga lama
+# tetap memakai REQUEST_TIMEOUT kecuali pemanggil menentukan lain.
+BULK_REQUEST_TIMEOUT = 10
+DEFAULT_BULK_DEADLINE_SECONDS = 45 * 60
 MYS_BASE = "https://makeyourstats.com"
 MYS_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -83,6 +91,156 @@ PROFILE_STAT_COLUMNS = [
     "league_btts_pct", "league_under35_pct", "home_win_pct", "draw_pct",
     "away_win_pct", "home_avg_goals", "away_avg_goals",
 ]
+
+# Provenance refresh per liga. Kolom ini aditif: konsumen model lama hanya
+# membaca kolom statistik yang sudah dikenal, sedangkan laporan/audit bisa
+# membuktikan kapan tiap komponen terakhir berhasil di-fetch. Timestamp
+# komponen TIDAK diisi untuk no_mapping/fetch_failed.
+LEAGUE_PROVENANCE_COLUMNS = [
+    "league_stats_updated_at",
+    "league_stats_main_status",
+    "league_stats_main_updated_at",
+    "league_stats_cs_status",
+    "league_stats_cs_updated_at",
+    "league_stats_round_status",
+    "league_stats_round_updated_at",
+    "league_stats_round_source",
+]
+_PROVENANCE_COMPONENT_COLUMNS = {
+    "main": ("league_stats_main_status", "league_stats_main_updated_at"),
+    "correct_score": ("league_stats_cs_status", "league_stats_cs_updated_at"),
+    "cs": ("league_stats_cs_status", "league_stats_cs_updated_at"),
+    "round_avg": ("league_stats_round_status",
+                  "league_stats_round_updated_at"),
+    "round": ("league_stats_round_status", "league_stats_round_updated_at"),
+}
+_PROVENANCE_SUCCESS_STATUSES = {"updated", "unchanged", "refreshed", "added"}
+
+
+def _utc_now_iso() -> str:
+    """Timestamp UTC ISO-8601 eksplisit, mis. 2026-12-15T09:00:00Z."""
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace(
+        "+00:00", "Z")
+
+
+def ensure_league_provenance_columns(profile_df) -> bool:
+    """Tambahkan kolom provenance kosong ke profil lama. True bila berubah."""
+    if profile_df is None or not hasattr(profile_df, "columns"):
+        return False
+    changed = False
+    for col in LEAGUE_PROVENANCE_COLUMNS:
+        if col not in profile_df.columns:
+            profile_df[col] = ""
+            changed = True
+    return changed
+
+
+def _provenance_value_is_empty(value) -> bool:
+    return value is None or (isinstance(value, float) and pd.isna(value)) \
+        or str(value).strip().lower() in ("", "nan", "none", "nat")
+
+
+def stamp_league_provenance(profile_df, mask, component: str, status: str,
+                            timestamp: Optional[str] = None,
+                            source: Optional[str] = None) -> bool:
+    """Catat status komponen pada semua baris alias/kanonis yang ekuivalen.
+
+    Timestamp komponen dan overall hanya diperbarui bila fetch sukses
+    (updated/unchanged). Kegagalan mengubah status terakhir, tetapi tidak
+    mengarang kesegaran: timestamp sukses sebelumnya dipertahankan.
+    Mengembalikan True bila DataFrame berubah.
+    """
+    if profile_df is None or mask is None:
+        return False
+    try:
+        if not bool(mask.any()):
+            return False
+    except Exception:
+        return False
+    changed = ensure_league_provenance_columns(profile_df)
+    status_col, updated_col = _PROVENANCE_COMPONENT_COLUMNS[component]
+    status = str(status or "")
+    old_status = profile_df.loc[mask, status_col]
+    if not bool((old_status.astype(str) == status).all()):
+        profile_df.loc[mask, status_col] = status
+        changed = True
+    if status in _PROVENANCE_SUCCESS_STATUSES:
+        stamp = timestamp or _utc_now_iso()
+        for col in (updated_col, "league_stats_updated_at"):
+            old = profile_df.loc[mask, col]
+            if not bool((old.astype(str) == stamp).all()):
+                profile_df.loc[mask, col] = stamp
+                changed = True
+        if component in ("round_avg", "round") and source:
+            old_source = profile_df.loc[mask, "league_stats_round_source"]
+            if not bool((old_source.astype(str) == str(source)).all()):
+                profile_df.loc[mask, "league_stats_round_source"] = str(source)
+                changed = True
+    return changed
+
+
+def stamp_league_profile_component(storage, league_code, component: str,
+                                   status: str, session=None,
+                                   source: Optional[str] = None) -> bool:
+    """Simpan status provenance satu komponen ke profil bila berubah.
+
+    Dipakai jalur refresh satu liga untuk no_mapping/fetch_failed. Gagal
+    aman pada storage lama/fake: kegagalan mencatat provenance tidak boleh
+    memblokir prediksi. Timestamp hanya diisi stamp_league_provenance
+    untuk status sukses.
+    """
+    try:
+        from services.resource_registry import ResourceRegistry
+        exists = getattr(storage, "exists", None)
+        if callable(exists) and not exists(ResourceRegistry.LEAGUE_PROFILE):
+            return False
+        profile_df = storage.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
+        if profile_df is None or "league_code" not in getattr(
+                profile_df, "columns", []):
+            return False
+        mask = _league_code_mask(profile_df, league_code)
+        changed = stamp_league_provenance(
+            profile_df, mask, component, status, source=source)
+        if changed:
+            storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profile_df)
+            if session:
+                session.invalidate_league_profile_cache()
+        return changed
+    except Exception:
+        return False
+
+
+def _call_with_supported_kwargs(func, *args, **kwargs):
+    """Panggil func dengan kwargs yang didukung tandatangannya.
+
+    Ini menjaga monkeypatch/pemanggil lama berbentuk ``fetch(url)`` tetap
+    bekerja ketika jalur baru menawarkan timeout opsional, tanpa menelan
+    TypeError yang berasal dari isi fungsi produksi.
+    """
+    try:
+        params = inspect.signature(func).parameters
+    except (TypeError, ValueError):
+        return func(*args, **kwargs)
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return func(*args, **kwargs)
+    supported = {k: v for k, v in kwargs.items() if k in params}
+    return func(*args, **supported)
+
+
+def _json_safe(value):
+    """Ubah hasil laporan menjadi struktur yang aman disimpan sebagai JSON."""
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_json_safe(v) for v in value]
+    if hasattr(value, "item"):
+        try:
+            return value.item()
+        except Exception:
+            pass
+    if isinstance(value, Path):
+        return str(value)
+    return value
 
 
 def _load_nuxt_data(html: str):
@@ -198,7 +356,8 @@ def to_profile_row(stats: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def fetch_league_stats_api(league_id: int,
-                           session: Optional[requests.Session] = None) -> Dict[str, Any]:
+                           session: Optional[requests.Session] = None,
+                           timeout: Optional[float] = None) -> Dict[str, Any]:
     """Fetch Overall Stats liga dari API makeyourstats.
 
     GET /api/v2/leagues/<id> butuh header accesstoken (UUID acak) +
@@ -210,7 +369,8 @@ def fetch_league_stats_api(league_id: int,
     headers["accesstoken"] = str(uuid.uuid4())
     headers["referer"] = MYS_BASE + "/"
     r = s.get(f"{MYS_API_BASE}/leagues/{int(league_id)}",
-              headers=headers, timeout=REQUEST_TIMEOUT)
+              headers=headers,
+              timeout=REQUEST_TIMEOUT if timeout is None else timeout)
     r.raise_for_status()
     data = r.json()
     stats = data.get("stats") if isinstance(data, dict) else None
@@ -226,23 +386,36 @@ def fetch_league_stats_api(league_id: int,
     return st
 
 
-def fetch_league_stats(url: str, session: Optional[requests.Session] = None) -> Dict[str, Any]:
+def fetch_league_stats(url: str, session: Optional[requests.Session] = None,
+                       timeout: Optional[float] = None,
+                       allow_scrape_fallback: bool = True) -> Dict[str, Any]:
     """Fetch + parse Overall Stats satu liga dari URL makeyourstats.
 
     Jalur utama API (id numerik diambil dari ujung URL); scrape halaman
-    liga hanya fallback karena kini membalas 403. Bila keduanya gagal,
-    exception scrape yang diteruskan ke pemanggil."""
+    liga hanya fallback karena kini membalas 403. Jalur massal mematikan
+    fallback itu agar kegagalan API tidak menambah request sia-sia.
+    Refresh satu liga lama tetap memakai fallback secara default."""
     s = session or requests.Session()
     m = re.search(r"/(\d+)/?$", url or "")
     api_error = None
     if m:
         try:
-            return fetch_league_stats_api(int(m.group(1)), session=s)
+            return _call_with_supported_kwargs(
+                fetch_league_stats_api, int(m.group(1)), session=s,
+                timeout=timeout)
         except Exception as exc:
-            api_error = exc  # lanjut ke fallback scrape di bawah
+            api_error = exc  # lanjut ke fallback scrape bila diizinkan
+    if not allow_scrape_fallback:
+        if api_error is not None:
+            raise RuntimeError(
+                f"API makeyourstats gagal ({api_error}); "
+                "fallback scrape dilewati pada jalur massal") from api_error
+        raise ValueError(
+            "URL makeyourstats tanpa id numerik; fallback scrape dilewati "
+            "pada jalur massal")
     s.headers.update(MYS_HEADERS)
     try:
-        r = s.get(url, timeout=REQUEST_TIMEOUT)
+        r = s.get(url, timeout=REQUEST_TIMEOUT if timeout is None else timeout)
         r.raise_for_status()
     except Exception as exc:
         if api_error is not None:
@@ -318,7 +491,8 @@ def find_league_in_directory(country: str, name: str,
     return None
 
 
-def fetch_entry_stats(entry, session=None) -> Dict[str, Any]:
+def fetch_entry_stats(entry, session=None, timeout: Optional[float] = None,
+                      allow_scrape_fallback: bool = True) -> Dict[str, Any]:
     """Statistik liga dari entri pemetaan: URL lama atau id saja.
 
     Entri kode kanonis baru (audit Sofascore 2026-12-15) hanya membawa
@@ -326,18 +500,23 @@ def fetch_entry_stats(entry, session=None) -> Dict[str, Any]:
     API makeyourstats memang hanya butuh id numerik itu.
     """
     if entry.get("makeyourstats_url"):
-        if session is None:
-            return fetch_league_stats(entry["makeyourstats_url"])
-        return fetch_league_stats(entry["makeyourstats_url"],
-                                  session=session)
-    if session is None:
-        return fetch_league_stats_api(int(entry["makeyourstats_id"]))
-    return fetch_league_stats_api(int(entry["makeyourstats_id"]),
-                                  session=session)
+        kwargs = {"timeout": timeout,
+                  "allow_scrape_fallback": allow_scrape_fallback}
+        if session is not None:
+            kwargs["session"] = session
+        return _call_with_supported_kwargs(
+            fetch_league_stats, entry["makeyourstats_url"], **kwargs)
+    kwargs = {"timeout": timeout}
+    if session is not None:
+        kwargs["session"] = session
+    return _call_with_supported_kwargs(
+        fetch_league_stats_api, int(entry["makeyourstats_id"]), **kwargs)
 
 
 def refresh_league_profile(storage, league_code, session=None,
-                           mapping_file: Path = MAPPING_FILE) -> Dict[str, Any]:
+                           mapping_file: Path = MAPPING_FILE,
+                           request_timeout: Optional[float] = None,
+                           allow_scrape_fallback: bool = True) -> Dict[str, Any]:
     """Auto-refresh statistik satu liga dari makeyourstats lalu update profil.
 
     - Liga sudah ada di profil: kolom statistik di-update dengan nilai
@@ -369,26 +548,35 @@ def refresh_league_profile(storage, league_code, session=None,
         # goaloo) — selalu dicoba, apa pun hasil statistik utama.
         # Gagal-aman: refresh_league_extra_stats tidak pernah raise.
         from services.league_extra_stats_fetcher import refresh_league_extra_stats
-        result["extra_stats"] = refresh_league_extra_stats(
-            storage, league_code, session)
+        result["extra_stats"] = _call_with_supported_kwargs(
+            refresh_league_extra_stats, storage, league_code, session,
+            request_timeout=request_timeout)
         return result
 
     sources = load_league_sources(mapping_file)
     entry = sources.get(str(resolve_league_code(league_code)))
     if not entry or not (entry.get("makeyourstats_url")
                          or entry.get("makeyourstats_id")):
+        stamp_league_profile_component(
+            storage, league_code, "main", "no_mapping", session=session)
         return _with_extra({"status": "no_mapping", "league_code": league_code})
 
     try:
-        stats = fetch_entry_stats(entry)
+        stats = fetch_entry_stats(
+            entry, timeout=request_timeout,
+            allow_scrape_fallback=allow_scrape_fallback)
         row = to_profile_row(stats)
     except Exception as exc:  # network / HTTP / parse — jangan blokir prediksi
+        stamp_league_profile_component(
+            storage, league_code, "main", "fetch_failed", session=session)
         return _with_extra({"status": "fetch_failed", "league_code": league_code,
                             "detail": f"{type(exc).__name__}: {exc}"})
 
     # Hanya kolom yang berhasil di-fetch yang di-update.
     row = {k: v for k, v in row.items() if v is not None}
     if not row:
+        stamp_league_profile_component(
+            storage, league_code, "main", "fetch_failed", session=session)
         return _with_extra({"status": "fetch_failed", "league_code": league_code,
                             "detail": "tidak ada statistik yang berhasil di-parse"})
 
@@ -405,6 +593,7 @@ def refresh_league_profile(storage, league_code, session=None,
 
     # Alias lama dan kanonis adalah liga sama: perbarui semua baris
     # ekuivalen yang sudah ada, jangan buat profil duplikat terpisah.
+    ensure_league_provenance_columns(profile_df)
     mask = _league_code_mask(profile_df, league_code)
     if mask.any():
         changed = False
@@ -419,14 +608,17 @@ def refresh_league_profile(storage, league_code, session=None,
                     if not same:
                         profile_df.at[idx, col] = val
                         changed = True
+        provenance_changed = stamp_league_provenance(
+            profile_df, mask, "main", "updated" if changed else "unchanged")
+        if changed or provenance_changed:
+            storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profile_df)
+            if session:
+                session.invalidate_league_profile_cache()
         if not changed:
             result = {"status": "unchanged", "league_code": resolve_league_code(league_code),
                       "league_name": entry.get("league_name"),
                       "total_matches": row.get("total_matches")}
         else:
-            storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profile_df)
-            if session:
-                session.invalidate_league_profile_cache()
             result = {"status": "refreshed", "league_code": resolve_league_code(league_code),
                       "league_name": entry.get("league_name"),
                       "total_matches": row.get("total_matches"),
@@ -455,8 +647,12 @@ def refresh_league_profile(storage, league_code, session=None,
             "away_avg_goals": row.get("away_avg_goals", 0.90),
             "prev_round_avg_goals": 2.5,
             "last_round_avg_goals": 2.5,
+            **{col: "" for col in LEAGUE_PROVENANCE_COLUMNS},
         }
         profile_df = pd.concat([profile_df, pd.DataFrame([new_row])], ignore_index=True)
+        stamp_league_provenance(
+            profile_df, _league_code_mask(profile_df, league_code),
+            "main", "updated")
         storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profile_df)
         if session:
             session.invalidate_league_profile_cache()
@@ -494,6 +690,76 @@ def _new_profile_row(league_code: int, league_name: str,
         "away_avg_goals": row.get("away_avg_goals", 0.90),
         "prev_round_avg_goals": 2.5,
         "last_round_avg_goals": 2.5,
+        **{col: "" for col in LEAGUE_PROVENANCE_COLUMNS},
+    }
+
+
+
+
+def _league_refresh_checkpoint_resource():
+    """Resource checkpoint bila registry baru tersedia; None pada modul lama."""
+    try:
+        from services.resource_registry import ResourceRegistry
+        return getattr(ResourceRegistry, "LEAGUE_REFRESH_CHECKPOINT", None)
+    except Exception:
+        return None
+
+
+def _load_league_refresh_checkpoint(storage) -> Dict[str, Any]:
+    """Baca checkpoint secara defensif untuk storage lama/fake storage."""
+    resource = _league_refresh_checkpoint_resource()
+    load_json = getattr(storage, "load_json", None)
+    if resource is None or not callable(load_json):
+        return {}
+    exists = getattr(storage, "exists", None)
+    try:
+        if callable(exists) and not exists(resource):
+            return {}
+        data = load_json(resource)
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_league_refresh_checkpoint(storage, payload: Dict[str, Any]):
+    """Simpan checkpoint; kembalikan (tersimpan, pesan_error_atau_None).
+
+    Storage lama tanpa resource/method JSON bukan kegagalan fatal: fungsi
+    mengembalikan (False, None) agar refresh tetap berjalan seperti dulu.
+    """
+    resource = _league_refresh_checkpoint_resource()
+    save_json = getattr(storage, "save_json", None)
+    if resource is None or not callable(save_json):
+        return False, None
+    try:
+        save_json(resource, _json_safe(payload))
+        return True, None
+    except Exception as exc:
+        return False, f"{type(exc).__name__}: {exc}"
+
+
+def _failed_refresh_results(results):
+    return [r for r in results
+            if "fetch_failed" in (r.get("main"), r.get("correct_score"),
+                                  r.get("round_avg"))
+            or "no_mapping" in (r.get("main"), r.get("correct_score"),
+                                r.get("round_avg"))]
+
+
+def _refresh_summary(results, total: int, remaining_codes) -> Dict[str, Any]:
+    return {
+        "total": int(total),
+        "processed": len(results),
+        "remaining": len(remaining_codes),
+        "main_updated": sum(r.get("main") == "updated" for r in results),
+        "main_unchanged": sum(r.get("main") == "unchanged" for r in results),
+        "cs_updated": sum(r.get("correct_score") == "updated" for r in results),
+        "cs_unchanged": sum(
+            r.get("correct_score") == "unchanged" for r in results),
+        "round_updated": sum(r.get("round_avg") == "updated" for r in results),
+        "round_unchanged": sum(
+            r.get("round_avg") == "unchanged" for r in results),
+        "failed_count": len(_failed_refresh_results(results)),
     }
 
 
@@ -502,29 +768,69 @@ def refresh_all_league_profiles(storage, session=None, progress_callback=None,
                                 sources: Optional[Dict[str, Any]] = None,
                                 futbol24_sources: Optional[Dict[str, Any]] = None,
                                 goaloo_sources: Optional[Dict[str, Any]] = None,
-                                save_every: int = 15) -> Dict[str, Any]:
+                                save_every: int = 15,
+                                deadline_seconds: Optional[float] = (
+                                    DEFAULT_BULK_DEADLINE_SECONDS),
+                                request_timeout: Optional[float] = (
+                                    BULK_REQUEST_TIMEOUT)) -> Dict[str, Any]:
     """Update SEMUA statistik liga sekaligus (tugas harian Ery 10:00-14:00).
 
     Mengiterasi gabungan liga di profil + pemetaan makeyourstats. Per liga
     memperbarui ketiganya: statistik utama (API makeyourstats), distribusi
-    Correct Score (futbol24), prev/last round avg goal (makeyourstats, fallback goaloo).
-    Gagal-aman per liga DAN per sumber: satu kegagalan tidak menghentikan
-    liga/sumber lain. Profil dimuat sekali, disimpan berkala (tiap
-    `save_every` liga bila ada perubahan) dan di akhir — bukan simpan
-    per liga, agar tidak membanjiri storage GitHub dengan ratusan commit.
+    Correct Score (futbol24), prev/last round avg goal (makeyourstats,
+    fallback goaloo). Gagal-aman per liga DAN per sumber.
 
-    Mengembalikan ringkasan + laporan per liga:
-    {"status": "done"|"error", "total": int, "main_updated": int,
-     "main_unchanged": int, "cs_updated": int, "round_updated": int,
-     "failed": [hasil liga bermasalah], "results": [semua hasil]}
+    Keandalan jalur massal:
+    - deadline total default 45 menit; berhenti rapi sebagai ``partial``
+      dengan ``remaining_codes`` eksplisit, bukan menggantung berjam-jam;
+    - checkpoint JSON persisten disimpan sebelum mulai, tiap batch
+      ``save_every`` liga (default 15, selaras simpan profil agar storage
+      GitHub tidak dibanjiri commit), saat deadline, dan saat selesai;
+    - checkpoint ``partial``/``running`` lama dilanjutkan dari sisa liga
+      saja pada run berikutnya;
+    - timeout request default 10 detik dan fallback scrape makeyourstats
+      dilewati (API saja), karena scrape sudah diketahui membalas 403;
+    - provenance status/waktu per komponen dicatat di profil, timestamp
+      hanya untuk fetch sukses.
+
     Status per sumber: "updated" | "unchanged" | "no_mapping" |
-    "fetch_failed".
+    "fetch_failed". Status run: "done" | "partial" | "error".
     """
     from services.league_extra_stats_fetcher import (
         fetch_correct_score_distribution, fetch_round_avg_goals,
         fetch_round_avg_goals_mys,
         load_futbol24_sources, load_goaloo_sources)
     from services.resource_registry import ResourceRegistry
+
+    run_id = str(uuid.uuid4())
+    started_at = _utc_now_iso()
+    started_monotonic = time.monotonic()
+
+    def _deadline_exceeded() -> bool:
+        return (deadline_seconds is not None
+                and time.monotonic() - started_monotonic
+                >= float(deadline_seconds))
+
+    def _error_report(detail: str) -> Dict[str, Any]:
+        finished_at = _utc_now_iso()
+        payload = {
+            "run_id": run_id, "started_at": started_at,
+            "updated_at": finished_at, "finished_at": finished_at,
+            "status": "error", "total": 0, "processed_codes": [],
+            "remaining_codes": [], "results": [],
+            "summary": _refresh_summary([], 0, []),
+            "resumed": False, "detail": detail,
+            "deadline_seconds": deadline_seconds,
+            "request_timeout": request_timeout,
+        }
+        saved, checkpoint_error = _save_league_refresh_checkpoint(
+            storage, payload)
+        return {
+            **payload, "processed": 0, "remaining": 0,
+            "main_updated": 0, "main_unchanged": 0, "cs_updated": 0,
+            "round_updated": 0, "failed": [],
+            "checkpoint_saved": saved, "checkpoint_error": checkpoint_error,
+        }
 
     if sources is None:
         sources = load_league_sources(mapping_file)
@@ -533,207 +839,413 @@ def refresh_all_league_profiles(storage, session=None, progress_callback=None,
     if goaloo_sources is None:
         goaloo_sources = load_goaloo_sources()
 
-    if not storage.exists(ResourceRegistry.LEAGUE_PROFILE):
-        return {"status": "error", "detail": "profil liga tidak ditemukan",
-                "total": 0, "results": [], "failed": []}
+    try:
+        profile_exists = storage.exists(ResourceRegistry.LEAGUE_PROFILE)
+    except Exception:
+        profile_exists = False
+    if not profile_exists:
+        return _error_report("profil liga tidak ditemukan")
     profile_df = storage.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
-    if profile_df is None or "league_code" not in getattr(profile_df, "columns", []):
-        return {"status": "error", "detail": "profil liga kosong/rusak",
-                "total": 0, "results": [], "failed": []}
+    if profile_df is None or "league_code" not in getattr(
+            profile_df, "columns", []):
+        return _error_report("profil liga kosong/rusak")
 
-    # Satu liga satu entri: alias lama 9000x digabung ke kode kanonis,
-    # laporan/dashboard tidak menampilkan alias terpisah. Baris profil
-    # lama berkode alias tetap diperbarui lewat mask ekuivalen di bawah
-    # dan tidak dibuatkan duplikat kanonis.
-    codes = set()
+    dirty = ensure_league_provenance_columns(profile_df)
+
+    # Satu liga satu entri: alias lama digabung ke kode kanonis. Baris
+    # profil lama berkode alias tetap diperbarui lewat mask ekuivalen dan
+    # tidak dibuatkan duplikat kanonis.
+    all_codes_set = set()
     for c in list(profile_df["league_code"].dropna().tolist()) + \
             list(sources.keys()):
         canonical = _canonical_league_code(c)
         if canonical is not None:
-            codes.add(canonical)
-    codes = sorted(codes)
+            all_codes_set.add(canonical)
+    all_codes = sorted(all_codes_set)
 
-    results = []
-    dirty = False
+    previous = _load_league_refresh_checkpoint(storage)
+    previous_remaining = []
+    if previous.get("status") in ("partial", "running"):
+        seen = set()
+        for c in previous.get("remaining_codes") or []:
+            canonical = _canonical_league_code(c)
+            if (canonical is not None and canonical in all_codes_set
+                    and canonical not in seen):
+                previous_remaining.append(canonical)
+                seen.add(canonical)
+
+    resumed = bool(previous_remaining)
+    target_codes = list(previous_remaining if resumed else all_codes)
+    remaining_codes = list(target_codes)
+
+    results_by_code: Dict[int, Dict[str, Any]] = {}
+    if resumed:
+        target_set = set(target_codes)
+        for old in previous.get("results") or []:
+            if not isinstance(old, dict):
+                continue
+            canonical = _canonical_league_code(old.get("league_code"))
+            if (canonical is None or canonical not in all_codes_set
+                    or canonical in target_set
+                    or canonical in results_by_code):
+                continue
+            result = dict(old)
+            result["league_code"] = canonical
+            result.setdefault("league_name", f"liga {canonical}")
+            result.setdefault("main", "no_mapping")
+            result.setdefault("correct_score", "no_mapping")
+            result.setdefault("round_avg", "no_mapping")
+            result.setdefault("detail", "")
+            results_by_code[canonical] = result
+
+    if resumed:
+        try:
+            previous_total = int(previous.get("total") or 0)
+        except (TypeError, ValueError):
+            previous_total = 0
+        total = max(previous_total,
+                    len(results_by_code) + len(target_codes))
+    else:
+        total = len(all_codes)
+
+    checkpoint_saved = False
+    checkpoint_error = None
     since_save = 0
 
-    def _save():
-        nonlocal dirty, since_save
+    def _results_list():
+        return list(results_by_code.values())
+
+    def _checkpoint_payload(status: str, detail: str = "") -> Dict[str, Any]:
+        results = _results_list()
+        updated_at = _utc_now_iso()
+        payload = {
+            "run_id": run_id,
+            "started_at": started_at,
+            "updated_at": updated_at,
+            "status": status,
+            "total": total,
+            "processed_codes": [r["league_code"] for r in results],
+            "remaining_codes": list(remaining_codes),
+            "results": results,
+            "summary": _refresh_summary(results, total, remaining_codes),
+            "resumed": resumed,
+            "resumed_from_run_id": previous.get("run_id") if resumed else None,
+            "resumed_remaining": len(target_codes) if resumed else 0,
+            "deadline_seconds": deadline_seconds,
+            "request_timeout": request_timeout,
+            "detail": detail,
+        }
+        if status in ("done", "partial", "error"):
+            payload["finished_at"] = updated_at
+        return payload
+
+    def _save_checkpoint(status: str, detail: str = "") -> Dict[str, Any]:
+        nonlocal checkpoint_saved, checkpoint_error
+        payload = _checkpoint_payload(status, detail)
+        saved, error = _save_league_refresh_checkpoint(storage, payload)
+        checkpoint_saved = saved
+        checkpoint_error = error
+        return payload
+
+    def _save_profile():
+        nonlocal dirty
         if dirty:
             storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profile_df)
             if session:
                 session.invalidate_league_profile_cache()
             dirty = False
+
+    def _save_batch(status: str, detail: str = "") -> Dict[str, Any]:
+        nonlocal since_save
+        # Profil dulu, baru checkpoint: checkpoint tidak boleh menyatakan
+        # liga selesai bila perubahan profilnya belum persisten.
+        _save_profile()
+        payload = _save_checkpoint(status, detail)
         since_save = 0
+        return payload
 
-    for done, code in enumerate(codes, start=1):
-        entry = sources.get(str(resolve_league_code(code))) or {}
-        mask = _league_code_mask(profile_df, code)
-        name = league_display_name(
-            code,
-            str(profile_df[mask].iloc[0].get("league_name")) if mask.any() else None,
-            sources)
-        res: Dict[str, Any] = {
-            "league_code": code, "league_name": name,
-            "main": "no_mapping", "correct_score": "no_mapping",
-            "round_avg": "no_mapping", "detail": "",
+    def _report(status: str, payload: Dict[str, Any],
+                detail: str = "") -> Dict[str, Any]:
+        results = _results_list()
+        summary = _refresh_summary(results, total, remaining_codes)
+        return {
+            "status": status,
+            "run_id": run_id,
+            "started_at": started_at,
+            "updated_at": payload.get("updated_at"),
+            "finished_at": payload.get("finished_at"),
+            "total": total,
+            "processed": len(results),
+            "remaining": len(remaining_codes),
+            "processed_codes": [r["league_code"] for r in results],
+            "remaining_codes": list(remaining_codes),
+            "resumed": resumed,
+            "resumed_from_run_id": previous.get("run_id") if resumed else None,
+            "resumed_remaining": len(target_codes) if resumed else 0,
+            "deadline_seconds": deadline_seconds,
+            "request_timeout": request_timeout,
+            "main_updated": summary["main_updated"],
+            "main_unchanged": summary["main_unchanged"],
+            "cs_updated": summary["cs_updated"],
+            "cs_unchanged": summary["cs_unchanged"],
+            "round_updated": summary["round_updated"],
+            "round_unchanged": summary["round_unchanged"],
+            "summary": summary,
+            "failed": _failed_refresh_results(results),
+            "results": results,
+            "detail": detail,
+            "checkpoint_saved": checkpoint_saved,
+            "checkpoint_error": checkpoint_error,
         }
-        details = []
 
-        # --- Statistik utama (API makeyourstats) ---
-        if entry.get("makeyourstats_url") or entry.get("makeyourstats_id"):
-            try:
-                stats = fetch_entry_stats(entry)
-                row = {k: v for k, v in to_profile_row(stats).items()
-                       if v is not None}
-                if not row:
-                    raise ValueError("tidak ada statistik yang berhasil di-parse")
-                if not mask.any():
-                    profile_df = pd.concat(
-                        [profile_df, pd.DataFrame([_new_profile_row(
-                            code, entry.get("league_name")
-                            or entry.get("profile_name"), row)])],
-                        ignore_index=True)
-                    mask = _league_code_mask(profile_df, code)
-                    dirty = True
-                    res["main"] = "updated"
-                    details.append("liga ditambahkan ke profil")
-                else:
-                    changed = False
-                    for idx in profile_df[mask].index:
-                        for col, val in row.items():
-                            if col in profile_df.columns:
-                                old = profile_df.at[idx, col]
-                                try:
-                                    same = old is not None and abs(float(old) - float(val)) < 1e-9
-                                except (TypeError, ValueError):
-                                    same = old == val
-                                if not same:
-                                    profile_df.at[idx, col] = val
-                                    changed = True
-                    res["main"] = "updated" if changed else "unchanged"
-                    dirty = dirty or changed
-                res["total_matches"] = row.get("total_matches")
-            except Exception as exc:
-                res["main"] = "fetch_failed"
-                details.append(f"statistik utama gagal: {type(exc).__name__}: {exc}")
-        else:
-            details.append("belum terpetakan di makeyourstats")
+    # Checkpoint awal: bila sesi reset sebelum batch pertama, sisa liga
+    # tetap tercatat dan bisa di-resume.
+    try:
+        _save_batch("running")
+    except Exception as exc:
+        detail = f"gagal menyimpan profil/checkpoint awal: {exc}"
+        return _report("error", _checkpoint_payload("error", detail), detail)
 
-        mask = _league_code_mask(profile_df, code)
-        idx = profile_df[mask].index[0] if mask.any() else None
+    status = "done"
+    detail = ""
+    while remaining_codes:
+        if _deadline_exceeded():
+            status = "partial"
+            detail = "deadline update massal tercapai"
+            break
 
-        # --- Correct Score (futbol24) ---
-        fentry = futbol24_sources.get(str(resolve_league_code(code)))
-        if fentry and idx is not None:
-            try:
-                dist, total, _fid = fetch_correct_score_distribution(
-                    fentry["futbol24_slug"])
-                new_val = json.dumps(dist)
-                if (profile_df.loc[mask, "score_combination_distribution"]
-                        != new_val).any():
-                    profile_df.loc[mask, "score_combination_distribution"] = new_val
-                    dirty = True
-                    res["correct_score"] = "updated"
-                else:
-                    res["correct_score"] = "unchanged"
-                res["cs_total"] = total
-            except Exception as exc:
+        code = remaining_codes[0]
+        completed_current = False
+        try:
+            entry = sources.get(str(resolve_league_code(code))) or {}
+            mask = _league_code_mask(profile_df, code)
+            name = league_display_name(
+                code,
+                str(profile_df[mask].iloc[0].get("league_name"))
+                if mask.any() else None,
+                sources)
+            res: Dict[str, Any] = {
+                "league_code": code, "league_name": name,
+                "main": "no_mapping", "correct_score": "no_mapping",
+                "round_avg": "no_mapping", "detail": "",
+            }
+            details = []
+
+            # --- Statistik utama (API makeyourstats, tanpa scrape) ---
+            if entry.get("makeyourstats_url") or entry.get("makeyourstats_id"):
+                try:
+                    stats = fetch_entry_stats(
+                        entry, timeout=request_timeout,
+                        allow_scrape_fallback=False)
+                    row = {k: v for k, v in to_profile_row(stats).items()
+                           if v is not None}
+                    if not row:
+                        raise ValueError(
+                            "tidak ada statistik yang berhasil di-parse")
+                    if not mask.any():
+                        profile_df = pd.concat(
+                            [profile_df, pd.DataFrame([_new_profile_row(
+                                code, entry.get("league_name")
+                                or entry.get("profile_name"), row)])],
+                            ignore_index=True)
+                        mask = _league_code_mask(profile_df, code)
+                        dirty = True
+                        res["main"] = "updated"
+                        details.append("liga ditambahkan ke profil")
+                    else:
+                        changed = False
+                        for idx in profile_df[mask].index:
+                            for col, val in row.items():
+                                if col in profile_df.columns:
+                                    old = profile_df.at[idx, col]
+                                    try:
+                                        same = old is not None and abs(
+                                            float(old) - float(val)) < 1e-9
+                                    except (TypeError, ValueError):
+                                        same = old == val
+                                    if not same:
+                                        profile_df.at[idx, col] = val
+                                        changed = True
+                        res["main"] = "updated" if changed else "unchanged"
+                        dirty = dirty or changed
+                    res["total_matches"] = row.get("total_matches")
+                except Exception as exc:
+                    res["main"] = "fetch_failed"
+                    details.append(
+                        f"statistik utama gagal: {type(exc).__name__}: {exc}")
+            else:
+                details.append("belum terpetakan di makeyourstats")
+
+            mask = _league_code_mask(profile_df, code)
+            dirty = stamp_league_provenance(
+                profile_df, mask, "main", res["main"]) or dirty
+            idx = profile_df[mask].index[0] if mask.any() else None
+
+            # Deadline sebelum sumber mahal berikutnya: liga ini tetap di
+            # remaining agar resume mengerjakan ulang secara utuh.
+            fentry = futbol24_sources.get(str(resolve_league_code(code)))
+            if fentry and idx is not None and _deadline_exceeded():
+                status = "partial"
+                detail = "deadline update massal tercapai"
+                break
+
+            # --- Correct Score (futbol24) ---
+            if fentry and idx is not None:
+                try:
+                    dist, total_cs, _fid = _call_with_supported_kwargs(
+                        fetch_correct_score_distribution,
+                        fentry["futbol24_slug"], timeout=request_timeout)
+                    new_val = json.dumps(dist)
+                    if (profile_df.loc[mask, "score_combination_distribution"]
+                            != new_val).any():
+                        profile_df.loc[
+                            mask, "score_combination_distribution"] = new_val
+                        dirty = True
+                        res["correct_score"] = "updated"
+                    else:
+                        res["correct_score"] = "unchanged"
+                    res["cs_total"] = total_cs
+                except Exception as exc:
+                    res["correct_score"] = "fetch_failed"
+                    details.append(f"Correct Score gagal: {exc}")
+            elif fentry:
                 res["correct_score"] = "fetch_failed"
-                details.append(f"Correct Score gagal: {exc}")
-        elif fentry:
-            res["correct_score"] = "fetch_failed"
-            details.append("Correct Score: profil liga tidak ditemukan")
+                details.append("Correct Score: profil liga tidak ditemukan")
 
-        # --- Prev/last round avg goal (makeyourstats, fallback goaloo) ---
-        gentry = goaloo_sources.get(str(resolve_league_code(code)))
-        mys_id = entry.get("makeyourstats_id")
-        if idx is not None and (mys_id or gentry):
-            rres = None
-            source = None
-            mys_error = None
-            if mys_id:
-                try:
-                    rres = fetch_round_avg_goals_mys(int(mys_id))
-                    source = "makeyourstats"
-                except Exception as exc:
-                    mys_error = exc
-            if rres is None and gentry:
-                try:
-                    rres = fetch_round_avg_goals(
-                        int(gentry["goaloo_id"]), str(gentry["season"]),
-                        sub_league_name=gentry.get("sub_league_name"))
-                    source = "goaloo"
-                except Exception as exc:
-                    res["round_avg"] = "fetch_failed"
-                    details.append(
-                        f"round avg goal gagal (makeyourstats: {mys_error}; "
-                        f"goaloo: {exc})" if mys_error else
-                        f"round avg goal gagal: {exc}")
-            if rres is not None:
-                last, prev = rres.get("last_round"), rres.get("prev_round")
-                if last is None:
-                    res["round_avg"] = "fetch_failed"
-                    details.append(
-                        f"round avg goal: tidak ada round lengkap di {source}")
-                else:
-                    changed = False
-                    for col, val in (("last_round_avg_goals", float(last["avg_goals"])),
-                                     ("prev_round_avg_goals",
-                                      float(prev["avg_goals"]) if prev else None)):
-                        if val is None:
-                            continue
-                        olds = profile_df.loc[mask, col]
-                        try:
-                            same = bool((abs(olds.astype(float) - val) < 1e-9).all())
-                        except (TypeError, ValueError):
-                            same = False
-                        if not same:
-                            profile_df.loc[mask, col] = val
-                            changed = True
-                    res["round_avg"] = "updated" if changed else "unchanged"
-                    res["round_avg_source"] = source
-                    dirty = dirty or changed
-                    res["last_round_avg_goals"] = float(last["avg_goals"])
-                    res["prev_round_avg_goals"] = (
-                        float(prev["avg_goals"]) if prev else None)
-                    if source == "goaloo" and mys_error:
+            mask = _league_code_mask(profile_df, code)
+            dirty = stamp_league_provenance(
+                profile_df, mask, "correct_score",
+                res["correct_score"]) or dirty
+            idx = profile_df[mask].index[0] if mask.any() else None
+
+            gentry = goaloo_sources.get(str(resolve_league_code(code)))
+            mys_id = entry.get("makeyourstats_id")
+            if idx is not None and (mys_id or gentry) \
+                    and _deadline_exceeded():
+                status = "partial"
+                detail = "deadline update massal tercapai"
+                break
+
+            # --- Prev/last round avg (makeyourstats, fallback goaloo) ---
+            if idx is not None and (mys_id or gentry):
+                rres = None
+                source = None
+                mys_error = None
+                if mys_id:
+                    try:
+                        rres = _call_with_supported_kwargs(
+                            fetch_round_avg_goals_mys, int(mys_id),
+                            timeout=request_timeout)
+                        source = "makeyourstats"
+                    except Exception as exc:
+                        mys_error = exc
+                if rres is None and gentry:
+                    try:
+                        rres = _call_with_supported_kwargs(
+                            fetch_round_avg_goals, int(gentry["goaloo_id"]),
+                            str(gentry["season"]),
+                            sub_league_name=gentry.get("sub_league_name"),
+                            timeout=request_timeout)
+                        source = "goaloo"
+                    except Exception as exc:
+                        res["round_avg"] = "fetch_failed"
                         details.append(
-                            f"round avg goal dari goaloo "
-                            f"(makeyourstats gagal: {mys_error})")
-            elif res["round_avg"] != "fetch_failed":
-                if mys_error is not None and "cup" in str(mys_error):
-                    details.append("round avg goal: kompetisi cup, dilewati")
-                else:
-                    res["round_avg"] = "fetch_failed"
-                    details.append(
-                        f"round avg goal gagal dari makeyourstats: {mys_error}")
-        elif mys_id or gentry:
-            res["round_avg"] = "fetch_failed"
-            details.append("round avg goal: profil liga tidak ditemukan")
+                            f"round avg goal gagal (makeyourstats: "
+                            f"{mys_error}; goaloo: {exc})" if mys_error else
+                            f"round avg goal gagal: {exc}")
+                if rres is not None:
+                    last = rres.get("last_round")
+                    prev = rres.get("prev_round")
+                    if last is None:
+                        res["round_avg"] = "fetch_failed"
+                        details.append(
+                            f"round avg goal: tidak ada round lengkap di "
+                            f"{source}")
+                    else:
+                        changed = False
+                        for col, val in (
+                                ("last_round_avg_goals",
+                                 float(last["avg_goals"])),
+                                ("prev_round_avg_goals",
+                                 float(prev["avg_goals"]) if prev else None)):
+                            if val is None:
+                                continue
+                            olds = profile_df.loc[mask, col]
+                            try:
+                                same = bool(
+                                    (abs(olds.astype(float) - val) < 1e-9).all())
+                            except (TypeError, ValueError):
+                                same = False
+                            if not same:
+                                profile_df.loc[mask, col] = val
+                                changed = True
+                        res["round_avg"] = "updated" if changed else "unchanged"
+                        res["round_avg_source"] = source
+                        dirty = dirty or changed
+                        res["last_round_avg_goals"] = float(last["avg_goals"])
+                        res["prev_round_avg_goals"] = (
+                            float(prev["avg_goals"]) if prev else None)
+                        if source == "goaloo" and mys_error:
+                            details.append(
+                                f"round avg goal dari goaloo "
+                                f"(makeyourstats gagal: {mys_error})")
+                elif res["round_avg"] != "fetch_failed":
+                    if mys_error is not None and "cup" in str(mys_error):
+                        details.append(
+                            "round avg goal: kompetisi cup, dilewati")
+                    else:
+                        res["round_avg"] = "fetch_failed"
+                        details.append(
+                            f"round avg goal gagal dari makeyourstats: "
+                            f"{mys_error}")
+            elif mys_id or gentry:
+                res["round_avg"] = "fetch_failed"
+                details.append("round avg goal: profil liga tidak ditemukan")
 
-        res["detail"] = "; ".join(details)
-        results.append(res)
-        since_save += 1
-        if save_every and since_save >= save_every:
-            _save()
-        if progress_callback:
+            mask = _league_code_mask(profile_df, code)
+            dirty = stamp_league_provenance(
+                profile_df, mask, "round_avg", res["round_avg"],
+                source=res.get("round_avg_source")) or dirty
+
+            res["detail"] = "; ".join(details)
+            results_by_code[code] = res
+            remaining_codes.pop(0)
+            completed_current = True
+            since_save += 1
+            if progress_callback:
+                try:
+                    progress_callback(len(results_by_code), total, name)
+                except Exception:
+                    pass
+            if save_every and since_save >= save_every:
+                _save_batch("running")
+        except Exception as exc:
+            # Kegagalan tak terduga di luar fetch per sumber. Liga yang
+            # belum persisten dikembalikan ke remaining agar tidak hilang.
+            if completed_current and code not in remaining_codes:
+                results_by_code.pop(code, None)
+                remaining_codes.insert(0, code)
+            status = "error"
+            detail = f"{type(exc).__name__}: {exc}"
             try:
-                progress_callback(done, len(codes), name)
+                payload = _save_batch("error", detail)
             except Exception:
-                pass
+                # Profil gagal disimpan: jangan timpa checkpoint lama yang
+                # masih menunjuk sisa yang benar.
+                payload = _checkpoint_payload("error", detail)
+                checkpoint_saved = False
+                checkpoint_error = detail
+            return _report(status, payload, detail)
 
-    _save()
-    failed = [r for r in results
-              if "fetch_failed" in (r["main"], r["correct_score"], r["round_avg"])
-              or "no_mapping" in (r["main"], r["correct_score"], r["round_avg"])]
-    return {
-        "status": "done",
-        "total": len(results),
-        "main_updated": sum(r["main"] == "updated" for r in results),
-        "main_unchanged": sum(r["main"] == "unchanged" for r in results),
-        "cs_updated": sum(r["correct_score"] == "updated" for r in results),
-        "round_updated": sum(r["round_avg"] == "updated" for r in results),
-        "failed": failed,
-        "results": results,
-    }
+    if remaining_codes and status == "done":
+        status = "partial"
+        detail = detail or "update massal belum selesai"
+    try:
+        payload = _save_batch(status, detail)
+    except Exception as exc:
+        detail = f"gagal menyimpan profil akhir: {exc}"
+        payload = _checkpoint_payload("error", detail)
+        checkpoint_saved = False
+        checkpoint_error = detail
+        return _report("error", payload, detail)
+    return _report(status, payload, detail)

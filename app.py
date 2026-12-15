@@ -6347,8 +6347,11 @@ def main():
             with st.expander("🔄 Update Semua Statistik Liga"):
                 st.caption(
                     "Memperbarui statistik utama (makeyourstats), Correct Score "
-                    "(futbol24), dan prev/last round avg goal (goaloo) untuk "
-                    "SEMUA liga sekaligus. Prosesnya beberapa menit; satu liga "
+                    "(futbol24), dan prev/last round avg goal "
+                    "(makeyourstats/goaloo) untuk SEMUA liga sekaligus. "
+                    "Deadline total 45 menit dengan checkpoint laporan "
+                    "parsial tiap batch; bila deadline tercapai, sisa liga "
+                    "tercatat dan dilanjutkan pada run berikutnya. Satu liga "
                     "gagal tidak menghentikan liga lain.")
                 if st.button("🔄 Update Semua Statistik Liga Sekarang"):
                     if refresh_all_league_profiles is None:
@@ -6370,34 +6373,73 @@ def main():
                         st.session_state["bulk_league_refresh_report"] = _report
                 _report = st.session_state.get("bulk_league_refresh_report")
                 if _report:
-                    if _report.get("status") != "done":
-                        st.error(f"Update semua liga gagal: {_report.get('detail')}")
+                    _status = _report.get("status")
+                    _total = _report.get("total", len(_report.get("results", [])))
+                    _processed = _report.get(
+                        "processed", len(_report.get("results", [])))
+                    _remaining = _report.get(
+                        "remaining", len(_report.get("remaining_codes", [])))
+                    _summary = (
+                        f"{_processed}/{_total} liga diproses — "
+                        f"statistik utama terupdate "
+                        f"{_report.get('main_updated', 0)} "
+                        f"(sudah terbaru {_report.get('main_unchanged', 0)}), "
+                        f"Correct Score terupdate "
+                        f"{_report.get('cs_updated', 0)}, "
+                        f"round avg terupdate "
+                        f"{_report.get('round_updated', 0)}.")
+                    if _status == "done":
+                        st.success(f"✅ Selesai: {_summary}")
+                    elif _status == "partial":
+                        st.warning(
+                            f"⏸️ Update parsial (belum selesai): {_summary} "
+                            f"Sisa {_remaining} liga tercatat di checkpoint "
+                            "dan akan dilanjutkan pada run berikutnya.")
                     else:
-                        st.success(
-                            f"✅ Selesai: {_report['total']} liga diproses — "
-                            f"statistik utama terupdate {_report['main_updated']} "
-                            f"(sudah terbaru {_report['main_unchanged']}), "
-                            f"Correct Score terupdate {_report['cs_updated']}, "
-                            f"round avg terupdate {_report['round_updated']}.")
-                        if _report.get("failed"):
-                            st.warning(
-                                f"⚠️ {len(_report['failed'])} liga bermasalah / "
-                                "belum terpetakan:")
-                            for _r in _report["failed"]:
-                                st.caption(
-                                    f"- {_r['league_name']} ({_r['league_code']}): "
-                                    f"utama={_r['main']}, CS={_r['correct_score']}, "
-                                    f"round={_r['round_avg']}"
-                                    + (f" — {_r['detail']}" if _r.get("detail") else ""))
-                        with st.expander("📋 Laporan per liga"):
-                            for _r in _report.get("results", []):
-                                st.caption(
-                                    f"{_r['league_name']} ({_r['league_code']}): "
-                                    f"utama={_r['main']}"
-                                    + (f" {_r['total_matches']} match"
-                                       if _r.get("total_matches") else "")
-                                    + f", CS={_r['correct_score']}, "
-                                    f"round={_r['round_avg']}")
+                        st.error(
+                            f"Update semua liga gagal: "
+                            f"{_report.get('detail') or _status}. {_summary} "
+                            f"Sisa {_remaining} liga.")
+                    _times = []
+                    if _report.get("started_at"):
+                        _times.append(f"mulai {_report['started_at']}")
+                    if _report.get("finished_at"):
+                        _times.append(f"selesai {_report['finished_at']}")
+                    elif _report.get("updated_at"):
+                        _times.append(f"checkpoint {_report['updated_at']}")
+                    if _report.get("resumed"):
+                        _times.append(
+                            "resume sisa "
+                            f"{_report.get('resumed_remaining', _remaining)} liga")
+                    if _times:
+                        st.caption("Waktu UTC: " + "; ".join(_times) + ".")
+                    if _report.get("checkpoint_error"):
+                        st.warning(
+                            "Checkpoint laporan gagal disimpan: "
+                            f"{_report['checkpoint_error']}")
+                    if _report.get("failed"):
+                        st.warning(
+                            f"⚠️ {len(_report['failed'])} liga bermasalah / "
+                            "belum terpetakan:")
+                        for _r in _report["failed"]:
+                            st.caption(
+                                f"- {_r.get('league_name')} "
+                                f"({_r.get('league_code')}): "
+                                f"utama={_r.get('main')}, "
+                                f"CS={_r.get('correct_score')}, "
+                                f"round={_r.get('round_avg')}"
+                                + (f" — {_r['detail']}"
+                                   if _r.get("detail") else ""))
+                    with st.expander("📋 Laporan per liga"):
+                        for _r in _report.get("results", []):
+                            st.caption(
+                                f"{_r.get('league_name')} "
+                                f"({_r.get('league_code')}): "
+                                f"utama={_r.get('main')}"
+                                + (f" {_r['total_matches']} match"
+                                   if _r.get("total_matches") else "")
+                                + f", CS={_r.get('correct_score')}, "
+                                f"round={_r.get('round_avg')}")
 
             with st.expander("➕ Tambah Liga Baru"):
                 with st.form("form_add_league"):

@@ -26,6 +26,12 @@ class ResourceRegistry:
     FEATURE_COLUMNS = Resource("feature_columns", "dict", "json", "feature_columns.json")
     LEAGUE_THRESHOLD = Resource("league_threshold", "dataframe", "csv", "league_threshold.csv")
     CS_ODDS_HISTORY = Resource("cs_odds_history", "dataframe", "csv", "correct_score_odds_history.csv")
+    # Checkpoint laporan parsial update semua statistik liga. Opsional:
+    # deployment lama tanpa file ini harus tetap bisa jalan, dan run
+    # berikutnya memakai remaining_codes-nya untuk resume.
+    LEAGUE_REFRESH_CHECKPOINT = Resource(
+        "league_refresh_checkpoint", "dict", "json",
+        "league_refresh_checkpoint.json")
 
 OPTIONAL_RESOURCES = {
     ResourceRegistry.HISTORY.id, ResourceRegistry.DATASET.id,
@@ -34,4 +40,5 @@ OPTIONAL_RESOURCES = {
     ResourceRegistry.FEATURE_COLUMNS.id, ResourceRegistry.LEAGUE_THRESHOLD.id,
     ResourceRegistry.LEAGUE_PROFILE.id, ResourceRegistry.LEAGUE_PROFILE_HISTORY.id,
     ResourceRegistry.CS_ODDS_HISTORY.id,
+    ResourceRegistry.LEAGUE_REFRESH_CHECKPOINT.id,
 }

@@ -94,6 +94,14 @@ def get_league_profile(
             ('prev_round_avg_goals', 2.5),
             ('last_round_avg_goals', 2.5),
             ('score_combination_distribution', '{}'),
+            ('league_stats_updated_at', ''),
+            ('league_stats_main_status', ''),
+            ('league_stats_main_updated_at', ''),
+            ('league_stats_cs_status', ''),
+            ('league_stats_cs_updated_at', ''),
+            ('league_stats_round_status', ''),
+            ('league_stats_round_updated_at', ''),
+            ('league_stats_round_source', ''),
         ]:
             if col not in state.league_profile_cache.columns:
                 state.league_profile_cache[col] = default
@@ -138,6 +146,14 @@ def attach_league_profile(
         'home_avg_goals': 1.20, 'away_avg_goals': 0.90,
         'prev_round_avg_goals': 2.5, 'last_round_avg_goals': 2.5,
         'score_combination_distribution': '{}',
+        'league_stats_updated_at': '',
+        'league_stats_main_status': '',
+        'league_stats_main_updated_at': '',
+        'league_stats_cs_status': '',
+        'league_stats_cs_updated_at': '',
+        'league_stats_round_status': '',
+        'league_stats_round_updated_at': '',
+        'league_stats_round_source': '',
     }
     for col, val in defaults.items():
         if col not in df.columns:
@@ -357,6 +373,14 @@ def add_new_league(
         'prev_round_avg_goals': 2.5,
         'last_round_avg_goals': 2.5,
         'score_combination_distribution': '{}',
+        'league_stats_updated_at': '',
+        'league_stats_main_status': '',
+        'league_stats_main_updated_at': '',
+        'league_stats_cs_status': '',
+        'league_stats_cs_updated_at': '',
+        'league_stats_round_status': '',
+        'league_stats_round_updated_at': '',
+        'league_stats_round_source': '',
     }
     profil = pd.concat([profil, pd.DataFrame([new_row])], ignore_index=True)
     db_storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profil)
