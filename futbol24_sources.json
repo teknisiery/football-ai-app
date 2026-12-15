@@ -364,34 +364,289 @@
     "futbol24_id": 87510,
     "profile_name": "Ukraine Premier League"
   },
-  "90012": {
-    "futbol24_slug": "national/India/Indian-Super-League/2026-2027",
-    "futbol24_id": 88800,
-    "profile_name": "India Indian Super League"
-  },
-  "90013": {
-    "futbol24_slug": "national/Poland/Ekstraklasa/2026-2027",
-    "futbol24_id": 86701,
-    "profile_name": "Poland Ekstraklasa"
-  },
-  "90014": {
-    "futbol24_slug": "national/Egypt/Premier/2026-2027",
-    "futbol24_id": 87152,
-    "profile_name": "Egypt Premier League"
-  },
-  "90015": {
-    "futbol24_slug": "national/Belgium/Jupiler-Pro-League/2026-2027",
-    "futbol24_id": 86783,
-    "profile_name": "Belgium Pro League"
-  },
-  "90016": {
-    "futbol24_slug": "national/Switzerland/Super-League/2026-2027",
-    "futbol24_id": 86837,
-    "profile_name": "Switzerland Super League"
-  },
   "11535": {
     "futbol24_slug": "national/Costa-Rica/Primera-Division/2026-2027",
     "futbol24_id": 86980,
     "profile_name": "Costa Rica Primera Division"
+  },
+  "848": {
+    "futbol24_slug": "national/India/I-League/2026-2027",
+    "futbol24_id": 88944,
+    "profile_name": "India I-League"
+  },
+  "173": {
+    "futbol24_slug": "national/England/National-League/2026-2027",
+    "futbol24_id": 87030,
+    "profile_name": "England National League"
+  },
+  "24": {
+    "futbol24_slug": "national/England/League-One/2026-2027",
+    "futbol24_id": 87024,
+    "profile_name": "England League One"
+  },
+  "25": {
+    "futbol24_slug": "national/England/League-Two/2026-2027",
+    "futbol24_id": 87027,
+    "profile_name": "England League Two"
+  },
+  "1900": {
+    "futbol24_slug": "national/India/Indian-Super-League/2026-2027",
+    "futbol24_id": 88800,
+    "profile_name": "India Indian Super League"
+  },
+  "202": {
+    "futbol24_slug": "national/Poland/Ekstraklasa/2026-2027",
+    "futbol24_id": 86701,
+    "profile_name": "Poland Ekstraklasa"
+  },
+  "808": {
+    "futbol24_slug": "national/Egypt/Premier/2026-2027",
+    "futbol24_id": 87152,
+    "profile_name": "Egypt Premier League"
+  },
+  "38": {
+    "futbol24_slug": "national/Belgium/Jupiler-Pro-League/2026-2027",
+    "futbol24_id": 86783,
+    "profile_name": "Belgium Pro League"
+  },
+  "215": {
+    "futbol24_slug": "national/Switzerland/Super-League/2026-2027",
+    "futbol24_id": 86837,
+    "profile_name": "Switzerland Super League"
+  },
+  "98": {
+    "futbol24_slug": "national/Turkiye/TFF-1-Lig/2026-2027",
+    "futbol24_id": 87680,
+    "profile_name": "Turkey 1. Lig"
+  },
+  "1000": {
+    "futbol24_slug": "national/Malaysia/Super-League/2026-2027",
+    "futbol24_id": 87810,
+    "profile_name": "Malaysia Super League"
+  },
+  "929": {
+    "futbol24_slug": "national/Jordan/Premier-League/2026-2027",
+    "futbol24_id": 87153,
+    "profile_name": "Jordan Premier League"
+  },
+  "24040": {
+    "futbol24_slug": "national/Iraq/Iraq-Stars-League/2026-2027",
+    "futbol24_id": 88125,
+    "profile_name": "Iraq Stars League"
+  },
+  "846": {
+    "futbol24_slug": "national/Bahrain/Premier-League/2026-2027",
+    "futbol24_id": 87150,
+    "profile_name": "Bahrain Premier League"
+  },
+  "131": {
+    "futbol24_slug": "national/Netherlands/Eerste-Divisie/2026-2027",
+    "futbol24_id": 86744,
+    "profile_name": "Netherlands Eerste Divisie"
+  },
+  "720": {
+    "futbol24_slug": "national/Albania/Super-League/2026-2027",
+    "futbol24_id": 86800,
+    "profile_name": "Albania Superliga"
+  },
+  "135": {
+    "futbol24_slug": "national/Austria/2-Liga/2026-2027",
+    "futbol24_id": 86829,
+    "profile_name": "Austria 2. Liga"
+  },
+  "736": {
+    "futbol24_slug": "national/Azerbaijan/First-Division/2026-2027",
+    "futbol24_id": 87708,
+    "profile_name": "Azerbaijan Birinci Dasta"
+  },
+  "9": {
+    "futbol24_slug": "national/Belgium/Eerste-klasse-B/2026-2027",
+    "futbol24_id": 86789,
+    "profile_name": "Belgium Challenger Pro League"
+  },
+  "222": {
+    "futbol24_slug": "national/Bosnia/Premijer-Liga/2026-2027",
+    "futbol24_id": 87464,
+    "profile_name": "Bosnia and Herzegovina Premier Liga"
+  },
+  "170": {
+    "futbol24_slug": "national/Croatia/1-HNL/2026-2027",
+    "futbol24_id": 86526,
+    "profile_name": "Croatia 1. HNL"
+  },
+  "692": {
+    "futbol24_slug": "national/Cyprus/B-Kategoria/2026-2027",
+    "futbol24_id": 86775,
+    "profile_name": "Cyprus 2. Division"
+  },
+  "172": {
+    "futbol24_slug": "national/Czech-Rep/1-Liga/2026-2027",
+    "futbol24_id": 87106,
+    "profile_name": "Czech Republic Chance Liga"
+  },
+  "183": {
+    "futbol24_slug": "national/France/Ligue-3/2026-2027",
+    "futbol24_id": 86813,
+    "profile_name": "France Ligue 3"
+  },
+  "185": {
+    "futbol24_slug": "national/Greece/Super-League/2026-2027",
+    "futbol24_id": 86750,
+    "profile_name": "Greece Super League"
+  },
+  "727": {
+    "futbol24_slug": "national/Israel/Liga-Leumit/2026-2027",
+    "futbol24_id": 87019,
+    "profile_name": "Israel Liga Leumit"
+  },
+  "630": {
+    "futbol24_slug": "national/Malta/Challenge-League/2026-2027",
+    "futbol24_id": 87815,
+    "profile_name": "Malta Challenge League"
+  },
+  "200": {
+    "futbol24_slug": "national/N-Ireland/IFA-Premiership/2026-2027",
+    "futbol24_id": 86570,
+    "profile_name": "Northern Ireland Premiership"
+  },
+  "239": {
+    "futbol24_slug": "national/Portugal/Segunda-Liga/2026-2027",
+    "futbol24_id": 87541,
+    "profile_name": "Portugal Liga Portugal 2"
+  },
+  "152": {
+    "futbol24_slug": "national/Romania/Liga-I/2026-2027",
+    "futbol24_id": 87265,
+    "profile_name": "Romania Superliga"
+  },
+  "206": {
+    "futbol24_slug": "national/Scotland/Championship/2026-2027",
+    "futbol24_id": 86593,
+    "profile_name": "Scotland Championship"
+  },
+  "207": {
+    "futbol24_slug": "national/Scotland/League-One/2026-2027",
+    "futbol24_id": 86596,
+    "profile_name": "Scotland League One"
+  },
+  "209": {
+    "futbol24_slug": "national/Scotland/League-Two/2026-2027",
+    "futbol24_id": 86599,
+    "profile_name": "Scotland League Two"
+  },
+  "721": {
+    "futbol24_slug": "national/Serbia/Prva-Liga/2026-2027",
+    "futbol24_id": 86921,
+    "profile_name": "Serbia Prva Liga"
+  },
+  "211": {
+    "futbol24_slug": "national/Slovakia/1-liga/2026-2027",
+    "futbol24_id": 86938,
+    "profile_name": "Slovakia Niké Liga"
+  },
+  "216": {
+    "futbol24_slug": "national/Switzerland/Challenge-League/2026-2027",
+    "futbol24_id": 86839,
+    "profile_name": "Switzerland Challenge League"
+  },
+  "703": {
+    "futbol24_slug": "national/Argentina/Nacional-B/2026",
+    "futbol24_id": 84902,
+    "profile_name": "Argentina Primera B Nacional"
+  },
+  "11537": {
+    "futbol24_slug": "national/El-Salvador/Primera-Division/2026-2027",
+    "futbol24_id": 87759,
+    "profile_name": "El Salvador Primera Division"
+  },
+  "11619": {
+    "futbol24_slug": "national/Guatemala/Primera-Division-A/2026-2027",
+    "futbol24_id": 87087,
+    "profile_name": "Guatemala Liga Nacional"
+  },
+  "1892": {
+    "futbol24_slug": "national/Jamaica/National-Premier-League/2026-2027",
+    "futbol24_id": 88283,
+    "profile_name": "Jamaica Premier League"
+  },
+  "10533": {
+    "futbol24_slug": "national/Nicaragua/Primera-Division/2026-2027",
+    "futbol24_id": 87543,
+    "profile_name": "Nicaragua Primera Division"
+  },
+  "231": {
+    "futbol24_slug": "national/Venezuela/Primera-Division/2026",
+    "futbol24_id": 85058,
+    "profile_name": "Venezuela Primera Division"
+  },
+  "1191": {
+    "futbol24_slug": "national/Ghana/Premier-League/2026-2027",
+    "futbol24_id": 86423,
+    "profile_name": "Ghana Premier League"
+  },
+  "937": {
+    "futbol24_slug": "national/Morocco/Botola-1/2026-2027",
+    "futbol24_id": 88610,
+    "profile_name": "Morocco Botola Pro"
+  },
+  "742": {
+    "futbol24_slug": "national/Andorra/Primera-Divisio/2026-2027",
+    "futbol24_id": 88351,
+    "profile_name": "Andorra Primera División"
+  },
+  "2120": {
+    "futbol24_slug": "national/Saudi-Arabia/1st-Division/2026-2027",
+    "futbol24_id": 86563,
+    "profile_name": "Saudi Arabia Division 1"
+  },
+  "13331": {
+    "futbol24_slug": "national/Bangladesh/Bangladesh-Football-League/2026-2027",
+    "futbol24_id": 87864,
+    "profile_name": "Bangladesh Premier League"
+  },
+  "947": {
+    "futbol24_slug": "national/Hong-Kong/First-Division/2026-2027",
+    "futbol24_id": 88094,
+    "profile_name": "Hong Kong Premier League"
+  },
+  "2293": {
+    "futbol24_slug": "national/Japan/J3-League/2026-2027",
+    "futbol24_id": 86905,
+    "profile_name": "Japan J3-League"
+  },
+  "10511": {
+    "futbol24_slug": "national/Thailand/Thai-League-2/2026-2027",
+    "futbol24_id": 87857,
+    "profile_name": "Thailand Thai League Two"
+  },
+  "626": {
+    "futbol24_slug": "national/Vietnam/V-League/2026-2027",
+    "futbol24_id": 88249,
+    "profile_name": "Vietnam V-League"
+  },
+  "10741": {
+    "futbol24_slug": "national/Cambodia/Cambodian-Premier-League/2026-2027",
+    "futbol24_id": 87713,
+    "profile_name": "Cambodia C-League"
+  },
+  "9413": {
+    "futbol24_slug": "national/Kosovo/Superleague/2026-2027",
+    "futbol24_id": 87208,
+    "profile_name": "Kosovo Superliga"
+  },
+  "594": {
+    "futbol24_slug": "national/New-Zealand/New-Zealand-National-League/2026",
+    "futbol24_id": 85955,
+    "profile_name": "New Zealand National League"
+  },
+  "186": {
+    "futbol24_slug": "national/Greece/Football-League/2026-2027",
+    "futbol24_id": 86755,
+    "profile_name": "Greece Super League 2"
+  },
+  "1032": {
+    "futbol24_slug": "national/Thailand/Thai-League/2026-2027",
+    "futbol24_id": 87794,
+    "profile_name": "Thailand Thai Premier League"
   }
 }

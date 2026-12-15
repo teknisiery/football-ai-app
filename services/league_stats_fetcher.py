@@ -318,6 +318,24 @@ def find_league_in_directory(country: str, name: str,
     return None
 
 
+def fetch_entry_stats(entry, session=None) -> Dict[str, Any]:
+    """Statistik liga dari entri pemetaan: URL lama atau id saja.
+
+    Entri kode kanonis baru (audit Sofascore 2026-12-15) hanya membawa
+    makeyourstats_id terverifikasi dari registry, tanpa URL karangan;
+    API makeyourstats memang hanya butuh id numerik itu.
+    """
+    if entry.get("makeyourstats_url"):
+        if session is None:
+            return fetch_league_stats(entry["makeyourstats_url"])
+        return fetch_league_stats(entry["makeyourstats_url"],
+                                  session=session)
+    if session is None:
+        return fetch_league_stats_api(int(entry["makeyourstats_id"]))
+    return fetch_league_stats_api(int(entry["makeyourstats_id"]),
+                                  session=session)
+
+
 def refresh_league_profile(storage, league_code, session=None,
                            mapping_file: Path = MAPPING_FILE) -> Dict[str, Any]:
     """Auto-refresh statistik satu liga dari makeyourstats lalu update profil.
@@ -357,11 +375,12 @@ def refresh_league_profile(storage, league_code, session=None,
 
     sources = load_league_sources(mapping_file)
     entry = sources.get(str(resolve_league_code(league_code)))
-    if not entry or not entry.get("makeyourstats_url"):
+    if not entry or not (entry.get("makeyourstats_url")
+                         or entry.get("makeyourstats_id")):
         return _with_extra({"status": "no_mapping", "league_code": league_code})
 
     try:
-        stats = fetch_league_stats(entry["makeyourstats_url"])
+        stats = fetch_entry_stats(entry)
         row = to_profile_row(stats)
     except Exception as exc:  # network / HTTP / parse — jangan blokir prediksi
         return _with_extra({"status": "fetch_failed", "league_code": league_code,
@@ -562,9 +581,9 @@ def refresh_all_league_profiles(storage, session=None, progress_callback=None,
         details = []
 
         # --- Statistik utama (API makeyourstats) ---
-        if entry.get("makeyourstats_url"):
+        if entry.get("makeyourstats_url") or entry.get("makeyourstats_id"):
             try:
-                stats = fetch_league_stats(entry["makeyourstats_url"])
+                stats = fetch_entry_stats(entry)
                 row = {k: v for k, v in to_profile_row(stats).items()
                        if v is not None}
                 if not row:

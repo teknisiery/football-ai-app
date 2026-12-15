@@ -130,4 +130,56 @@ def test_app_hist_loaded_defensively_in_lazy_evaluators():
     assert source.count(
         "if 'hist' not in locals() or not isinstance(hist, pd.DataFrame):"
     ) >= 2
-    assert '"excel_table_alias_v2"' in source
+    assert '"excel_table_alias_v3"' in source
+
+
+def test_sofascore_canonical_aliases_20261215():
+    """Audit Sofascore 15 Des: 90008-90067 digabung ke kanonis,
+    termasuk Apertura El Salvador/Guatemala dan Georgia play-offs."""
+    from services.league_alias import LEAGUE_CODE_ALIASES
+    assert len(LEAGUE_CODE_ALIASES) == 65
+    assert canonical_league_code(90008) == 848
+    assert canonical_league_name(90008) == "India I-League"
+    assert canonical_league_code(90010) == 24
+    assert canonical_league_code(90012) == 1900
+    assert canonical_league_code(90046) == 11537
+    assert canonical_league_code(90047) == 11619
+    assert canonical_league_code(90067) == 704
+    assert league_group_key(90010, "League One") == league_group_key(
+        24, "England League One")
+    df = pd.DataFrame([
+        {"league_code": 90010, "league_name": "League One"},
+        {"league_code": 24, "league_name": "England League One"},
+        {"league_code": 25, "league_name": "England League Two"},
+    ])
+    assert league_code_mask(df, 24).tolist() == [True, True, False]
+    out = dedupe_league_profile(df)
+    assert sorted(out["league_code"].tolist()) == [24, 25]
+
+
+def test_source_mappings_keyed_canonical_no_temp_codes():
+    import json
+    import pathlib
+    base = pathlib.Path(__file__).resolve().parent.parent
+    for fn in ("league_sources.json", "futbol24_sources.json",
+               "goaloo_sources.json"):
+        data = json.loads((base / fn).read_text())
+        assert not [k for k in data if str(k).startswith("900")], fn
+    league = json.loads((base / "league_sources.json").read_text())
+    assert league["848"]["makeyourstats_id"] == 1010
+    assert league["24"]["makeyourstats_id"] is not None
+    assert league["11537"]["makeyourstats_id"] == 702
+    futbol24 = json.loads((base / "futbol24_sources.json").read_text())
+    assert futbol24["848"]["futbol24_id"] == 88944
+    # Wales Premier League 254 belum ada id/slug futbol24 di registry.
+    assert "254" not in futbol24
+
+
+def test_fetch_entry_stats_id_only(monkeypatch):
+    import services.league_stats_fetcher as fetcher
+    seen = {}
+    monkeypatch.setattr(
+        fetcher, "fetch_league_stats_api",
+        lambda league_id, session=None: seen.update(id=league_id) or {"ok": 1})
+    assert fetcher.fetch_entry_stats({"makeyourstats_id": 1010}) == {"ok": 1}
+    assert seen["id"] == 1010

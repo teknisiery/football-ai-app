@@ -374,8 +374,8 @@ def test_mapping_files_load():
     assert f24["11535"]["futbol24_id"] == 86980
     assert g["11535"]["goaloo_id"] == 504
     assert g["11535"]["season"] == "2026-2027"
-    assert len(f24) == 79
-    assert len(g) == 79
+    assert len(f24) == 130  # +51 kanonis Sofascore, Wales 254 belum terpetakan
+    assert len(g) == 81  # +2 kanonis Sofascore; goaloo_id Inggris bawah bentrok MLS/J1, tidak dipakai
     # Ettan South punya sub_league_name
     assert g["68"].get("sub_league_name") == "South"
     # tidak ada duplikat id di masing-masing pemetaan

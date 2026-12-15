@@ -86,7 +86,7 @@ def test_app_wires_optimizations():
     assert "filter_excel_table(table, status, search, date_range)" in APP_SOURCE
     assert "semua Pending selalu tampil" in APP_SOURCE
     # Key dibump agar cache sesi tabel pra-alias tidak dipakai lagi.
-    assert '"excel_table_alias_v2"' in APP_SOURCE
+    assert '"excel_table_alias_v3"' in APP_SOURCE
     assert '"confidence_eval"' in APP_SOURCE
     assert '"opposite_ah_eval"' in APP_SOURCE
     assert '"market_anchor_eval"' in APP_SOURCE
