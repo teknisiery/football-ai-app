@@ -386,3 +386,40 @@ def test_evaluator_compat_modul_lama_tetap_hitung_pending():
         pending_df=pd.DataFrame([_pending_row()]))
     assert tanpa_modul['ou']['pending_n'] == 1
     assert tanpa_modul['ah']['settled_n'] == 0
+
+
+def test_zone_roi_wajib_n_dan_se_ah_ou():
+    import math
+    rows = []
+    # OU OVER 2.75 @1.90: FT 2-1 half win +0.45; FT 1-0 kalah -1.
+    # Keduanya zona 52-55% -> ROI -27,5%, SE sd sampel/sqrt(2).
+    for idx, (hg, ag) in enumerate(((2, 1), (1, 0))):
+        row = _history_row(hg, ag, 0.53, 0.53)
+        row['match_uid'] = f'zona-{idx}'
+        row.update({'cc_ou_odds': 1.90, 'cc_ou_active': True,
+                    'cc_ah_odds': 1.80, 'cc_ah_active': False})
+        rows.append(row)
+    # Satu match zona 48-52% OU: FT 3-0 OVER 2.75 half win +0.45, n=1 SE None.
+    row = _history_row(3, 0, 0.50, 0.50)
+    row['match_uid'] = 'zona-2'
+    row.update({'cc_ou_odds': 1.90, 'cc_ou_active': False,
+                'cc_ah_odds': 1.80, 'cc_ah_active': True})
+    rows.append(row)
+    result = evaluate_confidence_calibration_shadow(pd.DataFrame(rows))
+    for market in ('ou', 'ah'):
+        zones = {z['label']: z for z in result[market]['zone_roi']}
+        assert set(zones) == {'<48%', '48-52%', '52-55%', '55-58%',
+                              '58-60%', '60%+'}
+        assert all('n' in z and 'roi_se' in z for z in zones.values())
+    ou = {z['label']: z for z in result['ou']['zone_roi']}
+    assert ou['52-55%']['n'] == 2 and ou['52-55%']['active_n'] == 2
+    assert abs(ou['52-55%']['roi_flat'] - (-0.275)) < 1e-12
+    expected_se = math.sqrt(((0.45 + 0.275) ** 2 + (-1 + 0.275) ** 2) / 1 / 2)
+    assert abs(ou['52-55%']['roi_se'] - expected_se) < 1e-12
+    assert ou['48-52%']['n'] == 1 and ou['48-52%']['no_bet_n'] == 1
+    assert abs(ou['48-52%']['roi_flat'] - 0.45) < 1e-12
+    assert ou['48-52%']['roi_se'] is None
+    assert ou['<48%']['n'] == 0 and ou['<48%']['roi_flat'] is None
+    ah = {z['label']: z for z in result['ah']['zone_roi']}
+    assert ah['52-55%']['n'] == 2 and ah['52-55%']['no_bet_n'] == 2
+    assert ah['52-55%']['roi_se'] is not None

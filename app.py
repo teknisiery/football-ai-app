@@ -5591,6 +5591,28 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "Bin terbukti hanya bila n≥300 dan |klaim−nyata|≤3pp "
                         "dengan CI90 ditampilkan; cap tampil 60% tidak "
                         "mengubah exact tersimpan.")
+                zone_roi = market_eval.get("zone_roi") or []
+                if zone_roi:
+                    st.caption(
+                        f"ROI flat per zona confidence R&D {market.upper()} "
+                        "(stake flat 1 unit, aktif + NO BET hipotetis): "
+                        "ROI wajib dibaca bersama n dan SE.")
+                    st.dataframe(pd.DataFrame([{
+                        "Zona": z.get("label"), "n": z.get("n"),
+                        "Aktif": z.get("active_n"),
+                        "NO BET": z.get("no_bet_n"),
+                        "Profit (unit)": z.get("profit_units"),
+                        "ROI flat": (
+                            f"{z['roi_flat']:+.1%}"
+                            if z.get("roi_flat") is not None else "-"),
+                        "SE ROI": (
+                            f"{z['roi_se']:.1%}"
+                            if z.get("roi_se") is not None else "-"),
+                    } for z in zone_roi]), hide_index=True)
+                    st.caption(
+                        "SE = simpangan baku profit flat per match / "
+                        "sqrt(n); n<2 SE kosong. Zona 60%+ exact "
+                        "terpisah dari cap tampil 60%.")
             st.caption(
                 "Snapshot Pending hanya dihitung sebagai menunggu settlement. "
                 "Outcome garis kuarter fraksional (half win 0,75, push 0,5, "

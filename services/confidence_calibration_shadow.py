@@ -61,6 +61,16 @@ _BINS = (
     (0.80, 0.90, "80-90%"),
     (0.90, 1.000001, "90%+"),
 )
+# Zona confidence R&D sama rentang tampil (cap 60% hanya display;
+# exact >=60% tetap zona tersendiri agar tidak tercampur 58-60%).
+_ZONES = (
+    (0.0, 0.48, "<48%"),
+    (0.48, 0.52, "48-52%"),
+    (0.52, 0.55, "52-55%"),
+    (0.55, 0.58, "55-58%"),
+    (0.58, 0.60, "58-60%"),
+    (0.60, 1.000001, "60%+"),
+)
 
 
 def _num(value) -> Optional[float]:
@@ -253,23 +263,71 @@ def _split_line(line):
     return (line,)
 
 
-def fractional_outcome(market, side, line, home_goals, away_goals):
-    """Fraksi hasil sisi terpilih: menang 1, push 0,5, kalah 0."""
+def _margins(market, side, line, home_goals, away_goals):
     line = _num(line)
     if line is None:
         return None
     if market == "ou":
         value = home_goals + away_goals
-        margins = [
+        return [
             value - sub if side == "OVER" else sub - value
             for sub in _split_line(line)]
-    else:
-        diff = home_goals - away_goals
-        margins = [
-            diff - sub if side == "HOME" else sub - diff
-            for sub in _split_line(line)]
+    diff = home_goals - away_goals
+    return [
+        diff - sub if side == "HOME" else sub - diff
+        for sub in _split_line(line)]
+
+
+def fractional_outcome(market, side, line, home_goals, away_goals):
+    """Fraksi hasil sisi terpilih: menang 1, push 0,5, kalah 0."""
+    margins = _margins(market, side, line, home_goals, away_goals)
+    if margins is None:
+        return None
     return sum(1.0 if margin > 0 else 0.5 if margin == 0 else 0.0
                for margin in margins) / len(margins)
+
+
+def flat_profit_unit(market, side, line, odds, home_goals, away_goals):
+    """Profit stake flat 1 unit, settlement Asian exact per sub-garis."""
+    odds = _num(odds)
+    margins = _margins(market, side, line, home_goals, away_goals)
+    if odds is None or odds <= 1.0 or margins is None:
+        return None
+    return sum(
+        (odds - 1.0) if margin > 0 else 0.0 if margin == 0 else -1.0
+        for margin in margins) / len(margins)
+
+
+def _zone_roi(entries):
+    """ROI flat per zona confidence R&D wajib n dan SE (celah 4).
+
+    SE = simpangan baku sampel profit flat per match / sqrt(n);
+    n<2 SE None (tidak dikarang 0). Aktif dan NO BET hipotetis
+    sama-sama flat 1 unit, dihitung terpisah jumlahnya.
+    """
+    zones = []
+    for low, high, label in _ZONES:
+        selected = [
+            entry for entry in entries
+            if entry.get("confidence_shadow") is not None
+            and entry.get("profit_unit") is not None
+            and low <= entry["confidence_shadow"] < high]
+        profits = [entry["profit_unit"] for entry in selected]
+        n = len(profits)
+        roi = sum(profits) / n if n else None
+        se = None
+        if n >= 2:
+            variance = sum((value - roi) ** 2 for value in profits) / (n - 1)
+            se = math.sqrt(variance / n)
+        zones.append({
+            "label": label, "n": n,
+            "active_n": sum(1 for e in selected if e.get("active") is True),
+            "no_bet_n": sum(1 for e in selected if e.get("active") is False),
+            "profit_units": float(sum(profits)) if n else None,
+            "roi_flat": float(roi) if roi is not None else None,
+            "roi_se": float(se) if se is not None else None,
+        })
+    return zones
 
 
 def _metrics(pairs):
@@ -448,6 +506,9 @@ def evaluate_confidence_calibration_shadow(
                     int(home_goals), int(away_goals))
                 if outcome is None:
                     continue
+                entry["profit_unit"] = flat_profit_unit(
+                    market, entry["side"], entry["line"], entry.get("odds"),
+                    int(home_goals), int(away_goals))
                 settled_identities[market].add(identity)
                 settled_entries[market].append(entry)
                 for variant, field in _VARIANT_COLUMNS.items():
@@ -491,6 +552,7 @@ def evaluate_confidence_calibration_shadow(
             "settled_no_bet": settled_counts["no_bet"],
             "settled_unknown": settled_counts["unknown"],
             "pending_matches": pending,
+            "zone_roi": _zone_roi(settled),
             "variants": {
                 variant: _metrics(pairs[market][variant])
                 for variant in _VARIANTS
