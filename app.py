@@ -456,6 +456,17 @@ except Exception as _exc:  # redeploy sebagian/modul rusak: shadow belum tersedi
     compute_ou_line_up_shadow = None
     evaluate_ou_line_up_shadow = None
 try:
+    from services.other_shadow import (
+        OTHER_SHADOW_COLUMNS,
+        compute_other_shadow,
+        evaluate_other_shadow,
+    )
+except Exception as _exc:  # redeploy sebagian/modul rusak: shadow belum tersedia
+    _record_local_import_error('services.other_shadow', _exc)
+    OTHER_SHADOW_COLUMNS = []
+    compute_other_shadow = None
+    evaluate_other_shadow = None
+try:
     from services.conf_segment_forward import (
         evaluate_conf_segment_forward,
     )
@@ -1778,6 +1789,21 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
             summary["ah_v3_shadow"] = {'error': str(e)}
     else:
         summary["ah_v3_shadow"] = None
+    # Shadow Other 3-<5 + UNDER (preregistrasi Ery 2026-12-15):
+    # hanya pencatatan stratum; keputusan/threshold/stake tidak berubah.
+    if compute_other_shadow is not None:
+        try:
+            _uploaded_other = getattr(session, "uploaded_df", None)
+            _raw_other = {}
+            if _uploaded_other is not None and not _uploaded_other.empty:
+                _raw_other = _uploaded_other.iloc[0].to_dict()
+            summary["other_shadow"] = compute_other_shadow(
+                summary, row={**_raw_other, **df.to_dict()},
+                cs_odds=odds_dict, kickoff_time=df.get("kickoff_time"))
+        except Exception as e:
+            summary["other_shadow"] = {'error': str(e)}
+    else:
+        summary["other_shadow"] = None
     return summary
 
 
@@ -5914,6 +5940,71 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "close_quality valid >0. Minimum 200 kandidat "
                         "settle lintas >=4 pekan. Shadow tidak mengubah "
                         "keputusan, stake, atau threshold OU produksi.")
+        # Shadow Other 3-<5 + UNDER: stratum preregistrasi, catat saja.
+        st.markdown("**Shadow Other 3–<5 + UNDER (prospektif)**")
+        if evaluate_other_shadow is None:
+            st.info(
+                "Modul Shadow Other belum tersedia pada deploy ini. "
+                "Keputusan OU produksi tidak berubah.")
+        else:
+            _other_cols = lambda df: [c for c in df.columns if str(c).startswith(
+                ("other_shadow_", "match_uid", "home_goals", "away_goals",
+                 "close_ou", "close_over", "close_under", "kickoff",
+                 "home_team", "away_team", "league_name"))]
+            try:
+                other_eval = _cached_by_data(
+                    "other_shadow_eval_v1",
+                    [(hist, _other_cols(hist)),
+                     (pending_cc, _other_cols(pending_cc)),
+                     (dataset_cc, _other_cols(dataset_cc))],
+                    lambda: evaluate_other_shadow(
+                        hist, pending_df=pending_cc,
+                        dataset_df=dataset_cc))
+            except Exception as e:
+                other_eval = None
+                st.info(
+                    "Evaluator Shadow Other belum dapat dihitung "
+                    f"pada deploy ini ({e}). Keputusan OU produksi "
+                    "tidak berubah.")
+            if other_eval is not None:
+                if not other_eval.get("total_snapshot_n"):
+                    st.info(
+                        "Belum ada snapshot Shadow Other. Snapshot mulai "
+                        "tersimpan pada Save Pending berikutnya; kandidat "
+                        "odds Other 3–<5 dan arah OU UNDER, flat "
+                        "hipotetis Rp100.000, veto shadow Rp0.")
+                else:
+                    _o_roi = other_eval.get("roi")
+                    _o_se = other_eval.get("roi_se")
+                    _o_clv = other_eval.get("clv_adj_mean")
+                    st.dataframe(pd.DataFrame([{
+                        "Kandidat Pending": other_eval.get("candidate_pending_n"),
+                        "Kandidat settle": other_eval.get("candidate_settled_n"),
+                        "Target": other_eval.get("min_settled"),
+                        "W": other_eval.get("w"), "P": other_eval.get("p"),
+                        "L": other_eval.get("l"),
+                        "Profit flat": other_eval.get("profit"),
+                        "ROI flat": (f"{_o_roi:+.1%}" if _o_roi is not None else "-"),
+                        "SE ROI": (f"{_o_se:.1%}" if _o_se is not None else "-"),
+                        "CI90 cluster bawah": other_eval.get("roi_ci90_cluster_low"),
+                        "CI90 cluster atas": other_eval.get("roi_ci90_cluster_high"),
+                        "Brier model": other_eval.get("brier_model"),
+                        "Brier pasar": other_eval.get("brier_market"),
+                        "Selisih Brier": other_eval.get("brier_diff_market_minus_model"),
+                        "CLV adj n": other_eval.get("clv_adj_n"),
+                        "CLV adj rata-rata": (f"{_o_clv:+.2%}" if _o_clv is not None else "-"),
+                        "AH flat n": other_eval.get("ah_n"),
+                        "AH profit flat": other_eval.get("ah_profit_flat"),
+                    }]), hide_index=True)
+                    st.caption(
+                        f"Snapshot complete {other_eval.get('complete_n', 0)} "
+                        f"(non-kandidat {other_eval.get('noncandidate_n', 0)}), "
+                        f"incomplete {other_eval.get('incomplete_n', 0)}, "
+                        f"after_kickoff {other_eval.get('after_kickoff_n', 0)}. "
+                        "Metrik utama ROI flat UNDER dalam stratum + CI90 "
+                        "bootstrap cluster liga; lihat pertama n=100, "
+                        "keputusan paling cepat n=200. Shadow tidak "
+                        "mengubah keputusan, stake, atau threshold produksi.")
         # Lazy: evaluator berat hanya dihitung bila dibuka, agar tab
         # Learning tidak membebani memori/cold start (Oh no 2026-12-13).
     if st.checkbox("Tampilkan Evaluator Forward Conf Segmen",
@@ -6960,6 +7051,26 @@ def main():
                             if ou_parlay_data and 'error' not in ou_parlay_data:
                                 for _col in OU_PARLAY_COLUMNS:
                                     row[_col] = ou_parlay_data.get(_col)
+                                row['summary_json'] = summary_to_json(summary)
+                            # Snapshot Other 3-<5 + UNDER dibekukan ulang
+                            # tepat saat Save Pending; odds Other exact
+                            # dari file CS, veto shadow stake Rp0.
+                            if compute_other_shadow is not None:
+                                try:
+                                    summary["other_shadow"] = (
+                                        compute_other_shadow(
+                                            summary, row=row,
+                                            cs_odds=getattr(
+                                                session, "uploaded_odds", None),
+                                            kickoff_time=row.get(
+                                                'kickoff_time')))
+                                except Exception as e:
+                                    summary["other_shadow"] = {
+                                        'error': str(e)}
+                            other_data = summary.get('other_shadow') or {}
+                            if other_data and 'error' not in other_data:
+                                for _col in OTHER_SHADOW_COLUMNS:
+                                    row[_col] = other_data.get(_col)
                                 row['summary_json'] = summary_to_json(summary)
                             if not existing_hist.empty and 'match_uid' in existing_hist.columns:
                                 if row['match_uid'] in existing_hist['match_uid'].values:

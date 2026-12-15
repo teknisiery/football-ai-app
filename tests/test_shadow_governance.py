@@ -48,7 +48,12 @@ def test_paper_ah_no_bet_hypothetical_zero():
 
 def test_registry_primary_metric_and_holm():
     assert TOTAL_HYPOTHESES == sum(r["hypotheses"] for r in SHADOW_REGISTRY)
-    assert all(r["primary_metric"] == PRIMARY_METRIC for r in SHADOW_REGISTRY)
+    # Shadow Other preregistrasi metrik utamanya ROI flat stratum,
+    # bukan Brier; semua shadow lain tetap PRIMARY_METRIC.
+    assert all(r["primary_metric"] == PRIMARY_METRIC
+               for r in SHADOW_REGISTRY if r["shadow"] != "other_3_5_under")
+    other = [r for r in SHADOW_REGISTRY if r["shadow"] == "other_3_5_under"]
+    assert len(other) == 1 and "ROI flat" in other[0]["primary_metric"]
     assert all(r["holm_alpha_family"] == 0.05 / TOTAL_HYPOTHESES
                for r in SHADOW_REGISTRY)
     assert {r["shadow"] for r in SHADOW_REGISTRY} >= {
