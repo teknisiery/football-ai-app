@@ -122,6 +122,33 @@ def test_excel_search_alias_and_canonical_one_group():
     assert history["league_name"].tolist() == ["I Liga"] * 12
 
 
+def test_excel_search_sofascore_code_exact_token_not_substring():
+    """Cari 848 dan 90008 = grup India I-League sama; token kode
+    exact tidak boleh menangkap VfL Bochum 1848 lewat substring."""
+    from services.excel_table import build_excel_table_with_metadata
+    from services.loading_optimizations import filter_excel_table
+    history = pd.DataFrame([
+        {"home_team": "Chanmari", "away_team": "Gokulam",
+         "league_code": 90008.0, "league_name": "I-League",
+         "kickoff_time": "2026-12-15 16:30"},
+        {"home_team": "VfL Bochum 1848", "away_team": "Hannover",
+         "league_code": 44, "league_name": "2. Bundesliga",
+         "kickoff_time": "2026-12-15 18:30"},
+    ])
+    pending = pd.DataFrame([
+        {"home_team": "Real Kashmir", "away_team": "Rajasthan",
+         "league_code": 848, "league_name": "India I-League",
+         "kickoff_time": "2026-12-20 16:30"}])
+    table = build_excel_table_with_metadata(pending, history)
+    for query in ("848", "90008", "India I-League"):
+        found = filter_excel_table(table, "Semua", query, None)
+        assert sorted(found["Match"].tolist()) == [
+            "Chanmari vs Gokulam", "Real Kashmir vs Rajasthan"], query
+    found = filter_excel_table(table, "Semua", "1848", None)
+    assert found["Match"].tolist() == ["VfL Bochum 1848 vs Hannover"]
+    assert history["league_code"].tolist() == [90008.0, 44]
+
+
 def test_app_hist_loaded_defensively_in_lazy_evaluators():
     """Evaluator Forward Conf Segmen tidak boleh error local
     variable 'hist' bila blok evaluator lazy lain tertutup."""

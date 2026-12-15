@@ -69,6 +69,21 @@ def excel_default_date_range(kickoff_dates, today=None, days=14):
     return start, end
 
 
+def excel_search_mask(search_series, search):
+    """Mask pencarian Tabel Excel; query angka = token kode exact.
+
+    Cari "848" harus menemukan grup India I-League (alias 90008 +
+    kanonis 848) tanpa ikut menangkap "VfL Bochum 1848" lewat
+    substring. Query bukan angka murni tetap substring biasa agar
+    nama match/liga bebas dicari sebagian.
+    """
+    needle = str(search or "").strip().lower()
+    if needle.isdigit():
+        return search_series.str.contains(
+            rf"(?<!\d){needle}(?!\d)", regex=True, na=False)
+    return search_series.str.contains(needle, regex=False, na=False)
+
+
 def filter_excel_table(table, status="Semua", search="",
                        date_range=None):
     """Filter Tabel Excel: rentang tanggal hanya membatasi Settle.
@@ -84,9 +99,7 @@ def filter_excel_table(table, status="Semua", search="",
     if status and status != "Semua":
         filtered = filtered[filtered["_status"] == status]
     if search and str(search).strip():
-        needle = str(search).strip().lower()
-        filtered = filtered[
-            filtered["_search"].str.contains(needle, regex=False, na=False)]
+        filtered = filtered[excel_search_mask(filtered["_search"], search)]
     if isinstance(date_range, (list, tuple)) and len(date_range) == 2:
         start_date, end_date = date_range
         dates = pd.to_datetime(

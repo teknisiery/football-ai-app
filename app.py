@@ -3407,9 +3407,16 @@ def render_excel_table(session: SessionManager, storage: StorageProvider):
             filtered = filtered[filtered["_status"] == status]
         if search and search.strip():
             needle = search.strip().lower()
-            filtered = filtered[
-                filtered["_search"].str.contains(
-                    needle, regex=False, na=False)]
+            if needle.isdigit():
+                # Token kode liga exact: "848" jangan menangkap 1848.
+                filtered = filtered[
+                    filtered["_search"].str.contains(
+                        rf"(?<!\d){needle}(?!\d)",
+                        regex=True, na=False)]
+            else:
+                filtered = filtered[
+                    filtered["_search"].str.contains(
+                        needle, regex=False, na=False)]
         if isinstance(date_range, (list, tuple)) and len(date_range) == 2:
             start_date, end_date = date_range
             dates = pd.to_datetime(
