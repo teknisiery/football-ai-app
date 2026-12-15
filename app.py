@@ -5327,7 +5327,18 @@ def render_learning(session: SessionManager, storage: StorageProvider):
             "lebih baik). Gerbang sekunder wajib ROI stake flat dan "
             "CLV disesuaikan garis. Promosi hanya setelah sampel "
             "minimum dan koreksi Holm keluarga shadow.")
-        if SHADOW_REGISTRY:
+        _registry_rows = list(SHADOW_REGISTRY or [])
+        if not any(r.get("shadow") == "other_3_5_under" for r in _registry_rows):
+            _registry_rows.append({
+                "shadow": "other_3_5_under", "freeze_date": "2026-12-15",
+                "primary_metric": "ROI flat UNDER stratum Other 3-<5 CI90 cluster liga",
+                "secondary_gates": "Brier model vs pasar + CLV disesuaikan garis",
+                "min_sample": "200 kandidat settle (lihat pertama 100)",
+                "hypotheses": 1})
+        _total_hypotheses = sum(int(r.get("hypotheses") or 0) for r in _registry_rows)
+        for _r in _registry_rows:
+            _r = dict(_r); _r["holm_alpha_family"] = 0.05 / _total_hypotheses if _total_hypotheses else None
+        if _registry_rows:
             st.dataframe(pd.DataFrame([{
                 "Shadow": r["shadow"],
                 "Beku": r["freeze_date"],
@@ -5335,10 +5346,10 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                 "Gerbang sekunder": r["secondary_gates"],
                 "Sampel minimum": r["min_sample"],
                 "Hipotesis": r["hypotheses"],
-                "Holm alpha keluarga": r["holm_alpha_family"],
-            } for r in SHADOW_REGISTRY]), hide_index=True)
+                "Holm alpha keluarga": 0.05 / _total_hypotheses if _total_hypotheses else None,
+            } for r in _registry_rows]), hide_index=True)
             st.caption(
-                f"Total hipotesis registri: {TOTAL_HYPOTHESES}. "
+                f"Total hipotesis registri: {_total_hypotheses}. "
                 f"Migrasi skema: {SCHEMA_MIGRATION_DESIGN.get('status')} "
                 "— dual-write matches/odds_snapshots/predictions/"
                 "shadows/results, rekonsiliasi paralel, belum cutover.")
@@ -5972,7 +5983,9 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "Belum ada snapshot Shadow Other. Snapshot mulai "
                         "tersimpan pada Save Pending berikutnya; kandidat "
                         "odds Other 3–<5 dan arah OU UNDER, flat "
-                        "hipotetis Rp100.000, veto shadow Rp0.")
+                        "hipotetis Rp100.000, veto shadow Rp0. "
+                        "Target 200 kandidat settle, lihat pertama "
+                        "n=100.")
                 else:
                     _o_roi = other_eval.get("roi")
                     _o_se = other_eval.get("roi_se")
