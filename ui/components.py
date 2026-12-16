@@ -25,6 +25,11 @@ def _render_horizontal_metric_row(cards, allow_html=False):
     st.markdown(f'<div class="brain-row">{"".join(divs)}</div>', unsafe_allow_html=True)
 
 
+def cs_top_title(count):
+    """Judul kartu CS dinamis sesuai jumlah skor yang ditampilkan."""
+    return f"{int(count)} Top kemungkinan skor (info — tanpa taruhan)"
+
+
 def _num(value, default=0.0):
     try:
         out = float(value)
@@ -190,14 +195,14 @@ def render_prediction_card(summary: dict):
                 + " | ".join(parts))
 
     # Baris ketiga: Correct Score top 3 (skor top-3 model).
-    # Bila CS dijeda, 2 skor teratas tetap tampil sebagai info
-    # ("2 Top kemungkinan skor") tanpa stake.
+    # Bila CS dijeda, skor teratas tetap tampil sebagai info
+    # tanpa stake; judul dinamis mengikuti jumlah skor tampil.
     if summary.get('top3_scores'):
         top3 = summary['top3_scores']
         cs_recs = summary.get('cs_recommendations')
         cs_betting = summary.get('cs_betting_enabled', True)
         if cs_recs and not cs_betting:
-            st.caption("2 Top kemungkinan skor (info — tanpa taruhan)")
+            st.caption(cs_top_title(len(top3)))
         colors = ["#16a34a", "#2563eb", "#eab308"]
         cards_cs = []
         for i, (h, a, prob) in enumerate(top3):
