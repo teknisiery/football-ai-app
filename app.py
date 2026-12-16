@@ -5360,13 +5360,30 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                     st.dataframe(pd.DataFrame(clv_rows), hide_index=True)
                     st.caption("CLV = odds taruhan / odds penutupan − 1, hanya bila garis closing sama dengan garis taruhan. Closing pada garis berbeda disimpan sebagai pergerakan pasar, bukan CLV.")
                 if clv_adjusted is not None:
+                    # Baris lama: close_*_record_at_utc kosong terbaca
+                    # pandas sebagai NaN (truthy), sehingga fallback ke
+                    # close_*_record_at di modul governance lama tidak
+                    # pernah dipakai dan quality jatuh ke unknown
+                    # (produksi OU n=1/AH n=0, unknown 2139/2140).
+                    # Normalisasi di lapisan app.py agar evaluator utama
+                    # tetap benar walau modul services belum ter-redeploy.
+                    def _clean_close_ts(_rowd):
+                        for _m in ("ou", "ah"):
+                            _utc = _rowd.get(f"close_{_m}_record_at_utc")
+                            if _utc is None or (isinstance(_utc, float)
+                                                and _utc != _utc) or (
+                                    isinstance(_utc, str) and _utc.strip()
+                                    .lower() in ("", "nan", "none", "nat")):
+                                _rowd[f"close_{_m}_record_at_utc"] = \
+                                    _rowd.get(f"close_{_m}_record_at")
+                        return _rowd
                     _adj_rows = []
                     for _market, _label in (("ou", "OU"), ("ah", "AH")):
                         _vals, _same, _base, _diff = [], [], [], []
                         _qualities = {}
                         _active_n = _active_valid_n = 0
                         for _, _row in hist.iterrows():
-                            _rowd = _row.to_dict()
+                            _rowd = _clean_close_ts(_row.to_dict())
                             _adj = clv_adjusted(_rowd)
                             _q = _adj.get(f"close_quality_{_market}")
                             _qualities[_q] = _qualities.get(_q, 0) + 1

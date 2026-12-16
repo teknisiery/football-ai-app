@@ -345,7 +345,7 @@ def _is_candidate(e):
 
 def _close_clv(entry, row):
     kickoff = _parse_time(entry.get("kickoff_utc"), timezone.utc)
-    record = _parse_time(row.get("close_ou_record_at_utc")
+    record = _parse_time(_text(row.get("close_ou_record_at_utc"))
                          or row.get("close_ou_record_at"), timezone.utc)
     if kickoff is None or record is None:
         return None, "unknown", None
