@@ -84,6 +84,8 @@ def test_evaluator_roi_se_brier_clv_ah():
     assert result["roi_ci90_cluster_low"] is not None
     assert result["brier_model"] is not None
     assert result["brier_market"] is not None
+    assert abs(result["brier_diff_model_minus_market"]
+               - (result["brier_model"] - result["brier_market"])) < 1e-12
     assert result["clv_adj_n"] == 4
     assert result["ah_n"] == 4
     assert result["min_settled"] == 200 and result["first_look_n"] == 100
@@ -91,7 +93,7 @@ def test_evaluator_roi_se_brier_clv_ah():
 
 
 def test_registry_plus_one_hypothesis():
-    assert TOTAL_HYPOTHESES == 41
+    assert TOTAL_HYPOTHESES == 42
     row = [r for r in SHADOW_REGISTRY if r["shadow"] == "other_3_5_under"]
     assert len(row) == 1 and row[0]["hypotheses"] == 1
-    assert abs(row[0]["holm_alpha_family"] - 0.05 / 41) < 1e-12
+    assert abs(row[0]["holm_alpha_family"] - 0.05 / 42) < 1e-12

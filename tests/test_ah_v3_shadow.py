@@ -150,6 +150,10 @@ def test_evaluator_brier_roi_clv_gates():
     assert result["brier_n"] == 3
     assert result["brier_blend"] is not None
     assert result["brier_market"] is not None
+    assert abs(result["brier_diff_blend_minus_market"]
+               - (result["brier_blend"] - result["brier_market"])) < 1e-12
+    assert result["gates"]["brier_beats_market"] is (
+        result["brier_diff_blend_minus_market"] < 0)
     assert result["min_sample"] == 700
     assert result["gates"]["sample_700"] is False
     # CLV hanya BET complete dengan closing valid.
@@ -160,7 +164,7 @@ def test_evaluator_brier_roi_clv_gates():
 def test_evaluator_empty_and_registry():
     result = evaluate_ah_v3_shadow(pd.DataFrame())
     assert result["total_snapshot_n"] == 0
-    assert result["brier_diff_market_minus_blend"] is None
+    assert result["brier_diff_blend_minus_market"] is None
     entry = [r for r in SHADOW_REGISTRY
              if r["shadow"] == "ah_v3_residual_paper"]
     assert len(entry) == 1

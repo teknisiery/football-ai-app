@@ -106,7 +106,9 @@ def test_evaluator_brier_roi_clv_and_dedupe():
     assert ev["candidate_settled_n"] == 1
     assert ev["profit"] == 85000
     assert ev["roi"] == 0.85
-    assert ev["brier_diff_market_minus_rd"] is not None
+    assert ev["brier_diff_rd_minus_market"] is not None
+    assert abs(ev["brier_diff_rd_minus_market"]
+               - (ev["brier_rd"] - ev["brier_market"])) < 1e-12
     assert ev["clv_adj_n"] == 1
     assert ev["sample_gate_met"] is False
     assert ev["by_side"]["UNDER"]["settled_n"] == 1

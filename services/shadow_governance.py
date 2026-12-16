@@ -4,7 +4,8 @@ keputusan probabilitas menyusut sebagai shadow.
 - AH produksi dijeda taruhan nyata: rekomendasi tetap dicatat paper
   trading, stake nyata Rp0, stake hipotetis flat Rp100.000 terpisah.
 - Metrik utama semua shadow: selisih Brier fraksional berpasangan
-  melawan pasar (pasar - shadow; positif = shadow lebih baik).
+  melawan pasar (shadow - pasar; positif = shadow lebih buruk,
+  negatif = shadow lebih baik).
   Gerbang sekunder wajib: ROI stake flat dan CLV disesuaikan garis.
 - Shadow keputusan memakai probabilitas blend pasar 80% + model 20%
   disusutkan sigmoid(0,75*logit) ke 50%, aturan beku EV shadow >2%.
@@ -654,8 +655,8 @@ def evaluate_shrunk_decision_shadow(history_df, pending_df=None,
             "brier_n": brier_n,
             "brier_shadow": brier_shadow / brier_n if brier_n else None,
             "brier_market": brier_market / brier_n if brier_n else None,
-            "brier_diff_market_minus_shadow": (
-                (brier_market - brier_shadow) / brier_n if brier_n else None),
+            "brier_diff_shadow_minus_market": (
+                (brier_shadow - brier_market) / brier_n if brier_n else None),
             "profit_flat": profit, "modal_flat": modal,
             "roi_flat": profit / modal if modal else None,
             "clv_adj_n": len(clv_values),

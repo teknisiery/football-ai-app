@@ -6,7 +6,8 @@ Over fraksional diblend 80% pasar de-vig + 20% model. Snapshot saat
 Save Pending sebelum kickoff; keputusan shadow EV blend >2%, stake
 flat hipotetis Rp100.000. Hanya pencatatan: keputusan, threshold,
 stake OU/AH produksi tidak berubah. Metrik utama selisih Brier
-fraksional berpasangan vs pasar pada snapshot complete prospektif
+fraksional berpasangan blend - pasar (positif = blend lebih
+buruk, negatif = blend lebih baik) pada snapshot complete prospektif
 settle; gerbang sekunder ROI flat >0 dan CLV disesuaikan garis >0;
 target n>=1300 complete settle.
 """
@@ -353,7 +354,7 @@ def evaluate_xgb_shrink_anchor_shadow(history_df, pending_df=None,
         return sum(vals) / len(vals) if vals else None
     b_blend, b_market, b_model = brier("p_blend"), brier("p_market"), \
         brier("p_model")
-    diff = (b_market - b_blend) if None not in (b_market, b_blend) else None
+    diff = (b_blend - b_market) if None not in (b_market, b_blend) else None
     clvs = [e["clv_adj"] for e in bets if e.get("clv_adj") is not None]
     clv_mean = sum(clvs) / len(clvs) if clvs else None
     return {
@@ -368,13 +369,13 @@ def evaluate_xgb_shrink_anchor_shadow(history_df, pending_df=None,
         "bets": len(bets), "no_bets": n - len(bets),
         "brier_blend": b_blend, "brier_market": b_market,
         "brier_model": b_model,
-        "brier_diff_market_minus_blend": diff,
+        "brier_diff_blend_minus_market": diff,
         "profit_flat": float(sum(e["profit"] for e in bets)),
         "roi_flat": roi, "roi_se": roi_se,
         "clv_adj_n": len(clvs), "clv_adj_mean": clv_mean,
         "gates": {
             "n>=1300_complete_settle": n >= TARGET_N,
-            "brier_beats_market": bool(diff is not None and diff > 0),
+            "brier_beats_market": bool(diff is not None and diff < 0),
             "roi_flat_positive": bool(roi is not None and roi > 0),
             "clv_adj_positive": bool(clv_mean is not None and clv_mean > 0),
         },

@@ -8,7 +8,8 @@ sebelum kickoff: open/current line+odds, timestamp/sumber provenance,
 probabilitas model/R&D/pasar, EV, conf segmen exact bila tersedia.
 
 Metrik utama evaluator: selisih Brier fraksional berpasangan
-R&D vs pasar (pasar - R&D; positif = R&D lebih baik) pada kandidat
+R&D vs pasar (R&D - pasar; positif = R&D lebih buruk,
+negatif = R&D lebih baik) pada kandidat
 settle. Gerbang sekunder ROI flat >0 dan CLV disesuaikan garis
 (close_quality valid 1-30 menit (exact_kickoff terpisah) sebelum kickoff) >0. Minimum 200
 kandidat settle lintas >=4 pekan sebelum promosi dipertimbangkan.
@@ -531,8 +532,8 @@ def _stats(pending, settled):
         "roi": float(profit / (OU_LINE_UP_STAKE * n)) if n else None,
         "brier_n": len(paired), "brier_rd": brier_rd,
         "brier_market": brier_market,
-        "brier_diff_market_minus_rd": (
-            brier_market - brier_rd
+        "brier_diff_rd_minus_market": (
+            brier_rd - brier_market
             if None not in (brier_market, brier_rd) else None),
         "brier_model_n": len(model_pairs), "brier_model": brier_model,
         "clv_adj_n": len(clvs),

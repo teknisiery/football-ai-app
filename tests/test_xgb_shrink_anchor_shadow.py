@@ -60,7 +60,12 @@ def test_evaluator_brier_roi_clv_target():
     assert result["settled_n"] == 1
     assert result["target_n"] == 1300
     assert result["brier_blend"] is not None
-    assert result["brier_diff_market_minus_blend"] is not None
+    assert result["brier_diff_blend_minus_market"] is not None
+    # Tanda: blend - pasar, positif = blend lebih buruk.
+    assert abs(result["brier_diff_blend_minus_market"]
+               - (result["brier_blend"] - result["brier_market"])) < 1e-12
+    assert result["gates"]["brier_beats_market"] is (
+        result["brier_diff_blend_minus_market"] < 0)
     assert abs(result["profit_flat"] - 90000.0) < 1e-6
     assert result["clv_adj_n"] == 1
     assert result["gates"]["n>=1300_complete_settle"] is False

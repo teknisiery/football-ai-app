@@ -5441,8 +5441,8 @@ def render_learning(session: SessionManager, storage: StorageProvider):
         st.markdown("**Registri Shadow (tata kelola)**")
         st.caption(
             "Metrik utama semua shadow: selisih Brier fraksional "
-            "berpasangan vs pasar (pasar - shadow; positif = shadow "
-            "lebih baik). Gerbang sekunder wajib ROI stake flat dan "
+            "berpasangan vs pasar (shadow - pasar; positif = shadow "
+            "lebih buruk, negatif = shadow lebih baik). Gerbang sekunder wajib ROI stake flat dan "
             "CLV disesuaikan garis. Promosi hanya setelah sampel "
             "minimum dan koreksi Holm keluarga shadow.")
         if SHADOW_REGISTRY:
@@ -5491,8 +5491,8 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                     "Taruhan shadow": _shrunk_eval[_m]["bets"],
                     "Brier shadow": _shrunk_eval[_m]["brier_shadow"],
                     "Brier pasar": _shrunk_eval[_m]["brier_market"],
-                    "Selisih Brier (utama)": _shrunk_eval[_m][
-                        "brier_diff_market_minus_shadow"],
+                    "Selisih Brier shadow-pasar (utama)": _shrunk_eval[_m][
+                        "brier_diff_shadow_minus_market"],
                     "ROI flat": _shrunk_eval[_m]["roi_flat"],
                     "CLV adj n": _shrunk_eval[_m]["clv_adj_n"],
                     "CLV adj rata-rata": _shrunk_eval[_m]["clv_adj_mean"],
@@ -5531,8 +5531,8 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                               f"{_v3_eval['l']:.1f}"),
                     "Brier blend": _v3_eval["brier_blend"],
                     "Brier pasar": _v3_eval["brier_market"],
-                    "Selisih Brier (utama)": _v3_eval[
-                        "brier_diff_market_minus_blend"],
+                    "Selisih Brier blend-pasar (utama)": _v3_eval[
+                        "brier_diff_blend_minus_market"],
                     "Profit flat": _v3_eval["profit_flat"],
                     "ROI flat": _v3_eval["roi_flat"],
                     "CLV adj n": _v3_eval["clv_adj_n"],
@@ -6035,8 +6035,8 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                                      if _lu_roi is not None else "-"),
                         "Brier R&D": lu_eval.get("brier_rd"),
                         "Brier pasar": lu_eval.get("brier_market"),
-                        "Selisih Brier (utama)": lu_eval.get(
-                            "brier_diff_market_minus_rd"),
+                        "Selisih Brier R&D-pasar (utama)": lu_eval.get(
+                            "brier_diff_rd_minus_market"),
                         "CLV adj n": lu_eval.get("clv_adj_n"),
                         "CLV adj rata-rata": (
                             f"{_lu_clv:+.2%}"
@@ -6108,7 +6108,8 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "CI90 cluster atas": other_eval.get("roi_ci90_cluster_high"),
                         "Brier model": other_eval.get("brier_model"),
                         "Brier pasar": other_eval.get("brier_market"),
-                        "Selisih Brier": other_eval.get("brier_diff_market_minus_model"),
+                        "Selisih Brier model-pasar": other_eval.get(
+                            "brier_diff_model_minus_market"),
                         "CLV adj n": other_eval.get("clv_adj_n"),
                         "CLV adj rata-rata": (f"{_o_clv:+.2%}" if _o_clv is not None else "-"),
                         "AH flat n": other_eval.get("ah_n"),
@@ -6167,8 +6168,8 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "Taruhan shadow": xsa_eval.get("bets"),
                         "Brier blend": xsa_eval.get("brier_blend"),
                         "Brier pasar": xsa_eval.get("brier_market"),
-                        "Selisih Brier (utama)": xsa_eval.get(
-                            "brier_diff_market_minus_blend"),
+                        "Selisih Brier blend-pasar (utama)": xsa_eval.get(
+                            "brier_diff_blend_minus_market"),
                         "Profit flat": xsa_eval.get("profit_flat"),
                         "ROI flat": (f"{_x_roi:+.1%}"
                                      if _x_roi is not None else "-"),
@@ -6182,7 +6183,9 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         f"incomplete {xsa_eval.get('incomplete_n', 0)}, "
                         f"after_kickoff {xsa_eval.get('after_kickoff_n', 0)}. "
                         "Metrik utama selisih Brier fraksional "
-                        "berpasangan vs pasar; gerbang ROI flat >0 dan "
+                        "berpasangan blend - pasar (positif = blend "
+                        "lebih buruk, negatif = blend lebih baik); "
+                        "gerbang ROI flat >0 dan "
                         "CLV disesuaikan garis >0 pada n>=1300 complete "
                         "prospektif settle. Shadow tidak mengubah "
                         "keputusan, stake, atau threshold produksi.")

@@ -533,7 +533,7 @@ def evaluate_ah_v3_shadow(history_df, pending_df=None, dataset_df=None):
         if quality == "valid" and p_close is not None \
                 and odds and odds > 1:
             clv_values.append(p_close * (odds - 1.0) - (1.0 - p_close))
-    brier_diff = ((brier_market - brier_blend) / brier_n
+    brier_diff = ((brier_blend - brier_market) / brier_n
                   if brier_n else None)
     roi = profit / modal if modal else None
     clv_mean = sum(clv_values) / len(clv_values) if clv_values else None
@@ -551,7 +551,7 @@ def evaluate_ah_v3_shadow(history_df, pending_df=None, dataset_df=None):
         "brier_n": brier_n,
         "brier_blend": brier_blend / brier_n if brier_n else None,
         "brier_market": brier_market / brier_n if brier_n else None,
-        "brier_diff_market_minus_blend": brier_diff,
+        "brier_diff_blend_minus_market": brier_diff,
         "profit_flat": profit,
         "modal_flat": modal,
         "roi_flat": roi,
@@ -563,7 +563,7 @@ def evaluate_ah_v3_shadow(history_df, pending_df=None, dataset_df=None):
         "gates": {
             "sample_700": settled >= AH_V3_MIN_SAMPLE,
             "brier_beats_market": bool(
-                brier_diff is not None and brier_diff > 0),
+                brier_diff is not None and brier_diff < 0),
             "roi_flat_positive": bool(roi is not None and roi > 0),
             "clv_adj_positive": bool(
                 clv_mean is not None and clv_mean > 0),

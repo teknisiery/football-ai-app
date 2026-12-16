@@ -72,7 +72,10 @@ def test_shrunk_decision_snapshot_and_evaluator():
     row = {"match_uid": "m1", "home_goals": 2, "away_goals": 1, **snap}
     ev = evaluate_shrunk_decision_shadow(pd.DataFrame([row]))
     assert ev["ou"]["settled_n"] == 1
-    assert ev["ou"]["brier_diff_market_minus_shadow"] is not None
+    assert ev["ou"]["brier_diff_shadow_minus_market"] is not None
+    assert abs(ev["ou"]["brier_diff_shadow_minus_market"]
+               - (ev["ou"]["brier_shadow"]
+                  - ev["ou"]["brier_market"])) < 1e-12
     assert ev["ah"]["settled_n"] == 1
 
 

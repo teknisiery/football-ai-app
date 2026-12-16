@@ -469,8 +469,8 @@ def evaluate_other_shadow(history_df, pending_df=None, dataset_df=None) -> dict:
         "cluster_league_n": cluster_n,
         "brier_n": len(paired), "brier_model": brier_model,
         "brier_market": brier_market,
-        "brier_diff_market_minus_model": (
-            brier_market - brier_model if None not in (brier_market, brier_model) else None),
+        "brier_diff_model_minus_market": (
+            brier_model - brier_market if None not in (brier_market, brier_model) else None),
         "brier_rd": brier_rd,
         "clv_adj_n": len(clvs),
         "clv_adj_mean": sum(clvs) / len(clvs) if clvs else None,
