@@ -394,9 +394,11 @@ except Exception as _exc:  # redeploy sebagian: opposite AH shadow belum tersedi
 try:
     from services.shadow_governance import (
         GOVERNANCE_COLUMNS, SCHEMA_MIGRATION_DESIGN, SHADOW_REGISTRY,
-        TOTAL_HYPOTHESES, apply_paper_ah_to_summary, clv_adjusted,
+        TOTAL_HYPOTHESES, apply_paper_ah_to_summary,
+        apply_paper_ou_to_summary, clv_adjusted,
         compute_shrunk_decision_shadow, evaluate_paper_ah,
-        evaluate_shrunk_decision_shadow, is_paper_ah, utc_fields,
+        evaluate_paper_ou, evaluate_shrunk_decision_shadow,
+        is_paper_ah, is_paper_ou, utc_fields,
     )
 except Exception as _exc:  # redeploy sebagian: tata kelola belum tersedia
     _record_local_import_error('services.shadow_governance', _exc)
@@ -405,11 +407,14 @@ except Exception as _exc:  # redeploy sebagian: tata kelola belum tersedia
     SHADOW_REGISTRY = []
     TOTAL_HYPOTHESES = 0
     apply_paper_ah_to_summary = None
+    apply_paper_ou_to_summary = None
     clv_adjusted = None
     compute_shrunk_decision_shadow = None
     evaluate_paper_ah = None
+    evaluate_paper_ou = None
     evaluate_shrunk_decision_shadow = None
     is_paper_ah = lambda row: False
+    is_paper_ou = lambda row: False
     utc_fields = None
 try:
     from services.ah_v3_shadow import (
@@ -1832,6 +1837,13 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
             summary["xgb_shrink_anchor_shadow"] = {'error': str(e)}
     else:
         summary["xgb_shrink_anchor_shadow"] = None
+    # Paper OU sementara (Ery 2026-12-15): stake nyata OU Rp0 seperti
+    # Paper AH; rekomendasi/EV/probabilitas/closing tetap dicatat.
+    # Diterapkan sesudah semua shadow agar definisi beku shadow yang
+    # membaca stake would-be tidak berubah. Buka lagi hanya gerbang
+    # anchor80 n>=1300 + Brier pasar + ROI flat + CLV bersih positif.
+    if apply_paper_ou_to_summary is not None:
+        apply_paper_ou_to_summary(summary)
     return summary
 
 
@@ -2288,7 +2300,23 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                 pred_str = str(row.get('prediction', '')).strip()
                 rec_str = str(row.get('recommendation', '')).strip()
                 stake_val = row.get('stake')
-                if pred_str and rec_str and rec_str != 'NO BET' and stake_val is not None and float(stake_val) > 0:
+                if is_paper_ou(row):
+                    _hypo_ou = _safe_float(
+                        row.get('ou_paper_stake_hypothetical')) or 0.0
+                    _odds_ou = _safe_float(row.get('ou_selected_odds'))
+                    if _odds_ou is None:
+                        _odds_ou = _safe_float(row.get(
+                            'current_over_odds'
+                            if pred_str.upper().startswith('OVER')
+                            else 'current_under_odds'))
+                    lines.append(
+                        f"Paper OU ({pred_str}"
+                        + (f" @{_odds_ou:.2f}" if _odds_ou
+                           and _odds_ou > 1 else "")
+                        + " - stake nyata Rp0"
+                        + (f", paper flat Rp{_hypo_ou:,.0f})"
+                           if _hypo_ou > 0 else ", NO BET paper)"))
+                elif pred_str and rec_str and rec_str != 'NO BET' and stake_val is not None and float(stake_val) > 0:
                     if pred_str.startswith('OVER'):
                         odds = row.get('current_over_odds')
                     else:
@@ -3337,7 +3365,12 @@ def ou_odds_stake_text(row):
             else 'current_under_odds'))
     stake = _safe_float(row.get('stake'))
     odds_text = f"@{odds:.2f}" if odds is not None and odds > 1 else '@-'
-    if stake is not None and stake > 0:
+    if is_paper_ou(row):
+        _hypo = _safe_float(row.get('ou_paper_stake_hypothetical')) or 0.0
+        stake_text = ("Paper OU stake nyata Rp0"
+                      + (f" | paper flat Rp{_hypo:,.0f}"
+                         if _hypo > 0 else " | NO BET paper"))
+    elif stake is not None and stake > 0:
         stake_text = f"Stake: Rp{stake:,.0f}"
     elif str(row.get('recommendation', '')).strip().upper() == 'NO BET':
         stake_text = 'Stake: Rp0'
@@ -3589,6 +3622,13 @@ def render_settlement(session: SessionManager, storage: StorageProvider):
 
 def render_ou_history(session: SessionManager, storage: StorageProvider):
     st.subheader("📈 OU History")
+    st.caption(
+        "Paper OU sementara sejak 15 Des 2026: rekomendasi OU tetap "
+        "dicatat, stake nyata Rp0, ROI paper flat Rp100.000 terpisah "
+        "dari akumulasi taruhan nyata. Uang nyata dibuka lagi hanya "
+        "gerbang anchor80 n>=1300 complete prospektif + Brier "
+        "mengalahkan pasar + ROI flat positif + CLV bersih positif. "
+        "Match lama tidak diubah.")
     db = DatabaseManager(storage)
     raw, _load_err = _load_history_df(storage)
     if raw.empty:
@@ -3610,6 +3650,24 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
     hari_ini = datetime.now().date()
 
     pc = ProfitCalculator()
+    if evaluate_paper_ou is not None:
+        try:
+            _paper_ou_pending = storage.load_dataframe(
+                ResourceRegistry.PENDING)
+        except Exception:
+            _paper_ou_pending = pd.DataFrame()
+        _paper_ou_eval = evaluate_paper_ou(
+            raw, pending_df=_paper_ou_pending)
+        if (_paper_ou_eval.get("settled_n")
+                or _paper_ou_eval.get("pending_n")):
+            st.metric(
+                "ROI Paper OU (flat hipotetis)",
+                f"{_paper_ou_eval['roi_paper']:+.2%}"
+                if _paper_ou_eval.get("roi_paper") is not None else "-",
+                delta=f"Profit paper Rp{_paper_ou_eval['profit_paper']:+,.0f} "
+                      f"· {_paper_ou_eval['paper_bets']} paper settle · "
+                      f"{_paper_ou_eval['pending_n']} Pending · "
+                      "profit nyata Rp0")
     raw['profit'] = [pc.calculate(row.to_dict(), 100000)[0] for _, row in raw.iterrows()]
     raw['status'] = [pc.calculate(row.to_dict(), 100000)[1] for _, row in raw.iterrows()]
     accumulated_profit_ou = market_accumulated_profit(raw, 'ou')
@@ -3720,6 +3778,31 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
 
                 profit = row['profit']
                 status = row['status']
+                if is_paper_ou(row.to_dict()):
+                    # Profit nyata 0 (stake tersimpan 0); tampilkan
+                    # hasil paper hipotetis terpisah, bukan NO BET.
+                    _hypo = _safe_float(
+                        row.get('ou_paper_stake_hypothetical')) or 0.0
+                    if _hypo > 0:
+                        _prow = row.to_dict()
+                        _prow['stake'] = _hypo
+                        _p_profit, _p_status = pc.calculate(_prow, 100000)
+                        status = f"Paper OU {_p_status}"
+                        profit_str = (
+                            f"profit nyata Rp0 | profit paper "
+                            f"Rp {_p_profit:+,.0f}")
+                    else:
+                        status = "Paper OU NO BET"
+                        profit_str = "profit nyata Rp0"
+                    bg = "#334155"
+                    st.markdown(
+                        f"<div style='background-color:{bg}; padding:8px; border-radius:8px; "
+                        f"margin:4px 0; color:white;'>"
+                        f"<strong>{home} vs {away}</strong> | {league} | Pred: {prediction} | "
+                        f"Skor: {score} | {confidence_text}{ou_odds_stake_text(row)} | {status} | {profit_str}"
+                        f"</div>", unsafe_allow_html=True
+                    )
+                    continue
                 if status == "FULL WIN": bg = "#16a34a"
                 elif status == "HALF WIN": bg = "#65a30d"
                 elif status == "PUSH": bg = "#334155"

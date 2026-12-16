@@ -28,6 +28,13 @@ except Exception:  # redeploy sebagian: modul lama belum punya helper
 
 PAPER_AH_VERSION = "paper-ah-v1-20261214"
 PAPER_AH_STAKE_HYPOTHETICAL = 100000.0
+# OU Paper sementara (persetujuan Ery 2026-12-15): stake nyata Rp0
+# seperti Paper AH sampai gerbang anchor80 lolos.
+PAPER_OU_VERSION = "paper-ou-v1-20261215"
+PAPER_OU_STAKE_HYPOTHETICAL = 100000.0
+PAPER_OU_GATE = ("anchor80 n>=1300 complete prospektif settle + "
+                 "Brier mengalahkan pasar + ROI flat positif + "
+                 "CLV bersih positif")
 SHRUNK_DECISION_VERSION = "shrunk-decision-shadow-v1-20261214"
 SHRUNK_EV_THRESHOLD = 0.02
 SHRUNK_STAKE = 100000.0
@@ -38,6 +45,12 @@ PAPER_AH_COLUMNS = [
     "ah_paper_mode", "ah_paper_version", "ah_paper_since_utc",
     "ah_paper_label", "ah_stake_real", "ah_stake_would_be",
     "ah_paper_stake_hypothetical", "ah_paper_would_be_active",
+]
+PAPER_OU_COLUMNS = [
+    "ou_paper_mode", "ou_paper_version", "ou_paper_since_utc",
+    "ou_paper_label", "ou_stake_real", "ou_stake_would_be",
+    "ou_paper_stake_hypothetical", "ou_paper_would_be_active",
+    "ou_paper_gate",
 ]
 _SHRUNK_FIELDS = (
     "side", "line", "display_line", "odds", "decision",
@@ -63,7 +76,8 @@ UTC_COLUMNS = [
     "close_ah_record_at_utc", "settlement_time_utc",
 ]
 GOVERNANCE_COLUMNS = (
-    PAPER_AH_COLUMNS + SHRUNK_DECISION_COLUMNS + CLV_ADJUSTED_COLUMNS
+    PAPER_AH_COLUMNS + PAPER_OU_COLUMNS + SHRUNK_DECISION_COLUMNS
+    + CLV_ADJUSTED_COLUMNS
     + UTC_COLUMNS)
 
 # Registri shadow existing + baru. hypotheses = jumlah hipotesis yang
@@ -225,6 +239,45 @@ def is_paper_ah(row) -> bool:
     if not isinstance(row, dict):
         return False
     value = row.get("ah_paper_mode")
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in ("true", "1", "yes", "ya")
+
+
+def apply_paper_ou_to_summary(summary, now=None):
+    """Jeda taruhan nyata OU (paper); rekomendasi/EV/probabilitas tetap.
+
+    Dipanggil sesudah semua shadow dihitung agar definisi beku shadow
+    (yang membaca rekomendasi/stake would-be) tidak berubah. Stake
+    nyata 0; hipotetis flat Rp100.000 terpisah untuk evaluator.
+    """
+    summary = summary if isinstance(summary, dict) else {}
+    rec = str(summary.get("recommendation") or "").strip().upper()
+    would_be = _num(summary.get("stake")) or 0.0
+    would_active = rec.startswith(("OVER", "UNDER")) and would_be > 0
+    now_utc = parse_time_utc(now, naive_timezone=timezone.utc) \
+        if now is not None else datetime.now(timezone.utc)
+    summary.update({
+        "ou_paper_mode": True,
+        "ou_paper_version": PAPER_OU_VERSION,
+        "ou_paper_since_utc": iso_utc(now_utc, timezone.utc),
+        "ou_paper_label": "Paper OU",
+        "ou_stake_real": 0.0,
+        "ou_stake_would_be": would_be,
+        "ou_paper_stake_hypothetical": (
+            PAPER_OU_STAKE_HYPOTHETICAL if would_active else 0.0),
+        "ou_paper_would_be_active": bool(would_active),
+        "ou_paper_gate": PAPER_OU_GATE,
+        "stake": 0.0,
+        "stake_ou": 0.0,
+    })
+    return summary
+
+
+def is_paper_ou(row) -> bool:
+    if not isinstance(row, dict):
+        return False
+    value = row.get("ou_paper_mode")
     if isinstance(value, bool):
         return value
     return str(value or "").strip().lower() in ("true", "1", "yes", "ya")
@@ -644,4 +697,55 @@ def evaluate_paper_ah(history_df, pending_df=None, dataset_df=None):
         "modal_hypothetical": modal, "profit_paper": profit,
         "roi_paper": profit / modal if modal else None,
         "profit_real": 0.0,
+    }
+
+
+def evaluate_paper_ou(history_df, pending_df=None, dataset_df=None):
+    """ROI Paper OU flat Rp100.000; profit nyata selalu Rp0.
+
+    Terpisah dari akumulasi OU nyata: baris paper stake tersimpan 0
+    sehingga tidak masuk profit/taruhan nyata, profit hipotetis
+    dihitung di sini dari arah/garis/odds tersimpan + skor FT.
+    """
+    seen = {}
+    for df in (pending_df, dataset_df, history_df):
+        for row in _records(df):
+            if is_paper_ou(row):
+                seen[_text(row.get("match_uid")) or str(id(row))] = row
+    pending = settled = bets = 0
+    profit = modal = 0.0
+    for row in seen.values():
+        home, away = _num(row.get("home_goals")), _num(row.get("away_goals"))
+        if home is None or away is None:
+            pending += 1
+            continue
+        settled += 1
+        stake = _num(row.get("ou_paper_stake_hypothetical")) or 0.0
+        if stake <= 0:
+            continue
+        rec = str(row.get("recommendation") or "").strip().upper()
+        side = ("OVER" if rec.startswith("OVER")
+                else "UNDER" if rec.startswith("UNDER") else None)
+        if side is None:
+            continue
+        bets += 1
+        modal += stake
+        outcome = fractional_outcome(
+            "ou", side,
+            row.get("ou_model_line") if row.get("ou_model_line") is not None
+            else row.get("current_ou"),
+            int(home), int(away))
+        odds = _num(row.get("ou_selected_odds"))
+        if odds is None:
+            odds = _num(row.get(
+                "current_over_odds" if side == "OVER"
+                else "current_under_odds"))
+        p = _profit_fractional(outcome, odds, stake)
+        if p is not None:
+            profit += p
+    return {
+        "pending_n": pending, "settled_n": settled, "paper_bets": bets,
+        "modal_hypothetical": modal, "profit_paper": profit,
+        "roi_paper": profit / modal if modal else None,
+        "profit_real": 0.0, "gate": PAPER_OU_GATE,
     }
