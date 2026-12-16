@@ -3198,6 +3198,30 @@ def paper_history_bg(result):
     return '#334155'
 
 
+def learning_csv_bytes(frame):
+    """CSV UTF-8 BOM dari tabel Learning; kosong -> bytes kosong."""
+    if frame is None:
+        return b""
+    df = frame if isinstance(frame, pd.DataFrame) else pd.DataFrame(frame)
+    if df.empty:
+        return b""
+    return df.to_csv(index=False).encode("utf-8-sig")
+
+
+def render_learning_csv_download(label, frame, filename, key):
+    """Tombol unduh CSV tabel Learning; gagal tampil tidak menjatuhkan tab."""
+    try:
+        data = learning_csv_bytes(frame)
+        if not data:
+            return False
+        st.download_button(label, data=data, file_name=filename,
+                           mime="text/csv", key=key)
+        return True
+    except Exception:
+        st.caption("Unduhan CSV tabel ini belum tersedia pada deploy ini.")
+        return False
+
+
 def ah_no_bet_text(row):
     """Ringkasan AH NO BET dari field tersimpan; kosong tidak dikarang."""
     side = str(row.get('ah_model_side') or '').strip().upper()
@@ -5477,7 +5501,10 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                 if not clv_rows:
                     st.info("Belum ada taruhan dengan closing odds pada garis yang sama. Kosong berarti tidak ada data, bukan CLV 0.")
                 else:
-                    st.dataframe(pd.DataFrame(clv_rows), hide_index=True)
+                    _learning_dl_df = pd.DataFrame(clv_rows)
+                    st.dataframe(_learning_dl_df, hide_index=True)
+                    render_learning_csv_download(
+                        "⬇️ Unduh CSV CLV", _learning_dl_df, "learning-clv.csv", "dl_learning_clv")
                     st.caption("CLV = odds taruhan / odds penutupan − 1, hanya bila garis closing sama dengan garis taruhan. Closing pada garis berbeda disimpan sebagai pergerakan pasar, bukan CLV.")
                 if clv_adjusted is not None:
                     # Baris lama: close_*_record_at_utc kosong terbaca
@@ -5552,7 +5579,10 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         })
                     st.markdown(
                         "**CLV Same-Line + Disesuaikan Garis + Baseline Margin**")
-                    st.dataframe(pd.DataFrame(_adj_rows), hide_index=True)
+                    _learning_dl_df = pd.DataFrame(_adj_rows)
+                    st.dataframe(_learning_dl_df, hide_index=True)
+                    render_learning_csv_download(
+                        "⬇️ Unduh CSV CLV disesuaikan garis", _learning_dl_df, "learning-clv-disesuaikan-garis.csv", "dl_learning_clv_adj")
                     st.caption(
                         "Ketiga CLV ditampilkan bersama agar tidak memilih yang "
                         "terlihat terbaik. Valid hanya record 1-30 menit sebelum "
@@ -5583,7 +5613,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
             "CLV disesuaikan garis. Promosi hanya setelah sampel "
             "minimum dan koreksi Holm keluarga shadow.")
         if SHADOW_REGISTRY:
-            st.dataframe(pd.DataFrame([{
+            _learning_dl_df = pd.DataFrame([{
                 "Shadow": r["shadow"],
                 "Beku": r["freeze_date"],
                 "Metrik utama": r["primary_metric"],
@@ -5591,7 +5621,10 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                 "Sampel minimum": r["min_sample"],
                 "Hipotesis": r["hypotheses"],
                 "Holm alpha keluarga": r["holm_alpha_family"],
-            } for r in SHADOW_REGISTRY]), hide_index=True)
+            } for r in SHADOW_REGISTRY])
+            st.dataframe(_learning_dl_df, hide_index=True)
+            render_learning_csv_download(
+                "⬇️ Unduh CSV registri shadow", _learning_dl_df, "learning-registri-shadow.csv", "dl_learning_registry")
             st.caption(
                 f"Total hipotesis registri: {TOTAL_HYPOTHESES}. "
                 f"Migrasi skema: {SCHEMA_MIGRATION_DESIGN.get('status')} "
@@ -5621,7 +5654,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                     "berikutnya; aturan beku EV shadow >2%, stake "
                     "flat hipotetis Rp100.000.")
             else:
-                st.dataframe(pd.DataFrame([{
+                _learning_dl_df = pd.DataFrame([{
                     "Pasar": _m.upper(),
                     "Pending": _shrunk_eval[_m]["pending_n"],
                     "Settle": _shrunk_eval[_m]["settled_n"],
@@ -5641,7 +5674,10 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                     "ROI flat": _shrunk_eval[_m]["roi_flat"],
                     "CLV adj n": _shrunk_eval[_m]["clv_adj_n"],
                     "CLV adj rata-rata": _shrunk_eval[_m]["clv_adj_mean"],
-                } for _m in ("ou", "ah")]), hide_index=True)
+                } for _m in ("ou", "ah")])
+                st.dataframe(_learning_dl_df, hide_index=True)
+                render_learning_csv_download(
+                    "⬇️ Unduh CSV shadow keputusan menyusut", _learning_dl_df, "learning-shadow-keputusan-menyusut.csv", "dl_learning_shrunk")
         st.markdown("**AH V3 Residual Paper Shadow**")
         st.caption(
             "Satu kandidat beku: lambda xGA-aware AS+L5 + home "
@@ -5662,7 +5698,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                     "Belum ada snapshot AH V3 residual. Snapshot "
                     "mulai tersimpan pada Save Pending berikutnya.")
             else:
-                st.dataframe(pd.DataFrame([{
+                _learning_dl_df = pd.DataFrame([{
                     "Snapshot": _v3_eval["total_snapshot_n"],
                     "Complete": _v3_eval["complete_n"],
                     "Incomplete": _v3_eval["incomplete_n"],
@@ -5690,7 +5726,10 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                     "CLV adj rata-rata": _v3_eval["clv_adj_mean"],
                     "Pekan": _v3_eval["weeks_n"],
                     "Progres 700": _v3_eval["sample_progress"],
-                }]), hide_index=True)
+                }])
+                st.dataframe(_learning_dl_df, hide_index=True)
+                render_learning_csv_download(
+                    "⬇️ Unduh CSV AH V3 shadow", _learning_dl_df, "learning-ah-v3-shadow.csv", "dl_learning_ah_v3")
                 st.caption(
                     "Gerbang: " + ", ".join(
                         f"{_k}={'lulus' if _v else 'belum'}"
@@ -5732,7 +5771,10 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                 st.caption(
                     f"{ma_eval['n']} match settle. Brier/log-loss lebih kecil "
                     "berarti probabilitas lebih akurat.")
-                st.dataframe(pd.DataFrame(rows), hide_index=True)
+                _learning_dl_df = pd.DataFrame(rows)
+                st.dataframe(_learning_dl_df, hide_index=True)
+                render_learning_csv_download(
+                    "⬇️ Unduh CSV market anchor", _learning_dl_df, "learning-market-anchor.csv", "dl_learning_market_anchor")
                 for prefix, label in (("xg20", "Blend xG 20%"),
                                       ("prod20", "Blend model 20%")):
                     rec = ma_eval["recommendations"].get(prefix, {})
@@ -5838,7 +5880,10 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                             "Stake": (
                                 f"Rp{stake:,.0f}" if stake is not None else "-"),
                         })
-                    st.dataframe(pd.DataFrame(pending_rows), hide_index=True)
+                    _learning_dl_df = pd.DataFrame(pending_rows)
+                    st.dataframe(_learning_dl_df, hide_index=True)
+                    render_learning_csv_download(
+                        "⬇️ Unduh CSV confidence pending", _learning_dl_df, f"learning-confidence-pending-{market}.csv", f"dl_learning_conf_pending_{market}")
                 if not settled_n:
                     st.info(
                         f"Metrik kalibrasi {market.upper()} menunggu settlement; "
@@ -5857,7 +5902,10 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "Akurasi fraksional": values.get("accuracy"),
                         "ECE": values.get("ece"),
                     })
-                st.dataframe(pd.DataFrame(rows), hide_index=True)
+                _learning_dl_df = pd.DataFrame(rows)
+                st.dataframe(_learning_dl_df, hide_index=True)
+                render_learning_csv_download(
+                    "⬇️ Unduh CSV confidence R&D", _learning_dl_df, f"learning-confidence-{market}.csv", f"dl_learning_conf_{market}")
                 shadow_bins = (
                     market_eval.get("variants", {})
                     .get("shadow", {}).get("bins", []))
@@ -5881,7 +5929,10 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                             "Terbukti (n≥300, |selisih|≤3pp)": (
                                 "ya" if proof.get("proven") else "belum"),
                         })
-                    st.dataframe(pd.DataFrame(bin_rows), hide_index=True)
+                    _learning_dl_df = pd.DataFrame(bin_rows)
+                    st.dataframe(_learning_dl_df, hide_index=True)
+                    render_learning_csv_download(
+                        "⬇️ Unduh CSV bin confidence", _learning_dl_df, f"learning-confidence-bin-{market}.csv", f"dl_learning_conf_bin_{market}")
                     st.caption(
                         "Bin terbukti hanya bila n≥300 dan |klaim−nyata|≤3pp "
                         "dengan CI90 ditampilkan; cap tampil 60% tidak "
@@ -5892,7 +5943,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         f"ROI flat per zona confidence R&D {market.upper()} "
                         "(stake flat 1 unit, aktif + NO BET hipotetis): "
                         "ROI wajib dibaca bersama n dan SE.")
-                    st.dataframe(pd.DataFrame([{
+                    _learning_dl_df = pd.DataFrame([{
                         "Zona": z.get("label"), "n": z.get("n"),
                         "Aktif": z.get("active_n"),
                         "NO BET": z.get("no_bet_n"),
@@ -5903,7 +5954,10 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "SE ROI": (
                             f"{z['roi_se']:.1%}"
                             if z.get("roi_se") is not None else "-"),
-                    } for z in zone_roi]), hide_index=True)
+                    } for z in zone_roi])
+                    st.dataframe(_learning_dl_df, hide_index=True)
+                    render_learning_csv_download(
+                        "⬇️ Unduh CSV ROI zona confidence", _learning_dl_df, f"learning-confidence-roi-zona-{market}.csv", f"dl_learning_conf_zone_{market}")
                     st.caption(
                         "SE = simpangan baku profit flat per match / "
                         "sqrt(n); n<2 SE kosong. Zona 60%+ exact "
@@ -5962,7 +6016,10 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "CLV positif": (
                             f"{clv_pos:.1%}" if clv_pos is not None else "-"),
                     })
-                st.dataframe(pd.DataFrame(opp_rows), hide_index=True)
+                _learning_dl_df = pd.DataFrame(opp_rows)
+                st.dataframe(_learning_dl_df, hide_index=True)
+                render_learning_csv_download(
+                    "⬇️ Unduh CSV opposite AH", _learning_dl_df, "learning-opposite-ah.csv", "dl_learning_opposite_ah")
                 st.caption(
                     "Opposite sisi berlawanan AH produksi, garis display "
                     "berlawanan, odds exact snapshot. NO BET hipotetis "
@@ -6028,7 +6085,10 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                             "Taruhan EV>5%": sim5.get("bets"),
                             "CLV EV>5%": sim5.get("clv_mean"),
                         })
-                st.dataframe(pd.DataFrame(pfo_rows), hide_index=True)
+                _learning_dl_df = pd.DataFrame(pfo_rows)
+                st.dataframe(_learning_dl_df, hide_index=True)
+                render_learning_csv_download(
+                    "⬇️ Unduh CSV fair odds A/B", _learning_dl_df, "learning-fair-odds-ab.csv", "dl_learning_fair_odds")
                 st.caption(
                     "A dan B dibekukan terpisah; jangan pilih pemenang dari "
                     "data lama. Lambda hanya fitur non-pasar. Odds pasar "
@@ -6117,7 +6177,10 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                                 "Shadow approx settle": values.get(
                                     "settled_shadow_approx_n"),
                             })
-                    st.dataframe(pd.DataFrame(ou_fwd_rows), hide_index=True)
+                    _learning_dl_df = pd.DataFrame(ou_fwd_rows)
+                    st.dataframe(_learning_dl_df, hide_index=True)
+                    render_learning_csv_download(
+                        "⬇️ Unduh CSV forward threshold EV OU", _learning_dl_df, "learning-forward-threshold-ev-ou.csv", "dl_learning_ou_forward")
                     st.caption(
                         f"Snapshot complete sebelum kickoff: "
                         f"{ou_fwd_eval.get('pending_snapshot_n', 0)} Pending "
@@ -6174,7 +6237,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                 else:
                     _lu_roi = lu_eval.get("roi")
                     _lu_clv = lu_eval.get("clv_adj_mean")
-                    st.dataframe(pd.DataFrame([{
+                    _learning_dl_df = pd.DataFrame([{
                         "Kandidat Pending": lu_eval.get(
                             "candidate_pending_n"),
                         "Kandidat settle": lu_eval.get(
@@ -6196,7 +6259,10 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "Gerbang sampel": (
                             "terpenuhi" if lu_eval.get("sample_gate_met")
                             else "belum"),
-                    }]), hide_index=True)
+                    }])
+                    st.dataframe(_learning_dl_df, hide_index=True)
+                    render_learning_csv_download(
+                        "⬇️ Unduh CSV OU Line-Up", _learning_dl_df, "learning-ou-line-up.csv", "dl_learning_ou_lineup")
                     st.caption(
                         f"Snapshot complete {lu_eval.get('complete_n', 0)} "
                         f"(non-kandidat {lu_eval.get('noncandidate_n', 0)}), "
@@ -6246,7 +6312,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                     _o_roi = other_eval.get("roi")
                     _o_se = other_eval.get("roi_se")
                     _o_clv = other_eval.get("clv_adj_mean")
-                    st.dataframe(pd.DataFrame([{
+                    _learning_dl_df = pd.DataFrame([{
                         "Kandidat Pending": other_eval.get("candidate_pending_n"),
                         "Kandidat settle": other_eval.get("candidate_settled_n"),
                         "Target": other_eval.get("min_settled"),
@@ -6265,7 +6331,10 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "CLV adj rata-rata": (f"{_o_clv:+.2%}" if _o_clv is not None else "-"),
                         "AH flat n": other_eval.get("ah_n"),
                         "AH profit flat": other_eval.get("ah_profit_flat"),
-                    }]), hide_index=True)
+                    }])
+                    st.dataframe(_learning_dl_df, hide_index=True)
+                    render_learning_csv_download(
+                        "⬇️ Unduh CSV Other 3-<5", _learning_dl_df, "learning-other-3-5.csv", "dl_learning_other")
                     st.caption(
                         f"Snapshot complete {other_eval.get('complete_n', 0)} "
                         f"(non-kandidat {other_eval.get('noncandidate_n', 0)}), "
@@ -6312,7 +6381,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                 else:
                     _x_roi = xsa_eval.get("roi_flat")
                     _x_clv = xsa_eval.get("clv_adj_mean")
-                    st.dataframe(pd.DataFrame([{
+                    _learning_dl_df = pd.DataFrame([{
                         "Pending": xsa_eval.get("pending_n"),
                         "Complete settle": xsa_eval.get("settled_n"),
                         "Target": xsa_eval.get("target_n"),
@@ -6328,7 +6397,10 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "CLV adj rata-rata": (
                             f"{_x_clv:+.2%}" if _x_clv is not None else "-"),
                         "Progres": xsa_eval.get("sample_progress"),
-                    }]), hide_index=True)
+                    }])
+                    st.dataframe(_learning_dl_df, hide_index=True)
+                    render_learning_csv_download(
+                        "⬇️ Unduh CSV XGB anchor80", _learning_dl_df, "learning-xgb-anchor80.csv", "dl_learning_xgb_anchor80")
                     st.caption(
                         f"Snapshot complete {xsa_eval.get('complete_n', 0)}, "
                         f"incomplete {xsa_eval.get('incomplete_n', 0)}, "
@@ -6380,7 +6452,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                 else:
                     _roi = _ev.get("roi_flat")
                     _clv = _ev.get("clv_adj_mean")
-                    st.dataframe(pd.DataFrame([{
+                    _learning_dl_df = pd.DataFrame([{
                         "Pending": _ev.get("pending_n"),
                         "Complete settle": _ev.get("settled_n"),
                         "Target": _ev.get("target_n"),
@@ -6396,7 +6468,10 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "CLV adj rata-rata": (
                             f"{_clv:+.2%}" if _clv is not None else "-"),
                         "Progres": _ev.get("sample_progress"),
-                    }]), hide_index=True)
+                    }])
+                    st.dataframe(_learning_dl_df, hide_index=True)
+                    render_learning_csv_download(
+                        "⬇️ Unduh CSV shadow anchor variants", _learning_dl_df, f"learning-anchor-variants-{_prefix}.csv", f"dl_learning_anchor_variants_{_prefix}")
                     st.caption(
                         f"Snapshot complete {_ev.get('complete_n', 0)}, "
                         f"incomplete {_ev.get('incomplete_n', 0)}, "
@@ -6437,7 +6512,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                 else:
                     _go = _ls.get("gain_over_mean")
                     _gu = _ls.get("gain_under_mean")
-                    st.dataframe(pd.DataFrame([{
+                    _learning_dl_df = pd.DataFrame([{
                         "Snapshot": _ls.get("total_snapshot_n"),
                         "Complete": _ls.get("complete_n"),
                         "Incomplete": _ls.get("incomplete_n"),
@@ -6446,7 +6521,10 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "Gain Under vs Bet365": (
                             f"{_gu:+.2%}" if _gu is not None else "-"),
                         "Target": _ls.get("target_n"),
-                    }]), hide_index=True)
+                    }])
+                    st.dataframe(_learning_dl_df, hide_index=True)
+                    render_learning_csv_download(
+                        "⬇️ Unduh CSV line shopping", _learning_dl_df, "learning-line-shopping.csv", "dl_learning_line_shopping")
                     st.caption(
                         "Harga terbaik hanya garis OU sama dengan "
                         "Bet365, snapshot sebelum kickoff dengan "
@@ -6573,7 +6651,10 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                                         f"{clv_pos:.1%}"
                                         if clv_pos is not None else "-"),
                                 })
-                    st.dataframe(pd.DataFrame(seg_rows), hide_index=True)
+                    _learning_dl_df = pd.DataFrame(seg_rows)
+                    st.dataframe(_learning_dl_df, hide_index=True)
+                    render_learning_csv_download(
+                        "⬇️ Unduh CSV conf segmen", _learning_dl_df, "learning-conf-segmen.csv", "dl_learning_conf_segment")
 
                     block_rows = []
                     for market in ("ah", "ou"):
@@ -6615,8 +6696,10 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                             "Blok kronologis conf segmen per 50 match settle, "
                             "urut kickoff. Blok terakhir yang belum penuh "
                             "jangan dibaca sebagai tren.")
-                        st.dataframe(
-                            pd.DataFrame(block_rows), hide_index=True)
+                        _learning_dl_df = pd.DataFrame(block_rows)
+                        st.dataframe(_learning_dl_df, hide_index=True)
+                        render_learning_csv_download(
+                            "⬇️ Unduh CSV blok conf segmen", _learning_dl_df, "learning-conf-segmen-blok.csv", "dl_learning_conf_segment_blocks")
                     excluded = seg_eval.get("excluded", {})
                     st.caption(
                         "Hanya snapshot exact segment_snapshot_source='save' "
