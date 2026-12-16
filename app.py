@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import plotly.express as px
 import html as _html
+import io
+import zipfile
 
 # --- Modular imports ---
 # Streamlit dapat me-redeploy file satu per satu sementara sesi lain
@@ -3208,17 +3210,99 @@ def learning_csv_bytes(frame):
     return df.to_csv(index=False).encode("utf-8-sig")
 
 
+def learning_zip_bytes(tables):
+    """ZIP berisi CSV tabel Learning; kosong -> bytes kosong.
+
+    tables: dict nama file -> bytes CSV atau DataFrame. Nama file
+    duplikat diberi sufiks -2, -3, dst. Isi ZIP dicatat di
+    _isi-zip.txt supaya Ery bisa memeriksa kelengkapannya.
+    """
+    items = []
+    seen = {}
+    for filename, value in (tables or {}).items():
+        data = value if isinstance(value, (bytes, bytearray)) \
+            else learning_csv_bytes(value)
+        if not data:
+            continue
+        name = str(filename or "learning-tabel.csv")
+        if name in seen:
+            seen[name] += 1
+            stem, dot, ext = name.rpartition(".")
+            name = f"{stem}-{seen[name]}.{ext}" if dot else f"{name}-{seen[name]}"
+        else:
+            seen[name] = 1
+        items.append((name, bytes(data)))
+    if not items:
+        return b""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, data in items:
+            zf.writestr(name, data)
+        zf.writestr("_isi-zip.txt",
+                    "Isi ZIP tabel Learning:\n"
+                    + "\n".join(name for name, _ in items) + "\n")
+    return buf.getvalue()
+
+
+def _register_learning_table(filename, data):
+    """Catat CSV tabel Learning sesi ini untuk unduh ZIP sekaligus.
+
+    Fail open: session_state tidak tersedia (test/partial redeploy)
+    tidak boleh menjatuhkan tab Learning.
+    """
+    try:
+        tables = st.session_state.setdefault("learning_zip_tables", {})
+        tables[filename] = data
+    except Exception:
+        pass
+
+
 def render_learning_csv_download(label, frame, filename, key):
     """Tombol unduh CSV tabel Learning; gagal tampil tidak menjatuhkan tab."""
     try:
         data = learning_csv_bytes(frame)
         if not data:
             return False
+        _register_learning_table(filename, data)
         st.download_button(label, data=data, file_name=filename,
                            mime="text/csv", key=key)
         return True
     except Exception:
         st.caption("Unduhan CSV tabel ini belum tersedia pada deploy ini.")
+        return False
+
+
+def render_learning_zip_download(key):
+    """Tombol unduh semua tabel Learning terkumpul sebagai satu ZIP.
+
+    Tabel terkumpul dari evaluator yang dibuka pada sesi ini (lazy:
+    evaluator berat hanya dihitung bila dicentang), jadi buka
+    Evaluator Model & CLV + Evaluator Shadow dulu untuk ZIP lengkap.
+    """
+    try:
+        tables = {}
+        try:
+            tables = dict(st.session_state.get("learning_zip_tables") or {})
+        except Exception:
+            tables = {}
+        data = learning_zip_bytes(tables)
+        if not data:
+            st.caption(
+                "Unduh semua tabel Learning (ZIP): buka evaluator di "
+                "bawah dulu, tabelnya terkumpul otomatis untuk diunduh "
+                "sekaligus.")
+            return False
+        st.download_button(
+            f"⬇️ Unduh semua tabel Learning sekaligus (ZIP, {len(tables)} CSV)",
+            data=data, file_name="learning-semua-tabel.zip",
+            mime="application/zip", key=key)
+        st.caption(
+            "ZIP berisi CSV tabel Learning yang sudah dibuka pada sesi "
+            "ini (evaluator/CLV/registri/shadow). Buka kedua evaluator "
+            "berat untuk isi lengkap; daftar file ada di _isi-zip.txt.")
+        return True
+    except Exception:
+        st.caption("Unduhan ZIP Learning belum tersedia pada deploy ini.")
         return False
 
 
@@ -5332,6 +5416,7 @@ def render_ou_parlay(session: SessionManager, storage: StorageProvider):
 
 def render_learning(session: SessionManager, storage: StorageProvider):
     st.subheader("🧠 Learning Center")
+    render_learning_zip_download("dl_learning_zip_top")
     if not storage.exists(ResourceRegistry.HISTORY): st.warning("History kosong."); return
 
     if st.button("🚀 Latih Ulang Model"):
@@ -6719,6 +6804,9 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "segmen mengalahkan pasar secara prospektif pada "
                         "sampel cukup lintas pekan/liga; shadow tidak "
                         "mengubah keputusan, stake, atau confidence R&D.")
+
+    st.markdown("---")
+    render_learning_zip_download("dl_learning_zip_bottom")
 
 
 def render_database(session: SessionManager, storage: StorageProvider):

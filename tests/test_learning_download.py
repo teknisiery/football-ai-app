@@ -1,5 +1,7 @@
 import ast
+import io
 import pathlib
+import zipfile
 
 import pandas as pd
 
@@ -10,10 +12,12 @@ def _load_helpers(fake_st):
     tree = ast.parse(APP.read_text())
     nodes = [n for n in tree.body
              if isinstance(n, ast.FunctionDef)
-             and n.name in ("learning_csv_bytes",
-                            "render_learning_csv_download")]
-    assert len(nodes) == 2
-    ns = {"pd": pd, "st": fake_st}
+             and n.name in ("learning_csv_bytes", "learning_zip_bytes",
+                            "_register_learning_table",
+                            "render_learning_csv_download",
+                            "render_learning_zip_download")]
+    assert len(nodes) == 5
+    ns = {"pd": pd, "st": fake_st, "io": io, "zipfile": zipfile}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(APP), "exec"), ns)
     return ns
 
