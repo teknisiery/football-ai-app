@@ -258,9 +258,9 @@ def _settle_profit(total, line, side, odds):
 
 def _clv_adj(entry, row):
     """EV taruhan shadow terhadap closing de-vig; valid 1-30 mnt pra-KO."""
-    kickoff = _parse_time(row.get("kickoff_time")
+    kickoff = _parse_time(_text(row.get("kickoff_time"))
                           or entry.get("kickoff_utc"))
-    close_at = _parse_time(row.get("close_ou_record_at_utc")
+    close_at = _parse_time(_text(row.get("close_ou_record_at_utc"))
                            or row.get("close_ou_record_at"), timezone.utc)
     # Quality tersimpan bisa basi "unknown" dari Save Pending (closing
     # belum ada saat itu). Bila timestamp closing final terparse,

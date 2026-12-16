@@ -498,7 +498,7 @@ def clv_adjusted(row):
     out["clv_adj_method"] = "ev_vs_devig_closing_fractional"
     # OU
     quality, minutes = close_quality(
-        row.get("kickoff_time"), row.get("close_ou_record_at_utc") or row.get("close_ou_record_at"))
+        row.get("kickoff_time"), _text(row.get("close_ou_record_at_utc")) or row.get("close_ou_record_at"))
     out["close_quality_ou"] = quality
     out["close_ou_minutes_before_kickoff"] = minutes
     side = str(row.get("ou_model_direction") or "").upper()
@@ -540,7 +540,7 @@ def clv_adjusted(row):
             out["clv_adj_ou"] - out["clv_baseline_margin_ou"])
     # AH
     quality, minutes = close_quality(
-        row.get("kickoff_time"), row.get("close_ah_record_at_utc") or row.get("close_ah_record_at"))
+        row.get("kickoff_time"), _text(row.get("close_ah_record_at_utc")) or row.get("close_ah_record_at"))
     out["close_quality_ah"] = quality
     out["close_ah_minutes_before_kickoff"] = minutes
     side = str(row.get("prediction_ah") or "").upper()
@@ -587,9 +587,9 @@ def utc_fields(row):
              if resolve_stats_provenance is not None
              else row.get("stats_snapshot_at")), timezone.utc),
         "close_ou_record_at_utc": iso_utc(
-            row.get("close_ou_record_at_utc") or row.get("close_ou_record_at"), timezone.utc),
+            _text(row.get("close_ou_record_at_utc")) or row.get("close_ou_record_at"), timezone.utc),
         "close_ah_record_at_utc": iso_utc(
-            row.get("close_ah_record_at_utc") or row.get("close_ah_record_at"), timezone.utc),
+            _text(row.get("close_ah_record_at_utc")) or row.get("close_ah_record_at"), timezone.utc),
         "settlement_time_utc": iso_utc(
             row.get("settlement_time"), timezone.utc),
     }

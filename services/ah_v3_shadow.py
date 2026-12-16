@@ -522,8 +522,8 @@ def evaluate_ah_v3_shadow(history_df, pending_df=None, dataset_df=None):
         if gained is not None:
             profit += gained
         quality, _minutes = _close_quality(
-            row.get("kickoff_time") or row.get("ah_v3_kickoff_utc"),
-            row.get("close_ah_record_at_utc") or row.get("close_ah_record_at"))
+            _text(row.get("kickoff_time")) or row.get("ah_v3_kickoff_utc"),
+            _text(row.get("close_ah_record_at_utc")) or row.get("close_ah_record_at"))
         p_close_home, p_close_away = _devig_pair(
             row.get("close_ah_home_odds"), row.get("close_ah_away_odds"))
         side = str(row.get("ah_v3_side") or "").upper()

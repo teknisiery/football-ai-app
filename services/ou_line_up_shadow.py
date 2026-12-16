@@ -437,7 +437,7 @@ def _clv_adjusted(entry, row):
     """EV vs distribusi penutupan de-vig; hanya quality valid dihitung."""
     quality, minutes = _close_quality(
         entry.get("kickoff_utc") or row.get("kickoff_time"),
-        row.get("close_ou_record_at_utc") or row.get("close_ou_record_at"))
+        _text(row.get("close_ou_record_at_utc")) or row.get("close_ou_record_at"))
     close_over = _odds(row.get("close_over_odds"))
     close_under = _odds(row.get("close_under_odds"))
     if quality != "valid" or not close_over or not close_under \
