@@ -648,5 +648,15 @@
     "futbol24_slug": "national/Thailand/Thai-League/2026-2027",
     "futbol24_id": 87794,
     "profile_name": "Thailand Thai Premier League"
+  },
+  "358": {
+    "futbol24_slug": "national/South-Africa/Premier-Soccer-League/2026-2027",
+    "futbol24_id": 87785,
+    "profile_name": "South Africa Premier League"
+  },
+  "254": {
+    "futbol24_slug": "national/Wales/Premier/2026-2027",
+    "futbol24_id": 87183,
+    "profile_name": "Wales Premier League"
   }
 }

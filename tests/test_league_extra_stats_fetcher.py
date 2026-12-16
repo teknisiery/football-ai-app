@@ -374,8 +374,20 @@ def test_mapping_files_load():
     assert f24["11535"]["futbol24_id"] == 86980
     assert g["11535"]["goaloo_id"] == 504
     assert g["11535"]["season"] == "2026-2027"
-    assert len(f24) == 130  # +51 kanonis Sofascore, Wales 254 belum terpetakan
-    assert len(g) == 81  # +2 kanonis Sofascore; goaloo_id Inggris bawah bentrok MLS/J1, tidak dipakai
+    assert len(f24) == 132  # + South Africa 358 dan Wales 254 (2026-12-16)
+    assert len(g) == 82  # + South Africa 358 goaloo 308 (2026-12-16)
+    # South Africa Premier League (358): futbol24 + goaloo fallback round
+    # (round makeyourstats tidak tersedia: semua fixture round_id null)
+    assert f24["358"]["futbol24_slug"] == "national/South-Africa/Premier-Soccer-League/2026-2027"
+    assert f24["358"]["futbol24_id"] == 87785
+    assert g["358"]["goaloo_id"] == 308
+    assert g["358"]["season"] == "2026-2027"
+    assert g["358"]["goaloo_name"] == "SAPL D1"
+    # Wales Premier League (254): Correct Score futbol24 (slug "Premier",
+    # bukan "Premier-League"/"Cymru-Premier" yang 404)
+    assert f24["254"]["futbol24_slug"] == "national/Wales/Premier/2026-2027"
+    assert f24["254"]["futbol24_id"] == 87183
+    assert "90044" not in f24  # alias lama Wales, tanpa entri duplikat
     # Ettan South punya sub_league_name
     assert g["68"].get("sub_league_name") == "South"
     # tidak ada duplikat id di masing-masing pemetaan

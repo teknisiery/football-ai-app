@@ -187,7 +187,7 @@ class TestRefresh:
 
     def test_mapping_file_loads(self):
         sources = load_league_sources()
-        assert len(sources) == 133  # 81 lama -5 kode sementara +57 kanonis Sofascore 2026-12-15
+        assert len(sources) == 134  # + South Africa Premier League 358 (makeyourstats 806) 2026-12-16
         assert sources["11539"]["makeyourstats_id"] == 672
         assert sources["278"]["makeyourstats_id"] == 770
         assert sources["11541"]["makeyourstats_id"] == 755
@@ -237,6 +237,16 @@ class TestRefresh:
         # Premier League Inggris (17) — jangan tertukar dengan Championship (18)
         assert sources["17"]["makeyourstats_id"] == 8
         assert sources["17"]["country"] == "England"
+        # South Africa Premier League (358) — makeyourstats 806, musim 2026/2027
+        assert sources["358"]["makeyourstats_id"] == 806
+        assert sources["358"]["country"] == "South Africa"
+        assert sources["358"]["profile_name"] == "South Africa Premier League"
+        assert resolve_league_code(358) == 358
+        # Wales Premier League (254) utama tetap makeyourstats 624
+        assert sources["254"]["makeyourstats_id"] == 624
+        assert resolve_league_code(254) == 254
+        assert resolve_league_code(90044) == 254  # alias lama, tanpa entri duplikat
+        assert "90044" not in sources
         # Honduras (925) + Costa Rica (11535)
         assert sources["925"]["makeyourstats_id"] == 734
         assert sources["925"]["country"] == "Honduras"

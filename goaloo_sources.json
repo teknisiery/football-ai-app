@@ -484,5 +484,11 @@
     "season": "2026",
     "league_name": "New Zealand National League",
     "goaloo_name": "New Zealand National League"
+  },
+  "358": {
+    "goaloo_id": 308,
+    "season": "2026-2027",
+    "goaloo_name": "SAPL D1",
+    "league_name": "South Africa Premier League"
   }
 }

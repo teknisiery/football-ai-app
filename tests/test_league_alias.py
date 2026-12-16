@@ -198,8 +198,14 @@ def test_source_mappings_keyed_canonical_no_temp_codes():
     assert league["11537"]["makeyourstats_id"] == 702
     futbol24 = json.loads((base / "futbol24_sources.json").read_text())
     assert futbol24["848"]["futbol24_id"] == 88944
-    # Wales Premier League 254 belum ada id/slug futbol24 di registry.
-    assert "254" not in futbol24
+    # Wales Premier League 254 terpetakan futbol24 sejak 2026-12-16.
+    assert futbol24["254"]["futbol24_id"] == 87183
+    assert futbol24["254"]["futbol24_slug"] == "national/Wales/Premier/2026-2027"
+    # South Africa Premier League 358 lengkap tiga sumber sejak 2026-12-16.
+    assert league["358"]["makeyourstats_id"] == 806
+    assert futbol24["358"]["futbol24_id"] == 87785
+    goaloo = json.loads((base / "goaloo_sources.json").read_text())
+    assert goaloo["358"]["goaloo_id"] == 308
 
 
 def test_fetch_entry_stats_id_only(monkeypatch):
