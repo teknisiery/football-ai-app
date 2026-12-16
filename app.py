@@ -500,6 +500,17 @@ except Exception as _exc:  # redeploy sebagian/modul rusak: shadow belum tersedi
     evaluate_dc_anchor_shadow = None
     evaluate_line_shopping = None
 try:
+    from services.home_factor_shadow import (
+        HOME_FACTOR_COLUMNS,
+        compute_home_factor_shadow,
+        evaluate_home_factor_shadow,
+    )
+except Exception as _exc:  # redeploy sebagian/modul rusak: shadow belum tersedia
+    _record_local_import_error('services.home_factor_shadow', _exc)
+    HOME_FACTOR_COLUMNS = []
+    compute_home_factor_shadow = None
+    evaluate_home_factor_shadow = None
+try:
     from services.conf_segment_forward import (
         evaluate_conf_segment_forward,
     )
@@ -1873,6 +1884,23 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
             summary["anchor_variants_shadow"] = {'error': str(e)}
     else:
         summary["anchor_variants_shadow"] = None
+    # Shadow faktor kandang 1,240 split lambda CS/AH (Ery
+    # 2026-12-16): pencatatan saja, Paper Rp0, keputusan/stake/
+    # threshold/gate tidak berubah.
+    if compute_home_factor_shadow is not None:
+        try:
+            _uploaded_hf = getattr(session, "uploaded_df", None)
+            _raw_hf = {}
+            if _uploaded_hf is not None and not _uploaded_hf.empty:
+                _raw_hf = _uploaded_hf.iloc[0].to_dict()
+            summary["home_factor_shadow"] = (
+                compute_home_factor_shadow(
+                    summary, row={**_raw_hf, **df.to_dict()},
+                    kickoff_time=df.get("kickoff_time")))
+        except Exception as e:
+            summary["home_factor_shadow"] = {'error': str(e)}
+    else:
+        summary["home_factor_shadow"] = None
     # Paper OU sementara (Ery 2026-12-15): stake nyata OU Rp0 seperti
     # Paper AH; rekomendasi/EV/probabilitas/closing tetap dicatat.
     # Diterapkan sesudah semua shadow agar definisi beku shadow yang
@@ -6809,6 +6837,72 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "Bet365, snapshot sebelum kickoff dengan "
                         "provenance timestamp. Line shopping shadow "
                         "tidak mengubah keputusan atau stake.")
+        st.markdown("**Shadow Faktor Kandang 1,240 Split Lambda "
+                    "CS/AH (prospektif)**")
+        if evaluate_home_factor_shadow is None:
+            st.info("Modul shadow faktor kandang belum tersedia pada "
+                    "deploy ini. Keputusan produksi tidak berubah.")
+        else:
+            _hf_cols = lambda df: [c for c in df.columns
+                                   if str(c).startswith(
+                                       ("hf_", "match_uid",
+                                        "home_goals", "away_goals",
+                                        "home_team", "away_team"))]
+            try:
+                _hf = _cached_by_data(
+                    "home_factor_1240_eval_v1",
+                    [(hist, _hf_cols(hist)),
+                     (pending_cc, _hf_cols(pending_cc)),
+                     (dataset_cc, _hf_cols(dataset_cc))],
+                    lambda: evaluate_home_factor_shadow(
+                        hist, pending_df=pending_cc,
+                        dataset_df=dataset_cc))
+            except Exception as e:
+                _hf = None
+                st.info(f"Evaluator shadow faktor kandang belum dapat "
+                        f"dihitung ({e}).")
+            if _hf is not None:
+                if not _hf.get("total_snapshot_n"):
+                    st.info("Belum ada snapshot shadow faktor kandang "
+                            "1,240. Snapshot mulai tersimpan pada Save "
+                            "Pending berikutnya; target 1300 complete "
+                            "prospektif settle, stake nyata Rp0.")
+                else:
+                    _learning_dl_df = pd.DataFrame([{
+                        "Pending": _hf.get("pending_n"),
+                        "Complete settle": _hf.get("settled_n"),
+                        "Target": _hf.get("target_n"),
+                        "Logloss CS": _hf.get("logloss"),
+                        "Logloss baseline": _hf.get(
+                            "logloss_baseline"),
+                        "Selisih logloss (utama)": _hf.get(
+                            "logloss_diff_shadow_minus_baseline"),
+                        "Brier CS": _hf.get("brier_cs"),
+                        "Selisih Brier CS": _hf.get("brier_cs_diff"),
+                        "Brier AH": _hf.get("brier_ah"),
+                        "Selisih Brier AH": _hf.get("brier_ah_diff"),
+                        "Brier AH n": _hf.get("brier_ah_n"),
+                        "Top-1 1-1": _hf.get("top1_11_share"),
+                        "Hit top-1": _hf.get("hit1"),
+                        "Hit top-3": _hf.get("hit_top3"),
+                        "Progres": _hf.get("sample_progress"),
+                    }])
+                    st.dataframe(_learning_dl_df, hide_index=True)
+                    render_learning_csv_download(
+                        "⬇️ Unduh CSV shadow faktor kandang 1,240",
+                        _learning_dl_df,
+                        "learning-home-factor-1240.csv",
+                        "dl_learning_home_factor_1240")
+                    st.caption(
+                        f"Snapshot complete {_hf.get('complete_n', 0)}, "
+                        f"incomplete {_hf.get('incomplete_n', 0)}, "
+                        f"after_kickoff "
+                        f"{_hf.get('after_kickoff_n', 0)}. Metrik "
+                        "utama selisih logloss CS shadow-baseline "
+                        "(negatif = shadow lebih baik); sekunder "
+                        "selisih Brier CS/AH. Shadow tidak mengubah "
+                        "keputusan, stake, threshold, atau gate "
+                        "produksi; Paper Rp0.")
         # Lazy: evaluator berat hanya dihitung bila dibuka, agar tab
         # Learning tidak membebani memori/cold start (Oh no 2026-12-13).
     if st.checkbox("Tampilkan Evaluator Forward Conf Segmen",
@@ -8004,6 +8098,34 @@ def main():
                             if av_data and 'error' not in av_data:
                                 for _col in ANCHOR_VARIANTS_COLUMNS:
                                     row[_col] = av_data.get(_col)
+                                row['summary_json'] = summary_to_json(summary)
+                            # Snapshot faktor kandang 1,240 dibekukan
+                            # ulang tepat Save Pending dari score_probs
+                            # final; Paper Rp0, keputusan tidak berubah.
+                            if compute_home_factor_shadow is not None:
+                                try:
+                                    _raw_hf_save = {}
+                                    _uploaded_hf_save = getattr(
+                                        session, "uploaded_df", None)
+                                    if (_uploaded_hf_save is not None
+                                            and not _uploaded_hf_save.empty):
+                                        _raw_hf_save = (
+                                            _uploaded_hf_save.iloc[0]
+                                            .to_dict())
+                                    summary["home_factor_shadow"] = (
+                                        compute_home_factor_shadow(
+                                            summary,
+                                            row={**_raw_hf_save, **row},
+                                            kickoff_time=row.get(
+                                                'kickoff_time')))
+                                except Exception as e:
+                                    summary["home_factor_shadow"] = {
+                                        'error': str(e)}
+                            hf_data = summary.get(
+                                'home_factor_shadow') or {}
+                            if hf_data and 'error' not in hf_data:
+                                for _col in HOME_FACTOR_COLUMNS:
+                                    row[_col] = hf_data.get(_col)
                                 row['summary_json'] = summary_to_json(summary)
                             if not existing_hist.empty and 'match_uid' in existing_hist.columns:
                                 if row['match_uid'] in existing_hist['match_uid'].values:

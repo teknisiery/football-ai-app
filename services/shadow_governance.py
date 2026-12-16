@@ -151,6 +151,11 @@ SHADOW_REGISTRY = [
      "secondary_gates": "coverage complete snapshot pra-kickoff",
      "min_sample": "1300 complete prospektif snapshot",
      "hypotheses": 1},
+    {"shadow": "home_factor_1240", "freeze_date": "2026-12-16",
+     "primary_metric": "selisih logloss CS shadow-baseline berpasangan",
+     "secondary_gates": "selisih Brier CS + Brier AH vs baseline",
+     "min_sample": "1300 complete prospektif settle",
+     "hypotheses": 1},
 ]
 TOTAL_HYPOTHESES = sum(r["hypotheses"] for r in SHADOW_REGISTRY)
 for _row in SHADOW_REGISTRY:
