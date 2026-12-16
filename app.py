@@ -1634,6 +1634,7 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
         "ht0_pred": "N/A", "insights": [],
         "top3_scores": r.get('top3_scores', []),
         "cs_recommendations": cs_recs,
+        "cs_odds_dict": odds_dict,
         "cs_betting_enabled": CS_BETTING_ENABLED,
         "prob_1x2_model": prob_1x2_model,
         "prob_1x2_league": prob_1x2_league,
@@ -1927,6 +1928,67 @@ def _safe_float(value):
     except (TypeError, ValueError):
         return None
     return None if pd.isna(result) else result
+
+
+def format_cs_top_info(row):
+    """Baris info top skor CS Pending, konsisten dengan kartu mentah.
+
+    Probabilitas/EV utama = mentah model (cs_prob_*), sama dengan kartu
+    prediksi. Probabilitas berbobot segmen AH/OU (cs_prob_weighted_*,
+    snapshot renormalisasi) ditampilkan terpisah dan hanya bila benar
+    tersedia — tidak lagi menggantikan EV utama diam-diam dan tidak
+    dipalsukan dari probabilitas mentah bila snapshot kosong.
+    Skor ketiga: dari slot cs_*_3 bila tersimpan, else top3_scores_json
+    (baris lama: probabilitas saja, odds/EV tidak tersedia).
+    """
+    entries = []
+    seen = set()
+    for i in range(1, 4):
+        score = row.get(f'cs_score_{i}')
+        if score is None or (isinstance(score, float) and pd.isna(score)):
+            continue
+        score = str(score).strip()
+        if not score or score.lower() == 'nan' or score in seen:
+            continue
+        seen.add(score)
+        entries.append((score, _safe_float(row.get(f'cs_prob_{i}')),
+                        _safe_float(row.get(f'cs_odds_{i}')),
+                        _safe_float(row.get(f'cs_prob_weighted_{i}'))))
+    if len(entries) < 3:
+        try:
+            top3 = json.loads(row.get('top3_scores_json') or '[]')
+        except (TypeError, ValueError):
+            top3 = []
+        for item in top3 or []:
+            if len(entries) >= 3:
+                break
+            try:
+                score = f"{int(item[0])}:{int(item[1])}"
+                prob = _safe_float(item[2]) if len(item) > 2 else None
+            except (TypeError, ValueError, IndexError):
+                continue
+            if score not in seen:
+                seen.add(score)
+                entries.append((score, prob, None, None))
+    if not entries:
+        return None
+    parts = []
+    for score, prob, odds, weighted in entries:
+        text = score
+        if prob is not None:
+            text += f" ({prob:.1%} mentah"
+            if odds is not None and odds > 1:
+                text += f", @{odds:.2f}, EV mentah {prob * odds - 1:+.1%}"
+            if weighted is not None and abs(weighted - prob) > 0.0005:
+                text += f"; bobot AH/OU {weighted:.1%}"
+                if odds is not None and odds > 1:
+                    text += f", EV bobot {weighted * odds - 1:+.1%}"
+            text += ")"
+        elif odds is not None and odds > 1:
+            text += f" (@{odds:.2f})"
+        parts.append(text)
+    return (f"{len(entries)} Top skor model (info — CS dijeda): "
+            + ", ".join(parts))
 
 
 def compute_segment_wpl(history_df):
@@ -2492,33 +2554,21 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                         lines.append("BTTS (NO BET)")
 
                 # Correct Score: taruhan bila stake > 0; bila CS dijeda,
-                # 2 skor teratas tetap tampil sebagai info (tanpa stake).
-                # Probabilitas berbobot diambil dari snapshot segmen
-                # AH/OU yang dibekukan saat match disimpan/backfill dan
-                # sudah direnormalisasi ke total distribusi 100%.
-                _cs_info = []
+                # top-3 skor tampil sebagai info (tanpa stake) lewat
+                # format_cs_top_info: probabilitas/EV mentah utama,
+                # bobot AH/OU terpisah, label sesuai jumlah skor.
+                _cs_bet = False
                 for i in range(1, 4):
                     score_str = row.get(f'cs_score_{i}')
-                    odds_cs = row.get(f'cs_odds_{i}')
-                    stake_cs = row.get(f'cs_stake_{i}')
-                    if score_str and odds_cs is not None and not pd.isna(odds_cs):
-                        if stake_cs is not None and float(stake_cs) > 0:
-                            lines.append(f"CS{i} (TARUHAN CS {score_str} @{float(odds_cs):.2f} - Rp{int(float(stake_cs)):,})")
-                        else:
-                            _prob_cs = _safe_float(row.get(f'cs_prob_{i}'))
-                            if _prob_cs is not None:
-                                _pw = _safe_float(
-                                    row.get(f'cs_prob_weighted_{i}'))
-                                if _pw is None:
-                                    _pw = _prob_cs
-                                _cs_info.append(
-                                    f"{score_str} ({_prob_cs:.0%}→{_pw:.0%} bobot AH/OU, "
-                                    f"@{float(odds_cs):.2f}, "
-                                    f"EV {_pw * float(odds_cs) - 1:+.0%})")
-                            else:
-                                _cs_info.append(f"{score_str} @{float(odds_cs):.2f}")
-                if _cs_info:
-                    lines.append(f"2 Top skor model (info — CS dijeda): {', '.join(_cs_info)}")
+                    odds_cs = _safe_float(row.get(f'cs_odds_{i}'))
+                    stake_cs = _safe_float(row.get(f'cs_stake_{i}'))
+                    if score_str and odds_cs and stake_cs and stake_cs > 0:
+                        _cs_bet = True
+                        lines.append(f"CS{i} (TARUHAN CS {score_str} @{odds_cs:.2f} - Rp{int(stake_cs):,})")
+                if not _cs_bet:
+                    _cs_line = format_cs_top_info(row)
+                    if _cs_line:
+                        lines.append(_cs_line)
 
                 for _market in ('ou', 'ah'):
                     _cc_text = confidence_calibration_text(row, _market)
@@ -7110,14 +7160,38 @@ def main():
                                     # CS DIJEDA: skor + odds tetap disimpan sebagai
                                     # data pembelajaran, tapi stake = 0 (tanpa taruhan).
                                     row[f'cs_stake_{i+1}'] = (round_stake(200000.0 / (odds - 1)) if odds > 1 else 0) if CS_BETTING_ENABLED else 0.0
-                                # R1 (2026-12-05): CS kini maksimal 2 skor — slot
-                                # ke-3 dikosongkan eksplisit supaya tidak ada sisa
-                                # dari baris/DataFrame sebelumnya.
+                                # R1 (2026-12-05): taruhan CS maksimal 2 skor.
+                                # Slot ke-3 tetap diisi skor ketiga top-3
+                                # sebagai INFO (stake 0) bila odds tersedia,
+                                # supaya kartu Pending menampilkan top-3 utuh
+                                # dengan odds/EV; tanpa odds slot dikosongkan
+                                # eksplisit (probabilitas tampil dari
+                                # top3_scores_json).
                                 for i in range(len(cs_recs) + 1, 4):
                                     row[f'cs_score_{i}'] = None
                                     row[f'cs_odds_{i}'] = None
                                     row[f'cs_stake_{i}'] = None
                                     row[f'cs_prob_{i}'] = None
+                                _cs_odds = summary.get('cs_odds_dict') or {}
+                                _rec_scores = {(int(r[0]), int(r[1]))
+                                               for r in cs_recs}
+                                for _s in (summary.get('top3_scores') or []):
+                                    if len(_s) < 2:
+                                        continue
+                                    _key = (int(_s[0]), int(_s[1]))
+                                    if _key in _rec_scores:
+                                        continue
+                                    _odds3 = _cs_odds.get(
+                                        f"{_key[0]}:{_key[1]}")
+                                    if _odds3 is None:
+                                        _odds3 = _cs_odds.get("OTHER")
+                                    if _odds3 is not None:
+                                        row['cs_score_3'] = (
+                                            f"{_key[0]}:{_key[1]}")
+                                        row['cs_odds_3'] = _odds3
+                                        row['cs_prob_3'] = _top3_prob.get(_key)
+                                        row['cs_stake_3'] = 0.0
+                                    break
                             else:
                                 for i in range(1, 4):
                                     row[f'cs_score_{i}'] = None
