@@ -975,15 +975,15 @@ class Predictor:
             conf_btts = None
             pred_btts = -1
 
-        if self.btts_available and prob_btts is not None:
-            weighted_scores = []
-            for h, a, p in scores:
-                is_btts = (h > 0 and a > 0)
-                weight = prob_btts if is_btts else (1 - prob_btts)
-                weighted_scores.append((h, a, p * weight))
-            top3 = sorted(weighted_scores, key=lambda x: x[2], reverse=True)[:3]
-        else:
-            top3 = sorted(scores, key=lambda x: x[2], reverse=True)[:3]
+        # Top-3 CS dari distribusi skor mentah (score_probs) apa adanya.
+        # Pembobotan BTTS lama (p * prob_btts / p * (1-prob_btts) tanpa
+        # renormalisasi) dihapus 2026-12-16: probabilitas top-3 bukan lagi
+        # probabilitas (jumlah distribusi menyusut), skor BTTS terangkat
+        # ~1,5x relatif terhadap non-BTTS sehingga 1-1/2-1/1-2 makin
+        # mendominasi, dan EV CS kartu Pending ter-understate. Distribusi
+        # skor sudah mengandung BTTS tersirat; prob_btts tetap dipakai
+        # untuk pasar BTTS saja.
+        top3 = sorted(scores, key=lambda x: x[2], reverse=True)[:3]
 
         prob_raw = prob_over_win
         # P1-2: probabilitas terkalibrasi (Platt dari ou_calibrator.json, atau
@@ -1347,8 +1347,8 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
     odds_dict = session.uploaded_odds
 
     if odds_dict:
-        # Rekomendasi CS memakai top-3 SKOR MODEL (top3_scores, sudah
-        # dibobot BTTS di Predictor) — BUKAN hybrid model x pasar.
+        # Rekomendasi CS memakai top-3 SKOR MODEL mentah (top3_scores
+        # dari distribusi score_probs) — BUKAN hybrid model x pasar.
         # Hybrid mengalikan prob model dengan prob pasar (de-vigged), dan
         # karena variasi odds bandar jauh lebih besar daripada variasi prob
         # model, odds bandar mendominasi ranking sehingga skor top-1 model
