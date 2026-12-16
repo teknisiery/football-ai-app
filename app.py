@@ -5637,9 +5637,18 @@ def render_ou_parlay(session: SessionManager, storage: StorageProvider):
 
 
 def render_learning(session: SessionManager, storage: StorageProvider):
-    st.subheader("🧠 Learning Center")
+    # Tombol ZIP PALING ATAS tab Learning, sebelum subheader/Latih/
+    # checkbox/storage apa pun, fail-open di dalam helper-nya: tab
+    # menggantung di evaluator/storage tidak boleh menyembunyikan
+    # tombol unduh semua. Evaluator berat tetap lazy per checkbox.
     render_learning_zip_download("dl_learning_zip_top", storage)
-    if not storage.exists(ResourceRegistry.HISTORY): st.warning("History kosong."); return
+    st.subheader("🧠 Learning Center")
+    try:
+        _history_exists = storage.exists(ResourceRegistry.HISTORY)
+    except Exception:
+        _history_exists = True  # fail open: jangan blokir tab
+    if not _history_exists:
+        st.warning("History kosong.")
 
     if st.button("🚀 Latih Ulang Model"):
         with st.spinner("Melatih..."):
@@ -5737,12 +5746,13 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                 hist = storage.load_dataframe(ResourceRegistry.HISTORY)
             except Exception:
                 hist = pd.DataFrame()
-            eval_result = _cached_by_data(
+            with st.spinner("Menghitung evaluator model & CLV..."):
+                eval_result = _cached_by_data(
                 "evaluate_model",
-                [(hist, ["match_uid", "home_goals", "away_goals", "expected_goal",
-                         "current_ou", "prediction_ou", "prob_over", "prob_btts",
-                         "prediction", "recommendation", "stake", "settlement_time"])],
-                lambda: evaluate_model(storage))
+                    [(hist, ["match_uid", "home_goals", "away_goals", "expected_goal",
+                             "current_ou", "prediction_ou", "prob_over", "prob_btts",
+                             "prediction", "recommendation", "stake", "settlement_time"])],
+                    lambda: evaluate_model(storage))
             if eval_result.get("error"): st.info(eval_result["error"]); return
 
             st.markdown("**Regresi (Prediksi Gol)**")
@@ -5951,9 +5961,16 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                     ResourceRegistry.DATASET_WITH_GOAL)
             except Exception:
                 _shrunk_dataset = pd.DataFrame()
-            _shrunk_eval = evaluate_shrunk_decision_shadow(
-                hist, pending_df=_shrunk_pending,
-                dataset_df=_shrunk_dataset)
+            with st.spinner("Menghitung evaluator shadow..."):
+                _shrunk_eval = _cached_by_data(
+                    "shrunk_decision_eval",
+                    [(hist, ["match_uid", "settlement_time",
+                             "home_goals", "away_goals", "summary_json"]),
+                     (_shrunk_pending, ["match_uid", "summary_json"]),
+                     (_shrunk_dataset, ["match_uid", "summary_json"])],
+                    lambda: evaluate_shrunk_decision_shadow(
+                        hist, pending_df=_shrunk_pending,
+                        dataset_df=_shrunk_dataset))
             if not _shrunk_eval.get("total_snapshot_n"):
                 st.info(
                     "Belum ada snapshot shadow keputusan menyusut. "
@@ -5997,9 +6014,15 @@ def render_learning(session: SessionManager, storage: StorageProvider):
         if evaluate_ah_v3_shadow is None:
             st.info("Modul AH V3 shadow belum tersedia.")
         else:
-            _v3_eval = evaluate_ah_v3_shadow(
-                hist, pending_df=_shrunk_pending,
-                dataset_df=_shrunk_dataset)
+            _v3_eval = _cached_by_data(
+                "ah_v3_eval",
+                [(hist, ["match_uid", "settlement_time",
+                         "home_goals", "away_goals", "summary_json"]),
+                 (_shrunk_pending, ["match_uid", "summary_json"]),
+                 (_shrunk_dataset, ["match_uid", "summary_json"])],
+                lambda: evaluate_ah_v3_shadow(
+                    hist, pending_df=_shrunk_pending,
+                    dataset_df=_shrunk_dataset))
             if not _v3_eval.get("total_snapshot_n"):
                 st.info(
                     "Belum ada snapshot AH V3 residual. Snapshot "
@@ -6096,14 +6119,21 @@ def render_learning(session: SessionManager, storage: StorageProvider):
         # Confidence R&D AH/OU terpisah (prospektif); legacy hanya
         # stratum pembanding internal evaluator.
         st.markdown("**Confidence R&D (AH dan OU terpisah)**")
-        try:
-            pending_cc = storage.load_dataframe(ResourceRegistry.PENDING)
-        except Exception:
-            pending_cc = pd.DataFrame()
-        try:
-            dataset_cc = storage.load_dataframe(ResourceRegistry.DATASET_WITH_GOAL)
-        except Exception:
-            dataset_cc = pd.DataFrame()
+        # Reuse pending/dataset blok shadow di atas; jangan load
+        # storage (GitHub) berulang dalam satu rerun Learning.
+        pending_cc = locals().get("_shrunk_pending")
+        if not isinstance(pending_cc, pd.DataFrame):
+            try:
+                pending_cc = storage.load_dataframe(ResourceRegistry.PENDING)
+            except Exception:
+                pending_cc = pd.DataFrame()
+        dataset_cc = locals().get("_shrunk_dataset")
+        if not isinstance(dataset_cc, pd.DataFrame):
+            try:
+                dataset_cc = storage.load_dataframe(
+                    ResourceRegistry.DATASET_WITH_GOAL)
+            except Exception:
+                dataset_cc = pd.DataFrame()
         _cc_cols = lambda df: [c for c in df.columns if str(c).startswith(
             ("cc_", "match_uid", "home_goals", "away_goals", "settlement",
              "kickoff", "home_team", "away_team"))]
