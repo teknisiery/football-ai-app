@@ -5491,8 +5491,16 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                     "Taruhan shadow": _shrunk_eval[_m]["bets"],
                     "Brier shadow": _shrunk_eval[_m]["brier_shadow"],
                     "Brier pasar": _shrunk_eval[_m]["brier_market"],
-                    "Selisih Brier shadow-pasar (utama)": _shrunk_eval[_m][
-                        "brier_diff_shadow_minus_market"],
+                    "Selisih Brier shadow-pasar (utama)": (
+                        _shrunk_eval[_m].get(
+                            "brier_diff_shadow_minus_market")
+                        if _shrunk_eval[_m].get(
+                            "brier_diff_shadow_minus_market") is not None
+                        else (-_shrunk_eval[_m][
+                            "brier_diff_market_minus_shadow"]
+                            if _shrunk_eval[_m].get(
+                                "brier_diff_market_minus_shadow")
+                            is not None else None)),
                     "ROI flat": _shrunk_eval[_m]["roi_flat"],
                     "CLV adj n": _shrunk_eval[_m]["clv_adj_n"],
                     "CLV adj rata-rata": _shrunk_eval[_m]["clv_adj_mean"],
@@ -5531,8 +5539,14 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                               f"{_v3_eval['l']:.1f}"),
                     "Brier blend": _v3_eval["brier_blend"],
                     "Brier pasar": _v3_eval["brier_market"],
-                    "Selisih Brier blend-pasar (utama)": _v3_eval[
-                        "brier_diff_blend_minus_market"],
+                    "Selisih Brier blend-pasar (utama)": (
+                        _v3_eval.get("brier_diff_blend_minus_market")
+                        if _v3_eval.get(
+                            "brier_diff_blend_minus_market") is not None
+                        else (-_v3_eval["brier_diff_market_minus_blend"]
+                            if _v3_eval.get(
+                                "brier_diff_market_minus_blend")
+                            is not None else None)),
                     "Profit flat": _v3_eval["profit_flat"],
                     "ROI flat": _v3_eval["roi_flat"],
                     "CLV adj n": _v3_eval["clv_adj_n"],
