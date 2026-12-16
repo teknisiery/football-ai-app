@@ -136,6 +136,21 @@ SHADOW_REGISTRY = [
      "secondary_gates": "ROI flat + CLV disesuaikan garis",
      "min_sample": "1300 complete prospektif OU settle",
      "hypotheses": 1},
+    {"shadow": "anchor_reverse_line_weight", "freeze_date": "2026-12-16",
+     "primary_metric": PRIMARY_METRIC,
+     "secondary_gates": "ROI flat + CLV disesuaikan garis",
+     "min_sample": "1300 complete prospektif OU settle",
+     "hypotheses": 1},
+    {"shadow": "dc_xg_anchor80", "freeze_date": "2026-12-16",
+     "primary_metric": PRIMARY_METRIC,
+     "secondary_gates": "ROI flat + CLV disesuaikan garis",
+     "min_sample": "1300 complete prospektif OU settle",
+     "hypotheses": 1},
+    {"shadow": "line_shopping_best_price", "freeze_date": "2026-12-16",
+     "primary_metric": "gain harga terbaik vs Bet365 + CLV harga terbaik",
+     "secondary_gates": "coverage complete snapshot pra-kickoff",
+     "min_sample": "1300 complete prospektif snapshot",
+     "hypotheses": 1},
 ]
 TOTAL_HYPOTHESES = sum(r["hypotheses"] for r in SHADOW_REGISTRY)
 for _row in SHADOW_REGISTRY:

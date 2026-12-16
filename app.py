@@ -483,6 +483,21 @@ except Exception as _exc:  # redeploy sebagian/modul rusak: shadow belum tersedi
     compute_xgb_shrink_anchor_shadow = None
     evaluate_xgb_shrink_anchor_shadow = None
 try:
+    from services.anchor_variants_shadow import (
+        ANCHOR_VARIANTS_COLUMNS,
+        compute_anchor_variants_shadow,
+        evaluate_anchor_reverse_shadow,
+        evaluate_dc_anchor_shadow,
+        evaluate_line_shopping,
+    )
+except Exception as _exc:  # redeploy sebagian/modul rusak: shadow belum tersedia
+    _record_local_import_error('services.anchor_variants_shadow', _exc)
+    ANCHOR_VARIANTS_COLUMNS = []
+    compute_anchor_variants_shadow = None
+    evaluate_anchor_reverse_shadow = None
+    evaluate_dc_anchor_shadow = None
+    evaluate_line_shopping = None
+try:
     from services.conf_segment_forward import (
         evaluate_conf_segment_forward,
     )
@@ -1837,6 +1852,24 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
             summary["xgb_shrink_anchor_shadow"] = {'error': str(e)}
     else:
         summary["xgb_shrink_anchor_shadow"] = None
+    # Shadow anchor terbalik + DC xG anchor80 + line shopping
+    # (Ery 2026-12-16): pencatatan saja, Paper Rp0, keputusan dan
+    # gate komplit tidak berubah; line shopping kosong = incomplete
+    # shadow, bukan penolak upload.
+    if compute_anchor_variants_shadow is not None:
+        try:
+            _uploaded_av = getattr(session, "uploaded_df", None)
+            _raw_av = {}
+            if _uploaded_av is not None and not _uploaded_av.empty:
+                _raw_av = _uploaded_av.iloc[0].to_dict()
+            summary["anchor_variants_shadow"] = (
+                compute_anchor_variants_shadow(
+                    summary, row={**_raw_av, **df.to_dict()},
+                    kickoff_time=df.get("kickoff_time")))
+        except Exception as e:
+            summary["anchor_variants_shadow"] = {'error': str(e)}
+    else:
+        summary["anchor_variants_shadow"] = None
     # Paper OU sementara (Ery 2026-12-15): stake nyata OU Rp0 seperti
     # Paper AH; rekomendasi/EV/probabilitas/closing tetap dicatat.
     # Diterapkan sesudah semua shadow agar definisi beku shadow yang
@@ -6220,6 +6253,118 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "CLV disesuaikan garis >0 pada n>=1300 complete "
                         "prospektif settle. Shadow tidak mengubah "
                         "keputusan, stake, atau threshold produksi.")
+        # Shadow anchor terbalik + DC xG anchor80 + line shopping:
+        # prospektif complete, target 1300, Paper Rp0.
+        for _title, _eval_fn, _prefix in (
+                ("Shadow Anchor Bobot Terbalik per Garis (prospektif)",
+                 evaluate_anchor_reverse_shadow, "avr_"),
+                ("Shadow Dixon-Coles xG + Anchor 80/20 (prospektif)",
+                 evaluate_dc_anchor_shadow, "dca_")):
+            st.markdown(f"**{_title}**")
+            if _eval_fn is None:
+                st.info("Modul shadow belum tersedia pada deploy ini. "
+                        "Keputusan OU produksi tidak berubah.")
+                continue
+            _cols = lambda df, _p=_prefix: [
+                c for c in df.columns if str(c).startswith(
+                    (_p, "match_uid", "home_goals", "away_goals",
+                     "close_ou", "close_over", "close_under",
+                     "close_quality", "kickoff", "home_team",
+                     "away_team"))]
+            try:
+                _ev = _cached_by_data(
+                    f"anchor_variants_{_prefix}eval_v1",
+                    [(hist, _cols(hist)),
+                     (pending_cc, _cols(pending_cc)),
+                     (dataset_cc, _cols(dataset_cc))],
+                    lambda _f=_eval_fn: _f(
+                        hist, pending_df=pending_cc,
+                        dataset_df=dataset_cc))
+            except Exception as e:
+                _ev = None
+                st.info(f"Evaluator shadow belum dapat dihitung ({e}).")
+            if _ev is not None:
+                if not _ev.get("total_snapshot_n"):
+                    st.info("Belum ada snapshot shadow ini. Snapshot "
+                            "mulai tersimpan pada Save Pending "
+                            "berikutnya; target 1300 complete "
+                            "prospektif settle, EV blend >2%, flat "
+                            "hipotetis Rp100.000, stake nyata Rp0.")
+                else:
+                    _roi = _ev.get("roi_flat")
+                    _clv = _ev.get("clv_adj_mean")
+                    st.dataframe(pd.DataFrame([{
+                        "Pending": _ev.get("pending_n"),
+                        "Complete settle": _ev.get("settled_n"),
+                        "Target": _ev.get("target_n"),
+                        "Taruhan shadow": _ev.get("bets"),
+                        "Brier blend": _ev.get("brier_blend"),
+                        "Brier pasar": _ev.get("brier_market"),
+                        "Selisih Brier blend-pasar (utama)": _ev.get(
+                            "brier_diff_blend_minus_market"),
+                        "Profit flat": _ev.get("profit_flat"),
+                        "ROI flat": (f"{_roi:+.1%}"
+                                     if _roi is not None else "-"),
+                        "CLV adj n": _ev.get("clv_adj_n"),
+                        "CLV adj rata-rata": (
+                            f"{_clv:+.2%}" if _clv is not None else "-"),
+                        "Progres": _ev.get("sample_progress"),
+                    }]), hide_index=True)
+                    st.caption(
+                        f"Snapshot complete {_ev.get('complete_n', 0)}, "
+                        f"incomplete {_ev.get('incomplete_n', 0)}, "
+                        f"after_kickoff {_ev.get('after_kickoff_n', 0)}. "
+                        "Metrik utama selisih Brier blend - pasar "
+                        "(positif = blend lebih buruk); gerbang ROI "
+                        "flat >0 dan CLV disesuaikan garis >0 pada "
+                        "n>=1300. Shadow tidak mengubah keputusan, "
+                        "stake, threshold, atau gate produksi.")
+        st.markdown("**Line Shopping Harga Terbaik (prospektif)**")
+        if evaluate_line_shopping is None:
+            st.info("Modul line shopping belum tersedia pada deploy "
+                    "ini. Gate komplit tidak berubah.")
+        else:
+            _ls_cols = lambda df: [c for c in df.columns
+                                   if str(c).startswith(
+                                       ("ls_", "match_uid",
+                                        "home_team", "away_team"))]
+            try:
+                _ls = _cached_by_data(
+                    "line_shopping_eval_v1",
+                    [(hist, _ls_cols(hist)),
+                     (pending_cc, _ls_cols(pending_cc)),
+                     (dataset_cc, _ls_cols(dataset_cc))],
+                    lambda: evaluate_line_shopping(
+                        hist, pending_df=pending_cc,
+                        dataset_df=dataset_cc))
+            except Exception as e:
+                _ls = None
+                st.info(f"Evaluator line shopping belum dapat "
+                        f"dihitung ({e}).")
+            if _ls is not None:
+                if not _ls.get("total_snapshot_n"):
+                    st.info("Belum ada snapshot line shopping. "
+                            "Kolektor mengisi harga Sbobet/Crown di "
+                            "samping Bet365; kosong tidak menolak "
+                            "upload dan tidak mengubah gate.")
+                else:
+                    _go = _ls.get("gain_over_mean")
+                    _gu = _ls.get("gain_under_mean")
+                    st.dataframe(pd.DataFrame([{
+                        "Snapshot": _ls.get("total_snapshot_n"),
+                        "Complete": _ls.get("complete_n"),
+                        "Incomplete": _ls.get("incomplete_n"),
+                        "Gain Over vs Bet365": (
+                            f"{_go:+.2%}" if _go is not None else "-"),
+                        "Gain Under vs Bet365": (
+                            f"{_gu:+.2%}" if _gu is not None else "-"),
+                        "Target": _ls.get("target_n"),
+                    }]), hide_index=True)
+                    st.caption(
+                        "Harga terbaik hanya garis OU sama dengan "
+                        "Bet365, snapshot sebelum kickoff dengan "
+                        "provenance timestamp. Line shopping shadow "
+                        "tidak mengubah keputusan atau stake.")
         # Lazy: evaluator berat hanya dihitung bila dibuka, agar tab
         # Learning tidak membebani memori/cold start (Oh no 2026-12-13).
     if st.checkbox("Tampilkan Evaluator Forward Conf Segmen",
@@ -7355,6 +7500,34 @@ def main():
                             if xsa_data and 'error' not in xsa_data:
                                 for _col in XGB_SHRINK_ANCHOR_COLUMNS:
                                     row[_col] = xsa_data.get(_col)
+                                row['summary_json'] = summary_to_json(summary)
+                            # Snapshot anchor terbalik + DC anchor80 +
+                            # line shopping dibekukan ulang tepat Save
+                            # Pending sesudah xsa (p_model XGB final).
+                            if compute_anchor_variants_shadow is not None:
+                                try:
+                                    _raw_av_save = {}
+                                    _uploaded_av_save = getattr(
+                                        session, "uploaded_df", None)
+                                    if (_uploaded_av_save is not None
+                                            and not _uploaded_av_save.empty):
+                                        _raw_av_save = (
+                                            _uploaded_av_save.iloc[0]
+                                            .to_dict())
+                                    summary["anchor_variants_shadow"] = (
+                                        compute_anchor_variants_shadow(
+                                            summary,
+                                            row={**_raw_av_save, **row},
+                                            kickoff_time=row.get(
+                                                'kickoff_time')))
+                                except Exception as e:
+                                    summary["anchor_variants_shadow"] = {
+                                        'error': str(e)}
+                            av_data = summary.get(
+                                'anchor_variants_shadow') or {}
+                            if av_data and 'error' not in av_data:
+                                for _col in ANCHOR_VARIANTS_COLUMNS:
+                                    row[_col] = av_data.get(_col)
                                 row['summary_json'] = summary_to_json(summary)
                             if not existing_hist.empty and 'match_uid' in existing_hist.columns:
                                 if row['match_uid'] in existing_hist['match_uid'].values:
