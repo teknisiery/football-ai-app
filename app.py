@@ -3272,34 +3272,228 @@ def render_learning_csv_download(label, frame, filename, key):
         return False
 
 
-def render_learning_zip_download(key):
-    """Tombol unduh semua tabel Learning terkumpul sebagai satu ZIP.
+def _learning_raw_csv_bytes(frame):
+    """CSV data tersimpan apa adanya; 0 baris tetap membawa header."""
+    if frame is None:
+        return b""
+    df = frame if isinstance(frame, pd.DataFrame) else pd.DataFrame(frame)
+    if len(df.columns) == 0:
+        return b""
+    return df.to_csv(index=False).encode("utf-8-sig")
 
-    Tabel terkumpul dari evaluator yang dibuka pada sesi ini (lazy:
-    evaluator berat hanya dihitung bila dicentang), jadi buka
-    Evaluator Model & CLV + Evaluator Shadow dulu untuk ZIP lengkap.
+
+def _learning_clv_tables(hist):
+    """Ringkasan CLV dari kolom tersimpan, tanpa render evaluator.
+
+    CLV mentah dari kolom clv_ou/clv_ah; CLV disesuaikan garis
+    dihitung sekali per baris untuk kedua pasar (bukan dua loop
+    evaluator). Gagal di satu bagian tidak menggagalkan ZIP.
+    """
+    tables = {}
+    if hist is None or not isinstance(hist, pd.DataFrame) or hist.empty:
+        return tables
+    try:
+        rows = []
+        for label, col, fallback in (
+                ("OU", "clv_ou", "clv"), ("AH", "clv_ah", None)):
+            series_col = col if col in hist.columns else fallback
+            if not series_col or series_col not in hist.columns:
+                continue
+            values = pd.to_numeric(hist[series_col],
+                                   errors="coerce").dropna()
+            if not values.empty:
+                rows.append({
+                    "Pasar": label,
+                    "Taruhan dengan CLV": len(values),
+                    "Rata-rata CLV": float(values.mean()),
+                    "CLV positif": float((values > 0).mean()),
+                })
+        if rows:
+            tables["learning-clv.csv"] = learning_csv_bytes(
+                pd.DataFrame(rows))
+    except Exception:
+        pass
+    try:
+        if clv_adjusted is not None:
+            agg = {m: {"vals": [], "same": [], "base": [], "diff": [],
+                       "qualities": {}} for m in ("ou", "ah")}
+            for _rowd in hist.to_dict("records"):
+                # Normalisasi NaN timestamp baris lama, sama seperti
+                # evaluator utama: fallback ke close_*_record_at.
+                for _m in ("ou", "ah"):
+                    _utc = _rowd.get(f"close_{_m}_record_at_utc")
+                    if _utc is None or (isinstance(_utc, float)
+                                        and _utc != _utc) or (
+                            isinstance(_utc, str) and _utc.strip()
+                            .lower() in ("", "nan", "none", "nat")):
+                        _rowd[f"close_{_m}_record_at_utc"] = \
+                            _rowd.get(f"close_{_m}_record_at")
+                _adj = clv_adjusted(_rowd)
+                for _m in ("ou", "ah"):
+                    _q = _adj.get(f"close_quality_{_m}")
+                    _a = agg[_m]
+                    _a["qualities"][_q] = _a["qualities"].get(_q, 0) + 1
+                    if _q != "valid":
+                        continue
+                    for _src, _dst in (
+                            (f"clv_adj_{_m}", "vals"),
+                            (f"clv_same_line_{_m}", "same"),
+                            (f"clv_baseline_margin_{_m}", "base"),
+                            (f"clv_adj_minus_baseline_{_m}", "diff")):
+                        if _adj.get(_src) is not None:
+                            _a[_dst].append(_adj[_src])
+
+            def _mean(values):
+                return float(sum(values) / len(values)) if values else None
+
+            tables["learning-clv-disesuaikan-garis.csv"] = \
+                learning_csv_bytes(pd.DataFrame([{
+                    "Pasar": _m.upper(),
+                    "CLV same-line n (valid)": len(agg[_m]["same"]),
+                    "CLV same-line": _mean(agg[_m]["same"]),
+                    "CLV disesuaikan garis n (valid)": len(agg[_m]["vals"]),
+                    "CLV disesuaikan garis": _mean(agg[_m]["vals"]),
+                    "Baseline margin n": len(agg[_m]["base"]),
+                    "Baseline margin": _mean(agg[_m]["base"]),
+                    "CLV adj - baseline": _mean(agg[_m]["diff"]),
+                    "close_quality": str(agg[_m]["qualities"]),
+                } for _m in ("ou", "ah")]))
+    except Exception:
+        pass
+    return tables
+
+
+def build_learning_zip_tables(storage, session_tables=None):
+    """Isi ZIP Learning dari data tersimpan, tanpa evaluator berat.
+
+    Berisi data mentah tersimpan (history/pending/dataset, superset
+    informasi tabel evaluator untuk dianalisis offline), registri
+    shadow, ringkasan CLV dari kolom tersimpan, dan tabel evaluator
+    yang kebetulan sudah dibuka pada sesi ini. Setiap sumber gagal
+    sendiri-sendiri (fail open); keputusan/stake/data tidak berubah.
+    """
+    tables = {}
+    hist = None
+    if storage is not None:
+        for filename, resource in (
+                ("data-history.csv", ResourceRegistry.HISTORY),
+                ("data-pending.csv", ResourceRegistry.PENDING),
+                ("data-dataset-with-goal.csv",
+                 ResourceRegistry.DATASET_WITH_GOAL)):
+            try:
+                frame = storage.load_dataframe(resource)
+            except Exception:
+                continue
+            if filename == "data-history.csv":
+                hist = frame
+            data = _learning_raw_csv_bytes(frame)
+            if data:
+                tables[filename] = data
+    try:
+        if SHADOW_REGISTRY:
+            tables["learning-registri-shadow.csv"] = learning_csv_bytes(
+                pd.DataFrame([{
+                    "Shadow": r["shadow"],
+                    "Beku": r["freeze_date"],
+                    "Metrik utama": r["primary_metric"],
+                    "Gerbang sekunder": r["secondary_gates"],
+                    "Sampel minimum": r["min_sample"],
+                    "Hipotesis": r["hypotheses"],
+                    "Holm alpha keluarga": r["holm_alpha_family"],
+                } for r in SHADOW_REGISTRY]))
+    except Exception:
+        pass
+    tables.update(_learning_clv_tables(hist))
+    # Tabel evaluator yang sudah dibuka sesi ini ikut, menimpa
+    # ringkasan sejenis agar versi tampil yang dipakai.
+    for filename, data in (session_tables or {}).items():
+        if data:
+            tables[filename] = data
+    tables["_catatan.txt"] = (
+        "ZIP Learning dari data tersimpan, tanpa membuka evaluator "
+        "berat.\nIsi: data mentah history/pending/dataset, registri "
+        "shadow, ringkasan CLV, dan tabel evaluator yang sudah "
+        "dibuka pada sesi ini bila ada.\nDaftar file: _isi-zip.txt\n"
+    ).encode("utf-8")
+    return tables
+
+
+# Cache proses ZIP Learning: hitung sekali, sesi berikutnya langsung
+# unduh. Maksimal basi 10 menit; tombol Perbarui memaksa hitung ulang.
+_LEARNING_ZIP_CACHE = {}
+_LEARNING_ZIP_TTL_SECS = 600
+
+
+def _get_learning_zip(storage, session_tables=None, force=False):
+    """(bytes ZIP, jumlah CSV) dari cache proses atau hitung baru."""
+    now = datetime.now(timezone.utc).timestamp()
+    cached = _LEARNING_ZIP_CACHE.get("zip")
+    if (not force and cached
+            and now - cached[0] < _LEARNING_ZIP_TTL_SECS):
+        return cached[1], cached[2]
+    tables = build_learning_zip_tables(storage, session_tables)
+    data = learning_zip_bytes(tables)
+    count = sum(1 for name in tables if name.endswith(".csv"))
+    if data:
+        _LEARNING_ZIP_CACHE["zip"] = (now, data, count)
+    return data, count
+
+
+def render_learning_zip_download(key, storage=None):
+    """Tombol unduh semua Learning (ZIP) selalu tampil, tanpa centang.
+
+    Klik pertama menyiapkan ZIP dari data tersimpan (tanpa render
+    evaluator berat), lalu tombol unduh muncul pada run yang sama.
+    Hasil di-cache proses 10 menit sehingga sesi berikutnya tombol
+    unduh langsung tampil; Perbarui memaksa hitung ulang termasuk
+    tabel evaluator yang baru dibuka.
     """
     try:
-        tables = {}
+        session_tables = {}
         try:
-            tables = dict(st.session_state.get("learning_zip_tables") or {})
+            session_tables = dict(
+                st.session_state.get("learning_zip_tables") or {})
         except Exception:
-            tables = {}
-        data = learning_zip_bytes(tables)
+            session_tables = {}
+        now = datetime.now(timezone.utc).timestamp()
+        cached = _LEARNING_ZIP_CACHE.get("zip")
+        fresh = bool(cached
+                     and now - cached[0] < _LEARNING_ZIP_TTL_SECS)
+        if not fresh:
+            if not st.button(
+                    "⬇️ Siapkan unduh semua Learning sekaligus (ZIP)",
+                    key=f"{key}_prepare"):
+                st.caption(
+                    "ZIP disiapkan dari data tersimpan (history/"
+                    "pending/dataset, registri, CLV) tanpa membuka "
+                    "evaluator berat.")
+                return False
+            with st.spinner("Menyiapkan ZIP Learning..."):
+                data, count = _get_learning_zip(
+                    storage, session_tables, force=True)
+        else:
+            data, count = cached[1], cached[2]
         if not data:
-            st.caption(
-                "Unduh semua tabel Learning (ZIP): buka evaluator di "
-                "bawah dulu, tabelnya terkumpul otomatis untuk diunduh "
-                "sekaligus.")
+            st.caption("Unduhan ZIP Learning belum tersedia pada deploy ini.")
             return False
         st.download_button(
-            f"⬇️ Unduh semua tabel Learning sekaligus (ZIP, {len(tables)} CSV)",
+            f"⬇️ Unduh semua tabel Learning sekaligus (ZIP, {count} CSV)",
             data=data, file_name="learning-semua-tabel.zip",
             mime="application/zip", key=key)
+        if st.button("🔄 Perbarui ZIP Learning", key=f"{key}_refresh"):
+            with st.spinner("Menyiapkan ZIP Learning..."):
+                _get_learning_zip(storage, session_tables, force=True)
+            st.caption(
+                "ZIP diperbarui dari data tersimpan terbaru; klik "
+                "tombol unduh di atas untuk mengambilnya.")
+            try:
+                st.rerun()
+            except Exception:
+                pass
         st.caption(
-            "ZIP berisi CSV tabel Learning yang sudah dibuka pada sesi "
-            "ini (evaluator/CLV/registri/shadow). Buka kedua evaluator "
-            "berat untuk isi lengkap; daftar file ada di _isi-zip.txt.")
+            "ZIP dari data tersimpan + registri + CLV, tanpa membuka "
+            "evaluator berat; cache maksimal 10 menit. Daftar file "
+            "ada di _isi-zip.txt.")
         return True
     except Exception:
         st.caption("Unduhan ZIP Learning belum tersedia pada deploy ini.")
@@ -5416,7 +5610,7 @@ def render_ou_parlay(session: SessionManager, storage: StorageProvider):
 
 def render_learning(session: SessionManager, storage: StorageProvider):
     st.subheader("🧠 Learning Center")
-    render_learning_zip_download("dl_learning_zip_top")
+    render_learning_zip_download("dl_learning_zip_top", storage)
     if not storage.exists(ResourceRegistry.HISTORY): st.warning("History kosong."); return
 
     if st.button("🚀 Latih Ulang Model"):
@@ -6806,7 +7000,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "mengubah keputusan, stake, atau confidence R&D.")
 
     st.markdown("---")
-    render_learning_zip_download("dl_learning_zip_bottom")
+    render_learning_zip_download("dl_learning_zip_bottom", storage)
 
 
 def render_database(session: SessionManager, storage: StorageProvider):
