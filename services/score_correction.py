@@ -19,6 +19,41 @@ from services.settlement import SettlementEngine
 from services.provenance import build_ou_closing_provenance
 from services.storage import DatabaseManager
 
+try:
+    from services.shadow_governance import (
+        CLV_ADJUSTED_COLUMNS, clv_adjusted, utc_fields)
+except Exception:  # redeploy sebagian: modul lama/belum termuat
+    CLV_ADJUSTED_COLUMNS = [
+        "clv_adj_ou", "clv_adj_ah", "close_quality_ou",
+        "close_quality_ah", "close_ou_minutes_before_kickoff",
+        "close_ah_minutes_before_kickoff", "clv_same_line_ou",
+        "clv_same_line_ah", "clv_baseline_margin_ou",
+        "clv_baseline_margin_ah", "clv_adj_minus_baseline_ou",
+        "clv_adj_minus_baseline_ah", "clv_adj_method",
+    ]
+    clv_adjusted = None
+    utc_fields = None
+
+
+def _refresh_clv_adjusted(record):
+    """CLV adj/close_quality mengikuti closing hasil koreksi.
+
+    Tanpa ini koreksi closing hanya memperbarui CLV same-line lama;
+    kolom adj/quality basi (unknown dari Save Pending) tetap terbaca
+    gerbang promosi. Gagal hitung mengosongkan nilai basi, tidak
+    memblokir koreksi skor/closing (fail-closed untuk gerbang).
+    """
+    try:
+        if clv_adjusted is None:
+            raise RuntimeError("clv_adjusted tidak tersedia")
+        record.update(clv_adjusted(record))
+        if utc_fields is not None:
+            record.update(utc_fields(record))
+    except Exception:
+        for column in CLV_ADJUSTED_COLUMNS:
+            record[column] = None
+    return record
+
 # Field closing odds yang boleh dikoreksi setelah settle. Nama kolom
 # sama dengan kontrak provenance/pending (services/provenance.py).
 CLOSING_EDIT_COLUMNS = [
@@ -443,7 +478,9 @@ def correct_settled_score(storage, match_uid: str,
                 corrected[column] = settlement.get(column)
             corrected["clv"] = settlement.get("clv")
         if normalized_closing is not None:
-            for column in CLOSING_EDIT_COLUMNS + _CLOSING_CLV_COLUMNS:
+            _refresh_clv_adjusted(corrected)
+            for column in (CLOSING_EDIT_COLUMNS + _CLOSING_CLV_COLUMNS
+                           + CLV_ADJUSTED_COLUMNS):
                 if column not in frame.columns:
                     frame[column] = None
         for column, value in corrected.items():

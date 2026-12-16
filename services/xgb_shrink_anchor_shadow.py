@@ -262,14 +262,18 @@ def _clv_adj(entry, row):
                           or entry.get("kickoff_utc"))
     close_at = _parse_time(row.get("close_ou_record_at_utc")
                            or row.get("close_ou_record_at"), timezone.utc)
+    # Quality tersimpan bisa basi "unknown" dari Save Pending (closing
+    # belum ada saat itu). Bila timestamp closing final terparse,
+    # quality WAJIB dihitung ulang darinya; nilai tersimpan hanya
+    # fallback bila timestamp tidak ada/tidak terparse.
     quality = _text(row.get("close_quality_ou"))
     minutes = None
     if kickoff and close_at:
         minutes = (kickoff - close_at).total_seconds() / 60.0
-        if quality is None:
-            quality = "valid" if 1 <= minutes <= 30 else \
-                "exact_kickoff" if abs(minutes) < 1 else \
-                "stale_gt_60m" if minutes > 60 else "other"
+        quality = "after_kickoff" if minutes < 0 else \
+            "exact_kickoff" if minutes == 0 else \
+            "valid" if minutes <= 30 else \
+            "early_30_60m" if minutes <= 60 else "stale_gt_60m"
     if quality != "valid":
         return None, quality, minutes
     close_over = _num(row.get("close_over_odds"))

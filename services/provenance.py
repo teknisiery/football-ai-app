@@ -223,12 +223,15 @@ def parse_timezone_offset_minutes(value):
 
 
 def normalize_record_time(raw_value, offset_value=None,
-                          offset_is_minutes=True):
+                          offset_is_minutes=True, reference_value=None):
     """Raw timestamp + offset terverifikasi -> (raw, offset_menit, UTC ISO).
 
     Timestamp berzona pada raw dipakai apa adanya dan offsetnya diturunkan.
     Timestamp naive hanya dikonversi bila offset eksplisit tersedia; tanpa
-    offset, UTC kosong (tidak mengasumsikan WIB/UTC).
+    offset, UTC kosong (tidak mengasumsikan WIB/UTC). Raw popup Goaloo
+    berformat "DD-MM HH:MM" tanpa tahun (54/55 baris nyata 14-15 Des):
+    tahun diambil dari reference (kickoff match yang sama, kandidat
+    terdekat), bukan ditebak dari tanggal hari ini.
     """
     raw = _clean(raw_value)
     if raw is None:
@@ -240,6 +243,34 @@ def normalize_record_time(raw_value, offset_value=None,
             break
         except ValueError:
             continue
+    if parsed is None:
+        short = None
+        for fmt in ("%d-%m %H:%M:%S", "%d-%m %H:%M"):
+            try:
+                short = datetime.strptime(raw, fmt)
+                break
+            except ValueError:
+                continue
+        reference = None
+        ref_text = _clean(reference_value)
+        if ref_text is not None:
+            try:
+                reference = datetime.fromisoformat(
+                    ref_text.replace("Z", "+00:00")).replace(tzinfo=None)
+            except ValueError:
+                reference = None
+        if short is not None and reference is not None:
+            candidates = []
+            for year in (reference.year - 1, reference.year,
+                         reference.year + 1):
+                try:
+                    candidates.append(short.replace(year=year))
+                except ValueError:
+                    continue
+            if candidates:
+                parsed = min(
+                    candidates,
+                    key=lambda c: abs((c - reference).total_seconds()))
     if parsed is None:
         try:
             parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
@@ -269,7 +300,8 @@ def _record_provenance(row, prefix, aliases):
         offset_raw = _first(row, aliases["offset"])
         offset_is_minutes = False
     raw, offset, utc = normalize_record_time(
-        raw, offset_raw, offset_is_minutes=offset_is_minutes)
+        raw, offset_raw, offset_is_minutes=offset_is_minutes,
+        reference_value=(row or {}).get("kickoff_time"))
     verified = _bool(_first(row, aliases["verified"]))
     if verified is None and offset is not None:
         # Offset eksplisit dari pipeline/form adalah bukti yang dicatat;
@@ -331,20 +363,26 @@ def build_ou_closing_provenance(row) -> dict:
         "record_id": ("close_ou_record_id", "closing_ou_record_id",
                       "close_ou_goaloo_record_id"),
     })
-    # Kompatibilitas: close_ou_record_at lama adalah UTC ISO. Bila raw
-    # baru kosong, turunkan raw=UTC lama dan offset 0 secara eksplisit;
-    # match lama tanpa field ini tetap kosong (tanpa backfill).
-    if out["close_ou_record_at_raw"] is None:
+    # Kompatibilitas: close_ou_record_at adalah UTC ISO eksplisit.
+    # Bila raw kosong, turunkan raw=UTC lama dan offset 0. Bila raw
+    # terisi tetapi offset kosong sehingga UTC belum terbentuk,
+    # close_ou_record_at_utc tetap diisi dari timestamp UTC eksplisit
+    # itu (raw/offset/verified apa adanya, tidak dikarang) supaya
+    # evaluator tidak kehilangan record yang sebenarnya ada.
+    # Match lama tanpa field ini tetap kosong (tanpa backfill).
+    if out["close_ou_record_at_utc"] is None:
         legacy = _clean(row.get("close_ou_record_at"))
         if legacy is not None:
             raw, offset, utc = normalize_record_time(legacy, 0)
-            if utc is not None:
+            if utc is not None and out["close_ou_record_at_raw"] is None:
                 out.update({
                     "close_ou_record_at_raw": raw,
                     "close_ou_timezone_offset_minutes": offset,
                     "close_ou_timezone_verified": True,
                     "close_ou_record_at_utc": utc,
                 })
+            elif utc is not None:
+                out["close_ou_record_at_utc"] = utc
     return {column: out.get(column)
             for column in OU_CLOSING_PROVENANCE_COLUMNS}
 

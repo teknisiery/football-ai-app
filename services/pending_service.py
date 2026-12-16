@@ -9,6 +9,43 @@ from services.league_profile import update_league_profile
 from services.provenance import build_ou_closing_provenance
 from utils import normalize_kickoff, reorder_columns
 
+try:
+    from services.shadow_governance import (
+        CLV_ADJUSTED_COLUMNS, clv_adjusted, utc_fields)
+except Exception:  # redeploy sebagian: modul lama/belum termuat
+    CLV_ADJUSTED_COLUMNS = [
+        "clv_adj_ou", "clv_adj_ah", "close_quality_ou",
+        "close_quality_ah", "close_ou_minutes_before_kickoff",
+        "close_ah_minutes_before_kickoff", "clv_same_line_ou",
+        "clv_same_line_ah", "clv_baseline_margin_ou",
+        "clv_baseline_margin_ah", "clv_adj_minus_baseline_ou",
+        "clv_adj_minus_baseline_ah", "clv_adj_method",
+    ]
+    clv_adjusted = None
+    utc_fields = None
+
+
+def refresh_clv_adjusted(record):
+    """Hitung ulang CLV adj/close_quality dari closing final.
+
+    Kolom ini pertama diisi saat Save Pending (closing masih kosong,
+    quality unknown). Tanpa refresh saat settlement, nilai basi itu
+    terbawa ke history dan gerbang CLV membaca 0 baris valid padahal
+    closing exact terisi. Gagal hitung (modul lama partial redeploy)
+    tidak memblokir simpan skor, tetapi nilai basi dikosongkan agar
+    tidak dibaca sebagai bukti (fail-closed untuk gerbang).
+    """
+    try:
+        if clv_adjusted is None:
+            raise RuntimeError("clv_adjusted tidak tersedia")
+        record.update(clv_adjusted(record))
+        if utc_fields is not None:
+            record.update(utc_fields(record))
+    except Exception:
+        for column in CLV_ADJUSTED_COLUMNS:
+            record[column] = None
+    return record
+
 
 class PendingService:
     @staticmethod
@@ -101,6 +138,9 @@ class PendingService:
 
         settlement = SettlementEngine.evaluate(full_record, ft_home_goals, ft_away_goals)
         full_record.update(settlement)
+        # Closing baru terisi di settlement ini: CLV adj/close_quality
+        # wajib dihitung dari closing final, bukan snapshot Pending.
+        refresh_clv_adjusted(full_record)
 
         # Cek duplikasi di history
         existing_hist = db.load_history()
