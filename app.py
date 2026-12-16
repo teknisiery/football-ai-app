@@ -3175,6 +3175,29 @@ def format_no_bet_status(verdict):
     return 'NO BET'
 
 
+def paper_history_bg(result):
+    """Warna indikator hasil Paper/NO BET stake nyata Rp0 di History.
+
+    Stake 0 bukan berarti hasil tidak dinilai: kartu Paper memakai warna
+    menang/kalah/push yang sama jelasnya dengan taruhan ber-stake,
+    dari hasil paper hipotetis (FULL/HALF WIN/LOSE, PUSH) atau verdict
+    NO BET (BENAR/SALAH/PUSH). Hasil tidak diketahui tetap abu-abu;
+    warna tidak mengubah profit nyata/stake/keputusan.
+    """
+    result = str(result or '').strip().upper()
+    if result in ('FULL WIN', 'WIN', 'BENAR'):
+        return '#16a34a'
+    if result == 'HALF WIN':
+        return '#65a30d'
+    if result == 'PUSH':
+        return '#eab308'
+    if result == 'HALF LOSE':
+        return '#f97316'
+    if result in ('FULL LOSE', 'LOSE', 'SALAH'):
+        return '#ef4444'
+    return '#334155'
+
+
 def ah_no_bet_text(row):
     """Ringkasan AH NO BET dari field tersimpan; kosong tidak dikarang."""
     side = str(row.get('ah_model_side') or '').strip().upper()
@@ -3874,10 +3897,14 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
                         profit_str = (
                             f"profit nyata Rp0 | profit paper "
                             f"Rp {_p_profit:+,.0f}")
+                        bg = paper_history_bg(_p_status)
                     else:
-                        status = "Paper OU NO BET"
+                        # NO BET stake Rp0 tetap dinilai benar/salah dan
+                        # diberi warna menang/kalah/push seperti ber-stake.
+                        _verdict = ou_nobet(row.to_dict())
+                        status = f"Paper OU {format_no_bet_status(_verdict)}"
                         profit_str = "profit nyata Rp0"
-                    bg = "#334155"
+                        bg = paper_history_bg(_verdict)
                     st.markdown(
                         f"<div style='background-color:{bg}; padding:8px; border-radius:8px; "
                         f"margin:4px 0; color:white;'>"
@@ -4452,11 +4479,21 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                             home_goals, away_goals,
                             _safe_float(row.get('ah_line')) or 0.0,
                             top_pick, _hypo, _odds)
-                    status_str = (
-                        f"Stake nyata Rp0 | paper flat Rp{_hypo:,.0f} | "
-                        f"{_paper_result} | profit paper "
-                        f"Rp {_paper_profit:+,.0f}")
-                    bg = "#334155"
+                    if _hypo > 0:
+                        status_str = (
+                            f"Stake nyata Rp0 | paper flat Rp{_hypo:,.0f} | "
+                            f"{_paper_result} | profit paper "
+                            f"Rp {_paper_profit:+,.0f}")
+                        bg = paper_history_bg(_paper_result)
+                    else:
+                        # Paper AH NO BET stake Rp0 tetap dinilai
+                        # benar/salah dan diberi warna menang/kalah/push.
+                        _verdict = ah_nobet(row.to_dict())
+                        status_str = (
+                            f"Stake nyata Rp0 | "
+                            f"{format_no_bet_status(_verdict)} | "
+                            f"profit nyata Rp0")
+                        bg = paper_history_bg(_verdict)
                 elif pred == 'NO BET' or stake_ah <= 0:
                     # Tampilkan pilihan model (sisi + line) dan label
                     # NO BET eksplisit beserta verdict-nya.
