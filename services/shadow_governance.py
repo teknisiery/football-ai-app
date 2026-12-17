@@ -233,6 +233,73 @@ def iso_utc(value, naive_timezone=_WIB):
     return parsed.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def ou_bet_side(row):
+    """Sisi taruhan OU aktif dari rekomendasi tersimpan, atau None.
+
+    Decision engine menulis "TARUHAN OVER"/"TARUHAN UNDER" (bukan
+    "OVER"/"UNDER"); cek startswith lama membuat would_be_active
+    selalu False. NO BET/kosong -> None, arah model tidak dipakai
+    karena NO BET tetap punya ou_model_direction.
+    """
+    if not hasattr(row, "get"):
+        return None
+    rec = str(row.get("recommendation") or "").strip().upper()
+    if rec in ("TARUHAN OVER", "OVER"):
+        return "OVER"
+    if rec in ("TARUHAN UNDER", "UNDER"):
+        return "UNDER"
+    return None
+
+
+def paper_ou_hypothetical_stake(row):
+    """Stake hipotetis Paper OU, defensif untuk baris lama rusak.
+
+    Baris lama TARUHAN tersimpan would_be_active False + hipotetis 0
+    akibat bug parsing di atas; turunkan flat Rp100.000 dari
+    rekomendasi TARUHAN tersimpan tanpa mengubah data/keputusan.
+    NO BET tetap 0.
+    """
+    if not hasattr(row, "get"):
+        return 0.0
+    stake = _num(row.get("ou_paper_stake_hypothetical")) or 0.0
+    if stake > 0:
+        return stake
+    if ou_bet_side(row) is not None:
+        return PAPER_OU_STAKE_HYPOTHETICAL
+    return 0.0
+
+
+def ah_bet_side(row):
+    """Sisi taruhan AH aktif; prediction_ah kosong lama -> None.
+
+    Fallback ah_model_side hanya bila stake would-be/hipotetis >0
+    membuktikan taruhan aktif (model_side juga ada pada NO BET).
+    """
+    if not hasattr(row, "get"):
+        return None
+    pred = str(row.get("prediction_ah") or "").strip().upper()
+    if pred in ("HOME", "AWAY"):
+        return pred
+    if pred == "NO BET":
+        return None
+    active = ((_num(row.get("ah_paper_stake_hypothetical")) or 0.0) > 0
+              or (_num(row.get("ah_stake_would_be")) or 0.0) > 0)
+    side = str(row.get("ah_model_side") or "").strip().upper()
+    return side if active and side in ("HOME", "AWAY") else None
+
+
+def paper_ah_hypothetical_stake(row):
+    if not hasattr(row, "get"):
+        return 0.0
+    stake = _num(row.get("ah_paper_stake_hypothetical")) or 0.0
+    if stake > 0:
+        return stake
+    if ah_bet_side(row) is not None and (
+            (_num(row.get("ah_stake_would_be")) or 0.0) > 0):
+        return PAPER_AH_STAKE_HYPOTHETICAL
+    return 0.0
+
+
 def apply_paper_ah_to_summary(summary, now=None):
     """Jeda taruhan nyata AH pada summary match baru (paper trading)."""
     summary = summary if isinstance(summary, dict) else {}
@@ -273,9 +340,8 @@ def apply_paper_ou_to_summary(summary, now=None):
     nyata 0; hipotetis flat Rp100.000 terpisah untuk evaluator.
     """
     summary = summary if isinstance(summary, dict) else {}
-    rec = str(summary.get("recommendation") or "").strip().upper()
     would_be = _num(summary.get("stake")) or 0.0
-    would_active = rec.startswith(("OVER", "UNDER")) and would_be > 0
+    would_active = ou_bet_side(summary) is not None and would_be > 0
     now_utc = parse_time_utc(now, naive_timezone=timezone.utc) \
         if now is not None else datetime.now(timezone.utc)
     summary.update({
@@ -701,13 +767,14 @@ def evaluate_paper_ah(history_df, pending_df=None, dataset_df=None):
             pending += 1
             continue
         settled += 1
-        stake = _num(row.get("ah_paper_stake_hypothetical")) or 0.0
-        if stake <= 0:
+        stake = paper_ah_hypothetical_stake(row)
+        side = ah_bet_side(row)
+        if stake <= 0 or side is None:
             continue
         bets += 1
         modal += stake
         outcome = fractional_outcome(
-            "ah", str(row.get("prediction_ah") or "").upper(),
+            "ah", side,
             row.get("ah_line"), int(home), int(away))
         odds = _num(row.get("ah_selected_odds"))
         p = _profit_fractional(outcome, odds, stake)
@@ -741,13 +808,9 @@ def evaluate_paper_ou(history_df, pending_df=None, dataset_df=None):
             pending += 1
             continue
         settled += 1
-        stake = _num(row.get("ou_paper_stake_hypothetical")) or 0.0
-        if stake <= 0:
-            continue
-        rec = str(row.get("recommendation") or "").strip().upper()
-        side = ("OVER" if rec.startswith("OVER")
-                else "UNDER" if rec.startswith("UNDER") else None)
-        if side is None:
+        stake = paper_ou_hypothetical_stake(row)
+        side = ou_bet_side(row)
+        if stake <= 0 or side is None:
             continue
         bets += 1
         modal += stake

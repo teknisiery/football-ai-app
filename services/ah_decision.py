@@ -165,7 +165,7 @@ def decide_ah(score_probs: List[Tuple[int, int, float]],
     odds sudah desimal). odds_1x2: dict odds 1X2 saat ini
     {home, draw, away} — dipakai untuk menentukan siapa memberi voor.
     Mengembalikan dict:
-      prediction_ah ('HOME'/'AWAY'/'NO BET'/None), stake_ah,
+      prediction_ah ('HOME'/'AWAY'/'NO BET'), stake_ah,
       ev_home, ev_away, ah_line (bertanda, sudah disesuaikan dengan voor),
       ah_voor ('home'/'away'/None), ah_home_odds, ah_away_odds,
       p_home_cover, p_away_cover, p_push.
@@ -178,8 +178,11 @@ def decide_ah(score_probs: List[Tuple[int, int, float]],
     ah_no_bet_reason ('ev_threshold'/'incomplete_data'/None bila aktif),
     ah_ev_threshold. Field ini tidak mengubah keputusan produksi.
     """
+    # Data AH tidak lengkap = NO BET eksplisit stake 0 (bukan None),
+    # agar baris tersimpan tidak prediction_ah kosong; alasan tetap
+    # incomplete_data dan keputusan/stake tidak berubah.
     empty = {
-        "prediction_ah": None, "stake_ah": 0.0,
+        "prediction_ah": "NO BET", "stake_ah": 0.0,
         "ev_home": None, "ev_away": None,
         "ah_line": None, "ah_voor": None,
         "ah_home_odds": None, "ah_away_odds": None,

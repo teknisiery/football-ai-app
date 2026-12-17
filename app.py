@@ -419,6 +419,13 @@ except Exception as _exc:  # redeploy sebagian: tata kelola belum tersedia
     is_paper_ou = lambda row: False
     utc_fields = None
 try:
+    from services.shadow_governance import (
+        paper_ah_hypothetical_stake, paper_ou_hypothetical_stake,
+    )
+except Exception:  # modul lama saat redeploy sebagian: fallback lama
+    paper_ah_hypothetical_stake = lambda row: 0.0
+    paper_ou_hypothetical_stake = lambda row: 0.0
+try:
     from services.ah_v3_shadow import (
         AH_V3_COLUMNS,
         compute_ah_v3_shadow,
@@ -2426,8 +2433,9 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                 rec_str = str(row.get('recommendation', '')).strip()
                 stake_val = row.get('stake')
                 if is_paper_ou(row):
-                    _hypo_ou = _safe_float(
-                        row.get('ou_paper_stake_hypothetical')) or 0.0
+                    _hypo_ou = paper_ou_hypothetical_stake(row) or (
+                        _safe_float(row.get(
+                            'ou_paper_stake_hypothetical')) or 0.0)
                     _odds_ou = _safe_float(row.get('ou_selected_odds'))
                     if _odds_ou is None:
                         _odds_ou = _safe_float(row.get(
@@ -3802,7 +3810,8 @@ def ou_odds_stake_text(row):
     stake = _safe_float(row.get('stake'))
     odds_text = f"@{odds:.2f}" if odds is not None and odds > 1 else '@-'
     if is_paper_ou(row):
-        _hypo = _safe_float(row.get('ou_paper_stake_hypothetical')) or 0.0
+        _hypo = paper_ou_hypothetical_stake(row) or (
+            _safe_float(row.get('ou_paper_stake_hypothetical')) or 0.0)
         stake_text = ("Paper OU stake nyata Rp0"
                       + (f" | paper flat Rp{_hypo:,.0f}"
                          if _hypo > 0 else " | NO BET paper"))
@@ -4217,8 +4226,9 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
                 if is_paper_ou(row.to_dict()):
                     # Profit nyata 0 (stake tersimpan 0); tampilkan
                     # hasil paper hipotetis terpisah, bukan NO BET.
-                    _hypo = _safe_float(
-                        row.get('ou_paper_stake_hypothetical')) or 0.0
+                    _hypo = paper_ou_hypothetical_stake(
+                        row.to_dict()) or (_safe_float(row.get(
+                            'ou_paper_stake_hypothetical')) or 0.0)
                     if _hypo > 0:
                         _prow = row.to_dict()
                         _prow['stake'] = _hypo
