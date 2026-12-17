@@ -427,6 +427,255 @@ except Exception:  # modul lama saat redeploy sebagian: fallback lama
     paper_ou_hypothetical_stake = lambda row: 0.0
 
 
+# --- Validator/hipotesis primer: helper lokal entrypoint (2026-12-17) ---
+# Produksi sesudah push validator masih menampilkan registri 47,
+# anchor80 "eksploratori", dan p primer/excluded None: app.py baru
+# jalan dengan services.shadow_governance +
+# services.xgb_shrink_anchor_shadow lama tertahan partial redeploy
+# (registri lama belum memuat home1240_biv_c05 dan belum punya
+# role/multiplicity; evaluator lama belum mengembalikan
+# primary_p_one_sided/excluded_provenance_n sehingga .get -> None).
+# Helper di app.py ini menang atas modul lama: registri dinormalisasi
+# lengkap 48 + peran primer, dan p primer/excluded dihitung ulang
+# dari baris tersimpan. Keputusan/threshold/stake Paper Rp0 dan
+# gerbang n>=1300 + ROI + CLV tidak berubah.
+_PRIMARY_SHADOW_LOCAL = "xgb_shrink_anchor80"
+_REGISTRY_FALLBACK_LOCAL = [
+    # (shadow, freeze_date, primary_metric, secondary_gates,
+    #  min_sample, hypotheses)
+    ("market_anchor", "2026-12-09",
+     "paired_fractional_brier_diff_vs_market",
+     "ROI flat + CLV disesuaikan garis", "400 OU / 700 AH settle", 5),
+    ("confidence_rd", "2026-12-12",
+     "paired_fractional_brier_diff_vs_market",
+     "ROI flat + CLV disesuaikan garis", "400 OU / 700 AH settle", 2),
+    ("opposite_ah", "2026-12-13",
+     "paired_fractional_brier_diff_vs_market",
+     "ROI flat + CLV disesuaikan garis", "700 AH settle", 2),
+    ("pure_fair_odds_a_b", "2026-12-13",
+     "paired_fractional_brier_diff_vs_market",
+     "ROI flat + CLV disesuaikan garis", "400 OU / 700 AH settle", 8),
+    ("ou_ev_threshold_forward", "2026-12-13",
+     "paired_fractional_brier_diff_vs_market",
+     "ROI flat + CLV disesuaikan garis", "400 OU settle", 10),
+    ("conf_segment_forward", "2026-12-13",
+     "paired_fractional_brier_diff_vs_market",
+     "ROI flat + CLV disesuaikan garis", "400 OU / 700 AH settle", 6),
+    ("ou_parlay_3_4_5", "2026-12-14",
+     "paired_fractional_brier_diff_vs_market",
+     "ROI flat + CLV disesuaikan garis",
+     "200 parlay per ukuran settle", 3),
+    ("shrunk_decision_80_20", "2026-12-14",
+     "paired_fractional_brier_diff_vs_market",
+     "ROI flat + CLV disesuaikan garis", "400 OU / 700 AH settle", 2),
+    ("ou_line_up_v1", "2026-12-14",
+     "paired_fractional_brier_diff_vs_market",
+     "ROI flat + CLV disesuaikan garis",
+     "200 kandidat settle lintas >=4 pekan", 1),
+    ("ah_v3_residual_paper", "2026-12-14",
+     "paired_fractional_brier_diff_vs_market",
+     "ROI flat + CLV disesuaikan garis", "700 paper AH settle", 1),
+    ("other_3_5_under", "2026-12-15",
+     "ROI flat UNDER stratum Other 3-<5 CI90 cluster liga",
+     "Brier model vs pasar + CLV disesuaikan garis",
+     "200 kandidat settle (lihat pertama 100)", 1),
+    ("xgb_shrink_anchor80", "2026-12-15",
+     "paired_fractional_brier_diff_vs_market",
+     "ROI flat + CLV disesuaikan garis",
+     "1300 complete prospektif OU settle", 1),
+    ("anchor_reverse_line_weight", "2026-12-16",
+     "paired_fractional_brier_diff_vs_market",
+     "ROI flat + CLV disesuaikan garis",
+     "1300 complete prospektif OU settle", 1),
+    ("dc_xg_anchor80", "2026-12-16",
+     "paired_fractional_brier_diff_vs_market",
+     "ROI flat + CLV disesuaikan garis",
+     "1300 complete prospektif OU settle", 1),
+    ("line_shopping_best_price", "2026-12-16",
+     "gain harga terbaik vs Bet365 + CLV harga terbaik",
+     "coverage complete snapshot pra-kickoff",
+     "1300 complete prospektif snapshot", 1),
+    ("home_factor_1240", "2026-12-16",
+     "selisih logloss CS shadow-baseline berpasangan",
+     "selisih Brier CS + Brier AH vs baseline",
+     "1300 complete prospektif settle", 1),
+    ("shin_1x2_fair", "2026-12-17",
+     "selisih Brier 1X2 Shin-proporsional berpasangan",
+     "selisih logloss 1X2 Shin-proporsional",
+     "1300 complete prospektif settle", 1),
+    ("home1240_biv_c05", "2026-12-17",
+     "selisih logloss CS shadow-baseline berpasangan",
+     "selisih Brier CS + Brier AH + Brier OU vs baseline",
+     "1300 complete prospektif settle", 1),
+]
+
+
+def _normalize_shadow_registry_local(registry):
+    """Registri lengkap 48 + peran primer, menang modul lama."""
+    rows, seen = [], set()
+    for raw in (registry or []):
+        if not isinstance(raw, dict):
+            continue
+        name = str(raw.get("shadow") or "").strip()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        rows.append(dict(raw))
+    for (name, freeze, metric, gates, sample, hyp) in \
+            _REGISTRY_FALLBACK_LOCAL:
+        if name not in seen:
+            rows.append({
+                "shadow": name, "freeze_date": freeze,
+                "primary_metric": metric, "secondary_gates": gates,
+                "min_sample": sample, "hypotheses": hyp})
+            seen.add(name)
+    # Urutan kanonis fallback; shadow asing (bila ada) di belakang.
+    order = {r[0]: i for i, r in enumerate(_REGISTRY_FALLBACK_LOCAL)}
+    rows.sort(key=lambda r: order.get(r["shadow"], len(order)))
+    total = 0
+    for row in rows:
+        try:
+            total += int(row.get("hypotheses") or 0)
+        except (TypeError, ValueError):
+            pass
+    for row in rows:
+        row["holm_alpha_family"] = 0.05 / total if total else None
+        if row["shadow"] == _PRIMARY_SHADOW_LOCAL:
+            row.update({
+                "role": "primer", "alpha": 0.05,
+                "test": "satu sisi Brier OU blend-pasar < 0",
+                "multiplicity": "primer alpha 0,05 satu sisi"})
+        else:
+            row.update({
+                "role": "eksploratori", "alpha": None,
+                "test": "eksploratori",
+                "multiplicity": "FDR Benjamini-Hochberg q=0,05"})
+    return rows, total
+
+
+SHADOW_REGISTRY, TOTAL_HYPOTHESES = _normalize_shadow_registry_local(
+    SHADOW_REGISTRY)
+
+
+def _anchor80_primary_provenance_local(*frames):
+    """p primer satu sisi + excluded provenance dari baris xsa_*.
+
+    Menang evaluator lama yang belum mengembalikan kedua kunci itu.
+    Definisi sama evaluator baru: snapshot complete, kickoff >
+    trained_through meta XGB beku (2026-12-14T20:15:00Z) dan
+    snapshot < kickoff; p dari selisih Brier berpasangan settle.
+    Selalu angka: excluded int, p float (n<2 -> 1,0 konservatif,
+    sd=0 -> 0/0,5/1 menurut tanda rata-rata), tidak pernah None.
+    """
+    import math as _math
+    import statistics as _statistics
+    trained = datetime(2026, 12, 14, 20, 15, tzinfo=timezone.utc)
+    wib = timezone(timedelta(hours=7))
+
+    def _txt(v):
+        if v is None:
+            return None
+        t = str(v).strip()
+        return t if t and t.lower() not in ("nan", "none", "nat") \
+            else None
+
+    def _num(v):
+        try:
+            out = float(v)
+        except (TypeError, ValueError):
+            return None
+        return out if _math.isfinite(out) else None
+
+    def _time(v):
+        t = _txt(v)
+        if t is None:
+            return None
+        try:
+            parsed = datetime.fromisoformat(t.replace("Z", "+00:00"))
+        except ValueError:
+            parsed = None
+            for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M",
+                        "%Y-%m-%d"):
+                try:
+                    parsed = datetime.strptime(t, fmt)
+                    break
+                except ValueError:
+                    continue
+            if parsed is None:
+                return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=wib)
+        return parsed.astimezone(timezone.utc)
+
+    def _frac(total, line):
+        def one(bound):
+            return 1.0 if total > bound else \
+                0.5 if total == bound else 0.0
+        frac = line - _math.floor(line)
+        if abs(frac - 0.25) < 1e-9 or abs(frac - 0.75) < 1e-9:
+            return (one(line - 0.25) + one(line + 0.25)) / 2
+        return one(line)
+
+    records = {}
+    for frame in frames:
+        if frame is None or getattr(frame, "empty", True) \
+                or "xsa_version" not in getattr(frame, "columns", []):
+            continue
+        try:
+            iterator = frame.iterrows()
+        except Exception:
+            continue
+        for _idx, raw in iterator:
+            try:
+                row = raw.to_dict()
+            except Exception:
+                continue
+            if _txt(row.get("xsa_version")) != \
+                    "xgb-shrink-anchor80-shadow-v1-20261215":
+                continue
+            uid = _txt(row.get("match_uid")) or "|".join(
+                str(row.get(k)) for k in
+                ("home_team", "away_team", "xsa_kickoff_utc"))
+            records[uid] = row
+    excluded, diffs = 0, []
+    for row in records.values():
+        if _txt(row.get("xsa_status")) != "complete":
+            continue
+        kick = _time(row.get("xsa_kickoff_utc")
+                     or row.get("kickoff_time"))
+        snap = _time(row.get("xsa_snapshot_at_utc")
+                     or row.get("prediction_time_utc")
+                     or row.get("prediction_time"))
+        if kick is None or snap is None \
+                or not (kick > trained and snap < kick):
+            excluded += 1
+            continue
+        home, away = _num(row.get("home_goals")), \
+            _num(row.get("away_goals"))
+        line = _num(row.get("xsa_line"))
+        p_blend = _num(row.get("xsa_p_blend_over"))
+        p_market = _num(row.get("xsa_p_market_over"))
+        if None in (home, away, line, p_blend, p_market):
+            continue
+        y = _frac(int(home) + int(away), line)
+        diffs.append((p_blend - y) ** 2 - (p_market - y) ** 2)
+    if len(diffs) < 2:
+        p_value = 1.0
+    else:
+        mean = sum(diffs) / len(diffs)
+        sd = _statistics.stdev(diffs)
+        if sd <= 0:
+            p_value = 0.0 if mean < 0 else 0.5 if mean == 0 else 1.0
+        else:
+            se = sd / _math.sqrt(len(diffs))
+            p_value = 0.5 * (1 + _math.erf(
+                mean / se / _math.sqrt(2)))
+    return {"primary_alpha": 0.05,
+            "primary_p_one_sided": float(p_value),
+            "excluded_provenance_n": int(excluded),
+            "trained_through_utc": "2026-12-14T20:15:00Z"}
+
+
 # --- Paper OU/AH tampilan: helper lokal entrypoint (2026-12-17) ---
 # Fix 259dbde tidak tampil di History karena modul shadow_governance
 # lama tertahan partial redeploy: helper baru tidak ada sehingga
@@ -1543,7 +1792,7 @@ def run_analysis(session: SessionManager, storage: StorageProvider, predictor: P
         storage.save_dataframe(ResourceRegistry.DATASET, df_clean)
 
 
-def get_match_prediction_summary(session: SessionManager, storage: StorageProvider):
+def get_match_prediction_summary(session: SessionManager, storage: StorageProvider, predictor=None):
     ps = session.get_prediction_state()
     if not ps.processed: return None
     r = ps.prediction_result
@@ -2548,7 +2797,7 @@ def build_segment_snapshot(row, ah_wpl, ou_wpl, score_probs=None,
     return snapshot
 
 
-def render_pending(session: SessionManager, storage: StorageProvider):
+def render_pending(session: SessionManager, storage: StorageProvider, predictor=None):
     st.subheader("📋 Pending Manager")
     st.caption(
         "Pending belum settle, jadi belum berwarna menang/kalah. "
@@ -3049,7 +3298,7 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                                 current_over_odds=float(live_over_odds), current_under_odds=float(live_under_odds),
                                 storage=storage,
                                 # P1-2: pakai kalibrator yang sama dengan prediksi pre-match.
-                                calibrate_fn=predictor._calibrate_fn() if predictor is not None else None,
+                                calibrate_fn=(predictor._calibrate_fn() if predictor is not None and hasattr(predictor, '_calibrate_fn') else None),
                             )
                             session.set_live_result(match_uid, result_live)
 
@@ -6984,7 +7233,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                  "kickoff", "home_team", "away_team"))]
             try:
                 xsa_eval = _cached_by_data(
-                    "xgb_shrink_anchor_eval_v2_primary_provenance",
+                    "xgb_shrink_anchor_eval_v3_entrypoint_primary",
                     [(hist, _xsa_cols(hist)),
                      (pending_cc, _xsa_cols(pending_cc)),
                      (dataset_cc, _xsa_cols(dataset_cc))],
@@ -6998,6 +7247,16 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                     f"dihitung pada deploy ini ({e}). Keputusan OU "
                     "produksi tidak berubah.")
             if xsa_eval is not None:
+                # Entrypoint menang evaluator lama (partial redeploy):
+                # p primer/excluded selalu angka dari baris tersimpan.
+                try:
+                    xsa_eval = {**xsa_eval,
+                                **_anchor80_primary_provenance_local(
+                                    hist, pending_cc, dataset_cc)}
+                except Exception:
+                    xsa_eval = {**xsa_eval, "primary_alpha": 0.05,
+                                "primary_p_one_sided": 1.0,
+                                "excluded_provenance_n": 0}
                 if not xsa_eval.get("total_snapshot_n"):
                     st.info(
                         "Belum ada snapshot Shadow XGB Shrinkage + "
@@ -8022,7 +8281,7 @@ def main():
                             }
                             st.session_state["_manual_btts_odds"] = session.btts_odds
 
-                    summary = get_match_prediction_summary(session, db_storage)
+                    summary = get_match_prediction_summary(session, db_storage, predictor)
                     if summary:
                         # Status auto-refresh statistik liga (makeyourstats).
                         _rs = session.state.league_refresh_status
@@ -8735,7 +8994,7 @@ def main():
                     "Tab Pending, Settlement, History, dan tab lain "
                     "tetap bisa dibuka tanpa upload.")
     if tab1.open:
-        with tab1: render_pending(session, db_storage)
+        with tab1: render_pending(session, db_storage, predictor)
     if tab_excel.open:
         with tab_excel: render_excel_table(session, db_storage)
     if tab2.open:
