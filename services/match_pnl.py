@@ -8,6 +8,11 @@ from typing import Any, Dict, List, Tuple
 from html import escape
 
 from services.settlement import SettlementEngine, normalize_correct_score_stake
+try:
+    from services.outcome_colors import outcome_bg
+except Exception:  # redeploy sebagian: modul warna belum tersedia
+    def outcome_bg(value, default="#334155"):
+        return default
 from utils import round_stake
 
 ONE_X_TWO_MIN_ODDS = 1.56
@@ -155,14 +160,8 @@ def _add_cs_legs(row: Dict[str, Any], home_goals: int, away_goals: int, legs: Li
 
 def format_pnl_table_html(legs: List[Dict[str, Any]]) -> str:
     """Render compact, full-row-color P&L detail as one HTML table."""
-    result_styles = {
-        "WIN": ("#16a34a", "white"),
-        "HALF WIN": ("#65a30d", "white"),
-        "PUSH": ("#475569", "white"),
-        "HALF LOSE": ("#f59e0b", "black"),
-        "LOSE": ("#ef4444", "white"),
-        "NO BET": ("#475569", "white"),
-    }
+    # Warna hasil bersama: PUSH kuning dan HALF LOSE oranye sama
+    # seperti History/Learning/Tabel Excel, termasuk shadow Rp0.
 
     rows = [
         "<table style='width:100%; border-collapse:collapse; font-size:0.82rem;'>",
@@ -172,7 +171,8 @@ def format_pnl_table_html(legs: List[Dict[str, Any]]) -> str:
     ]
     for leg in legs:
         result = str(leg.get("result", "UNKNOWN")).upper()
-        bg, fg = result_styles.get(result, ("#334155", "white"))
+        bg = outcome_bg(result)
+        fg = "black" if bg in ("#eab308", "#f97316") else "white"
         pnl = float(leg.get("pnl", 0.0) or 0.0)
         sign = "+" if pnl > 0 else ""
         rows.append(

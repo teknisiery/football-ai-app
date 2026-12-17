@@ -703,6 +703,38 @@ except Exception as _exc:  # redeploy sebagian: tabel Excel belum tersedia
     build_excel_table_with_metadata = None
     style_excel_table = None
 try:
+    from services.outcome_colors import (
+        OUTCOME_LEGEND,
+        outcome_bg,
+        style_outcome_table,
+    )
+except Exception as _exc:  # redeploy sebagian: warna hasil fallback lokal
+    _record_local_import_error('services.outcome_colors', _exc)
+    OUTCOME_LEGEND = (
+        "Warna hasil (termasuk shadow/Paper stake Rp0): "
+        "🟩 FULL WIN/BENAR · 🟢 HALF WIN · 🟨 PUSH · "
+        "🟧 HALF LOSE · 🟥 FULL LOSE/SALAH · "
+        "belum settle/unknown abu-abu.")
+
+    def outcome_bg(value, default='#334155'):
+        _t = str(value or '').strip().upper()
+        for _label, _bg in (
+                ('HALF WIN', '#65a30d'), ('HALF LOSE', '#f97316'),
+                ('FULL WIN', '#16a34a'), ('BENAR', '#16a34a'),
+                ('FULL LOSE', '#ef4444'), ('SALAH', '#ef4444'),
+                ('PUSH', '#eab308')):
+            if _label in _t:
+                return _bg
+        if _t in ('WIN',):
+            return '#16a34a'
+        if _t in ('LOSE',):
+            return '#ef4444'
+        return default
+
+    def style_outcome_table(frame):
+        return frame
+
+try:
     from services.loading_optimizations import (
         dataframe_fingerprint,
         excel_default_date_range,
@@ -2465,6 +2497,9 @@ def build_segment_snapshot(row, ah_wpl, ou_wpl, score_probs=None,
 
 def render_pending(session: SessionManager, storage: StorageProvider):
     st.subheader("📋 Pending Manager")
+    st.caption(
+        "Pending belum settle, jadi belum berwarna menang/kalah. "
+        + OUTCOME_LEGEND)
     db = DatabaseManager(storage)
     df = db.load_pending()
     if df.empty: st.info("Belum ada data."); return
@@ -3387,25 +3422,14 @@ def format_no_bet_status(verdict):
 def paper_history_bg(result):
     """Warna indikator hasil Paper/NO BET stake nyata Rp0 di History.
 
-    Stake 0 bukan berarti hasil tidak dinilai: kartu Paper memakai warna
-    menang/kalah/push yang sama jelasnya dengan taruhan ber-stake,
-    dari hasil paper hipotetis (FULL/HALF WIN/LOSE, PUSH) atau verdict
-    NO BET (BENAR/SALAH/PUSH). Hasil tidak diketahui tetap abu-abu;
-    warna tidak mengubah profit nyata/stake/keputusan.
+    Stake 0 bukan berarti hasil tidak dinilai: kartu Paper memakai
+    warna menang/kalah/push yang sama jelasnya dengan taruhan
+    ber-stake (helper bersama services.outcome_colors), dari hasil
+    paper hipotetis (FULL/HALF WIN/LOSE, PUSH) atau verdict NO BET
+    (BENAR/SALAH/PUSH). Hasil tidak diketahui tetap abu-abu; warna
+    tidak mengubah profit nyata/stake/keputusan.
     """
-    result = str(result or '').strip().upper()
-    if result in ('FULL WIN', 'WIN', 'BENAR'):
-        return '#16a34a'
-    if result == 'HALF WIN':
-        return '#65a30d'
-    if result == 'PUSH':
-        return '#eab308'
-    if result == 'HALF LOSE':
-        return '#f97316'
-    if result in ('FULL LOSE', 'LOSE', 'SALAH'):
-        return '#ef4444'
-    return '#334155'
-
+    return outcome_bg(result)
 
 def learning_csv_bytes(frame):
     """CSV UTF-8 BOM dari tabel Learning; kosong -> bytes kosong."""
@@ -4448,24 +4472,13 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
                         f"</div>", unsafe_allow_html=True
                     )
                     continue
-                if status == "FULL WIN": bg = "#16a34a"
-                elif status == "HALF WIN": bg = "#65a30d"
-                elif status == "PUSH": bg = "#334155"
-                elif status == "HALF LOSE": bg = "#3b82f6"
-                elif status == "FULL LOSE": bg = "#ef4444"
-                elif status == "NO BET":
+                if status == "NO BET":
                     # NO BET tetap dinilai benar/salah (arah OU vs total gol).
                     verdict = ou_nobet(row.to_dict())
                     status = format_no_bet_status(verdict)
-                    if verdict == "BENAR":
-                        bg = "#16a34a"
-                    elif verdict == "SALAH":
-                        bg = "#ef4444"
-                    elif verdict == "PUSH":
-                        bg = "#eab308"
-                    else:
-                        bg = "#334155"
-                else: bg = "#334155"
+                    bg = outcome_bg(verdict)
+                else:
+                    bg = outcome_bg(status)
                 profit_str = f"Rp {profit:+,.0f}"
                 st.markdown(
                     f"<div style='background-color:{bg}; padding:8px; border-radius:8px; "
@@ -4637,15 +4650,9 @@ def render_1x2_history(session: SessionManager, storage: StorageProvider):
                     pred_str = top_pick if top_pick else str(pred)
                     # NO BET tetap dinilai benar/salah (prediksi model vs FT).
                     verdict = x12_nobet(row.to_dict())
-                    if verdict == "BENAR":
-                        bg = "#16a34a"
-                        status_str = "✓ BENAR"
-                    elif verdict == "SALAH":
-                        bg = "#ef4444"
-                        status_str = "✗ SALAH"
-                    else:
-                        bg = "#334155"
-                        status_str = ""
+                    bg = outcome_bg(verdict)
+                    status_str = ("✓ BENAR" if verdict == "BENAR" else
+                                      "✗ SALAH" if verdict == "SALAH" else "")
                 else:
                     pred_str = str(pred)
                     try:
@@ -4654,12 +4661,7 @@ def render_1x2_history(session: SessionManager, storage: StorageProvider):
                         odds_1x2 = 0.0
                     profit_val = float(profit_map.get(match_uid, 0.0)) if match_uid in profit_map else 0.0
                     result = result_map.get(match_uid, 'UNKNOWN')
-                    if result == 'WIN':
-                        bg = "#16a34a"
-                    elif result == 'LOSE':
-                        bg = "#ef4444"
-                    else:
-                        bg = "#334155"
+                    bg = outcome_bg(result)
                     profit_str = f"Rp {profit_val:+,.0f}"
                     if odds_1x2 > 0:
                         status_str = f"@{odds_1x2:.2f} | Stake: Rp{stake_1x2:,.0f} | {profit_str}"
@@ -4758,7 +4760,7 @@ def render_opposite_ah_shadow_summary(storage: StorageProvider, history_df):
             "CLV positif": (
                 f"{clv_pos:.1%}" if clv_pos is not None else "-"),
         })
-    st.dataframe(pd.DataFrame(rows), hide_index=True)
+    st.dataframe(style_outcome_table(pd.DataFrame(rows)), hide_index=True)
     combined = opp_eval.get("combined", {})
     if combined.get("settled_n"):
         st.metric(
@@ -5062,14 +5064,7 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                     if _nb_ev is not None:
                         status_str += f" | EV {_nb_ev:+.1%}"
                     status_str += " | Stake: Rp0"
-                    if verdict == "BENAR":
-                        bg = "#16a34a"
-                    elif verdict == "SALAH":
-                        bg = "#ef4444"
-                    elif verdict == "PUSH":
-                        bg = "#eab308"
-                    else:
-                        bg = "#334155"
+                    bg = outcome_bg(verdict)
                 else:
                     try:
                         line = float(row.get('ah_line', 0) or 0)
@@ -5082,14 +5077,7 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                         odds_ah = 0.0
                     profit_val = float(profit_map.get(match_uid, 0.0)) if match_uid in profit_map else 0.0
                     result = str(result_map.get(match_uid, 'UNKNOWN')).upper()
-                    if result in ('FULL WIN', 'HALF WIN'):
-                        bg = "#16a34a"
-                    elif result in ('FULL LOSE', 'HALF LOSE'):
-                        bg = "#ef4444"
-                    elif result == 'PUSH':
-                        bg = "#ca8a04"
-                    else:
-                        bg = "#334155"
+                    bg = outcome_bg(result)
                     # Line tampil konvensi bandar (display_ah_line): angka di
                     # samping tim = voor yang diterima tim itu.
                     line_txt = f" {display_ah_line(line, pred):+.2f}"
@@ -5265,15 +5253,9 @@ def render_btts_history(session: SessionManager, storage: StorageProvider):
                     pred_str = top_pick if top_pick else "NO BET"
                     # NO BET tetap dinilai benar/salah (arah model vs BTTS aktual).
                     verdict = btts_nobet(row.to_dict())
-                    if verdict == "BENAR":
-                        bg = "#16a34a"
-                        status_str = "✓ BENAR"
-                    elif verdict == "SALAH":
-                        bg = "#ef4444"
-                        status_str = "✗ SALAH"
-                    else:
-                        bg = "#334155"
-                        status_str = ""
+                    bg = outcome_bg(verdict)
+                    status_str = ("✓ BENAR" if verdict == "BENAR" else
+                                      "✗ SALAH" if verdict == "SALAH" else "")
                 else:
                     pred_str = str(pred)
                     if pred == 'YES':
@@ -5286,12 +5268,7 @@ def render_btts_history(session: SessionManager, storage: StorageProvider):
                         odds_btts = 0.0
                     profit_val = float(profit_map.get(match_uid, 0.0)) if match_uid in profit_map else 0.0
                     result = result_map.get(match_uid, 'UNKNOWN')
-                    if result == 'WIN':
-                        bg = "#16a34a"
-                    elif result == 'LOSE':
-                        bg = "#ef4444"
-                    else:
-                        bg = "#334155"
+                    bg = outcome_bg(result)
                     profit_str = f"Rp {profit_val:+,.0f}"
                     if odds_btts > 0:
                         status_str = f"@{odds_btts:.2f} | Stake: Rp{stake_btts:,.0f} | {profit_str}"
@@ -5585,9 +5562,9 @@ def render_history(session: SessionManager, storage: StorageProvider):
     _hist_view['status_ou'] = _statuses
     _hist_view = _hist_view.rename(columns={
         'settlement_time': 'settlement_time (UTC)'})
-    st.dataframe(_hist_view[[
+    st.dataframe(style_outcome_table(_hist_view[[
         'settlement_time (UTC)', 'home_team', 'away_team', 'prediction',
-        'recommendation', 'status_ou', 'home_goals', 'away_goals']])
+        'recommendation', 'status_ou', 'home_goals', 'away_goals']]))
 
 
 def render_cs_history(session: SessionManager, storage: StorageProvider):
@@ -5669,7 +5646,7 @@ def render_cs_history(session: SessionManager, storage: StorageProvider):
     display_cols = [c for c in base_cols + ['cs_score_1', 'cs_score_2',
                                             'cs_score_3', 'cs_profit']
                     if c in df.columns]
-    st.dataframe(df[display_cols])
+    st.dataframe(style_outcome_table(df[display_cols]))
 
 
 def render_ou_parlay(session: SessionManager, storage: StorageProvider):
@@ -5784,7 +5761,7 @@ def render_ou_parlay(session: SessionManager, storage: StorageProvider):
                             f"{_single_roi:+.1%}"
                             if _single_roi is not None else "-"),
                     })
-                st.dataframe(pd.DataFrame(ou_parlay_rows), hide_index=True)
+                st.dataframe(style_outcome_table(pd.DataFrame(ou_parlay_rows)), hide_index=True)
                 st.caption(
                     f"Snapshot complete exact sebelum kickoff: "
                     f"{ou_parlay_eval.get('complete_snapshot_n', 0)} · "
@@ -5853,11 +5830,13 @@ def render_ou_parlay(session: SessionManager, storage: StorageProvider):
                 if _ou_parlay_list:
                     st.markdown("**Daftar parlay OU shadow**")
                     st.dataframe(
-                        pd.DataFrame(_ou_parlay_list), hide_index=True)
+                        style_outcome_table(pd.DataFrame(_ou_parlay_list)),
+                        hide_index=True)
                 if _ou_parlay_leg_list:
                     st.markdown("**Daftar leg parlay OU shadow**")
                     st.dataframe(
-                        pd.DataFrame(_ou_parlay_leg_list), hide_index=True)
+                        style_outcome_table(pd.DataFrame(_ou_parlay_leg_list)),
+                        hide_index=True)
 
 
 def render_learning(session: SessionManager, storage: StorageProvider):
@@ -6043,7 +6022,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                     st.info("Belum ada taruhan dengan closing odds pada garis yang sama. Kosong berarti tidak ada data, bukan CLV 0.")
                 else:
                     _learning_dl_df = pd.DataFrame(clv_rows)
-                    st.dataframe(_learning_dl_df, hide_index=True)
+                    st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
                     render_learning_csv_download(
                         "⬇️ Unduh CSV CLV", _learning_dl_df, "learning-clv.csv", "dl_learning_clv")
                     st.caption("CLV = odds taruhan / odds penutupan − 1, hanya bila garis closing sama dengan garis taruhan. Closing pada garis berbeda disimpan sebagai pergerakan pasar, bukan CLV.")
@@ -6121,7 +6100,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                     st.markdown(
                         "**CLV Same-Line + Disesuaikan Garis + Baseline Margin**")
                     _learning_dl_df = pd.DataFrame(_adj_rows)
-                    st.dataframe(_learning_dl_df, hide_index=True)
+                    st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
                     render_learning_csv_download(
                         "⬇️ Unduh CSV CLV disesuaikan garis", _learning_dl_df, "learning-clv-disesuaikan-garis.csv", "dl_learning_clv_adj")
                     st.caption(
@@ -6146,6 +6125,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                 hist = storage.load_dataframe(ResourceRegistry.HISTORY)
             except Exception:
                 hist = pd.DataFrame()
+        st.caption(OUTCOME_LEGEND)
         st.markdown("**Registri Shadow (tata kelola)**")
         st.caption(
             "Metrik utama semua shadow: selisih Brier fraksional "
@@ -6163,7 +6143,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                 "Hipotesis": r["hypotheses"],
                 "Holm alpha keluarga": r["holm_alpha_family"],
             } for r in SHADOW_REGISTRY])
-            st.dataframe(_learning_dl_df, hide_index=True)
+            st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
             render_learning_csv_download(
                 "⬇️ Unduh CSV registri shadow", _learning_dl_df, "learning-registri-shadow.csv", "dl_learning_registry")
             st.caption(
@@ -6223,7 +6203,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                     "CLV adj n": _shrunk_eval[_m]["clv_adj_n"],
                     "CLV adj rata-rata": _shrunk_eval[_m]["clv_adj_mean"],
                 } for _m in ("ou", "ah")])
-                st.dataframe(_learning_dl_df, hide_index=True)
+                st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
                 render_learning_csv_download(
                     "⬇️ Unduh CSV shadow keputusan menyusut", _learning_dl_df, "learning-shadow-keputusan-menyusut.csv", "dl_learning_shrunk")
         st.markdown("**AH V3 Residual Paper Shadow**")
@@ -6281,7 +6261,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                     "Pekan": _v3_eval["weeks_n"],
                     "Progres 700": _v3_eval["sample_progress"],
                 }])
-                st.dataframe(_learning_dl_df, hide_index=True)
+                st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
                 render_learning_csv_download(
                     "⬇️ Unduh CSV AH V3 shadow", _learning_dl_df, "learning-ah-v3-shadow.csv", "dl_learning_ah_v3")
                 st.caption(
@@ -6326,7 +6306,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                     f"{ma_eval['n']} match settle. Brier/log-loss lebih kecil "
                     "berarti probabilitas lebih akurat.")
                 _learning_dl_df = pd.DataFrame(rows)
-                st.dataframe(_learning_dl_df, hide_index=True)
+                st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
                 render_learning_csv_download(
                     "⬇️ Unduh CSV market anchor", _learning_dl_df, "learning-market-anchor.csv", "dl_learning_market_anchor")
                 for prefix, label in (("xg20", "Blend xG 20%"),
@@ -6442,7 +6422,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                                 f"Rp{stake:,.0f}" if stake is not None else "-"),
                         })
                     _learning_dl_df = pd.DataFrame(pending_rows)
-                    st.dataframe(_learning_dl_df, hide_index=True)
+                    st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
                     render_learning_csv_download(
                         "⬇️ Unduh CSV confidence pending", _learning_dl_df, f"learning-confidence-pending-{market}.csv", f"dl_learning_conf_pending_{market}")
                 if not settled_n:
@@ -6464,7 +6444,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "ECE": values.get("ece"),
                     })
                 _learning_dl_df = pd.DataFrame(rows)
-                st.dataframe(_learning_dl_df, hide_index=True)
+                st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
                 render_learning_csv_download(
                     "⬇️ Unduh CSV confidence R&D", _learning_dl_df, f"learning-confidence-{market}.csv", f"dl_learning_conf_{market}")
                 shadow_bins = (
@@ -6491,7 +6471,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                                 "ya" if proof.get("proven") else "belum"),
                         })
                     _learning_dl_df = pd.DataFrame(bin_rows)
-                    st.dataframe(_learning_dl_df, hide_index=True)
+                    st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
                     render_learning_csv_download(
                         "⬇️ Unduh CSV bin confidence", _learning_dl_df, f"learning-confidence-bin-{market}.csv", f"dl_learning_conf_bin_{market}")
                     st.caption(
@@ -6516,7 +6496,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                             f"{z['roi_se']:.1%}"
                             if z.get("roi_se") is not None else "-"),
                     } for z in zone_roi])
-                    st.dataframe(_learning_dl_df, hide_index=True)
+                    st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
                     render_learning_csv_download(
                         "⬇️ Unduh CSV ROI zona confidence", _learning_dl_df, f"learning-confidence-roi-zona-{market}.csv", f"dl_learning_conf_zone_{market}")
                     st.caption(
@@ -6578,7 +6558,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                             f"{clv_pos:.1%}" if clv_pos is not None else "-"),
                     })
                 _learning_dl_df = pd.DataFrame(opp_rows)
-                st.dataframe(_learning_dl_df, hide_index=True)
+                st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
                 render_learning_csv_download(
                     "⬇️ Unduh CSV opposite AH", _learning_dl_df, "learning-opposite-ah.csv", "dl_learning_opposite_ah")
                 st.caption(
@@ -6647,7 +6627,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                             "CLV EV>5%": sim5.get("clv_mean"),
                         })
                 _learning_dl_df = pd.DataFrame(pfo_rows)
-                st.dataframe(_learning_dl_df, hide_index=True)
+                st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
                 render_learning_csv_download(
                     "⬇️ Unduh CSV fair odds A/B", _learning_dl_df, "learning-fair-odds-ab.csv", "dl_learning_fair_odds")
                 st.caption(
@@ -6739,7 +6719,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                                     "settled_shadow_approx_n"),
                             })
                     _learning_dl_df = pd.DataFrame(ou_fwd_rows)
-                    st.dataframe(_learning_dl_df, hide_index=True)
+                    st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
                     render_learning_csv_download(
                         "⬇️ Unduh CSV forward threshold EV OU", _learning_dl_df, "learning-forward-threshold-ev-ou.csv", "dl_learning_ou_forward")
                     st.caption(
@@ -6821,7 +6801,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                             "terpenuhi" if lu_eval.get("sample_gate_met")
                             else "belum"),
                     }])
-                    st.dataframe(_learning_dl_df, hide_index=True)
+                    st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
                     render_learning_csv_download(
                         "⬇️ Unduh CSV OU Line-Up", _learning_dl_df, "learning-ou-line-up.csv", "dl_learning_ou_lineup")
                     st.caption(
@@ -6893,7 +6873,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "AH flat n": other_eval.get("ah_n"),
                         "AH profit flat": other_eval.get("ah_profit_flat"),
                     }])
-                    st.dataframe(_learning_dl_df, hide_index=True)
+                    st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
                     render_learning_csv_download(
                         "⬇️ Unduh CSV Other 3-<5", _learning_dl_df, "learning-other-3-5.csv", "dl_learning_other")
                     st.caption(
@@ -6959,7 +6939,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                             f"{_x_clv:+.2%}" if _x_clv is not None else "-"),
                         "Progres": xsa_eval.get("sample_progress"),
                     }])
-                    st.dataframe(_learning_dl_df, hide_index=True)
+                    st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
                     render_learning_csv_download(
                         "⬇️ Unduh CSV XGB anchor80", _learning_dl_df, "learning-xgb-anchor80.csv", "dl_learning_xgb_anchor80")
                     st.caption(
@@ -7030,7 +7010,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                             f"{_clv:+.2%}" if _clv is not None else "-"),
                         "Progres": _ev.get("sample_progress"),
                     }])
-                    st.dataframe(_learning_dl_df, hide_index=True)
+                    st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
                     render_learning_csv_download(
                         "⬇️ Unduh CSV shadow anchor variants", _learning_dl_df, f"learning-anchor-variants-{_prefix}.csv", f"dl_learning_anchor_variants_{_prefix}")
                     st.caption(
@@ -7083,7 +7063,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                             f"{_gu:+.2%}" if _gu is not None else "-"),
                         "Target": _ls.get("target_n"),
                     }])
-                    st.dataframe(_learning_dl_df, hide_index=True)
+                    st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
                     render_learning_csv_download(
                         "⬇️ Unduh CSV line shopping", _learning_dl_df, "learning-line-shopping.csv", "dl_learning_line_shopping")
                     st.caption(
@@ -7141,7 +7121,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "Hit top-3": _hf.get("hit_top3"),
                         "Progres": _hf.get("sample_progress"),
                     }])
-                    st.dataframe(_learning_dl_df, hide_index=True)
+                    st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
                     render_learning_csv_download(
                         "⬇️ Unduh CSV shadow faktor kandang 1,240",
                         _learning_dl_df,
@@ -7202,7 +7182,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                             "logloss_diff_shin_minus_prop"),
                         "Progres": _shin.get("sample_progress"),
                     }])
-                    st.dataframe(_learning_dl_df, hide_index=True)
+                    st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
                     render_learning_csv_download(
                         "⬇️ Unduh CSV shadow fair 1X2 Shin",
                         _learning_dl_df,
@@ -7340,7 +7320,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                                         if clv_pos is not None else "-"),
                                 })
                     _learning_dl_df = pd.DataFrame(seg_rows)
-                    st.dataframe(_learning_dl_df, hide_index=True)
+                    st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
                     render_learning_csv_download(
                         "⬇️ Unduh CSV conf segmen", _learning_dl_df, "learning-conf-segmen.csv", "dl_learning_conf_segment")
 
@@ -7385,7 +7365,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                             "urut kickoff. Blok terakhir yang belum penuh "
                             "jangan dibaca sebagai tren.")
                         _learning_dl_df = pd.DataFrame(block_rows)
-                        st.dataframe(_learning_dl_df, hide_index=True)
+                        st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
                         render_learning_csv_download(
                             "⬇️ Unduh CSV blok conf segmen", _learning_dl_df, "learning-conf-segmen-blok.csv", "dl_learning_conf_segment_blocks")
                     excluded = seg_eval.get("excluded", {})

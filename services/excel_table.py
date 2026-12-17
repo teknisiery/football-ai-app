@@ -14,6 +14,11 @@ from services.nobet_accuracy import ah_nobet, ah_top_pick, ou_nobet
 from services.profit_calculator import ProfitCalculator
 from services.league_alias import (
     canonical_league_name, league_row_key, league_search_terms)
+try:
+    from services.outcome_colors import outcome_cell_style
+except Exception:  # redeploy sebagian: modul warna belum tersedia
+    def outcome_cell_style(value, column=None):
+        return ""
 
 
 EXCEL_TABLE_COLUMNS = [
@@ -496,23 +501,14 @@ def build_excel_table(pending_df=None, history_df=None):
 
 def style_excel_table(table):
     """Warna kondisional profit/hasil; aman untuk tema terang/gelap."""
+    # Warna hasil bersama (services.outcome_colors): FULL WIN hijau,
+    # HALF WIN hijau muda, PUSH kuning, HALF LOSE oranye, FULL LOSE
+    # merah, NO BET BENAR/SALAH/PUSH sama; profit 0 = kuning push.
     def profit_style(value):
-        number = _num(value)
-        if number is None or number == 0:
-            return ""
-        if number > 0:
-            return "background-color: rgba(22, 163, 74, 0.20); font-weight: 600"
-        return "background-color: rgba(239, 68, 68, 0.20); font-weight: 600"
+        return outcome_cell_style(value, "Profit")
 
     def result_style(value):
-        result = _text(value).upper()
-        if "FULL WIN" in result or "HALF WIN" in result or "BENAR" in result:
-            return "background-color: rgba(22, 163, 74, 0.20); font-weight: 600"
-        if "FULL LOSE" in result or "HALF LOSE" in result or "SALAH" in result:
-            return "background-color: rgba(239, 68, 68, 0.20); font-weight: 600"
-        if "PUSH" in result:
-            return "background-color: rgba(234, 179, 8, 0.22); font-weight: 600"
-        return ""
+        return outcome_cell_style(value, "Tips Result")
 
     styler = table.style
     # pandas >=2.1 memakai Styler.map; applymap adalah nama lama.
