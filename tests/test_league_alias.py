@@ -206,6 +206,14 @@ def test_source_mappings_keyed_canonical_no_temp_codes():
     assert futbol24["358"]["futbol24_id"] == 87785
     goaloo = json.loads((base / "goaloo_sources.json").read_text())
     assert goaloo["358"]["goaloo_id"] == 308
+    # Tunisia Ligue 1 984 + Honduras 925 terpetakan sejak 2026-12-17.
+    assert league["984"]["makeyourstats_id"] == 956
+    assert futbol24["984"]["futbol24_id"] == 87904
+    assert futbol24["984"]["futbol24_slug"] == "national/Tunisia/Ligue-Professionnelle-1/2026-2027"
+    assert "984" not in goaloo  # id goaloo TUN D1 belum terbukti
+    assert futbol24["925"]["futbol24_id"] == 87659
+    assert futbol24["925"]["futbol24_slug"] == "national/Honduras/Liga-Nacional-de-Futbol/2026-2027"
+    assert goaloo["925"]["goaloo_id"] == 577
 
 
 def test_fetch_entry_stats_id_only(monkeypatch):

@@ -367,15 +367,21 @@ def test_mapping_files_load():
         assert f24[code]["futbol24_id"] == f24_id
         assert g[code]["goaloo_id"] == goaloo_id
         assert g[code]["season"] == "2026-2027"
-    # Honduras (925): goaloo saja, futbol24 belum ketemu; Costa Rica (11535) lengkap
-    assert "925" not in f24
+    # Honduras (925): futbol24 sejak 2026-12-17 + goaloo; Costa Rica (11535) lengkap
+    assert f24["925"]["futbol24_slug"] == "national/Honduras/Liga-Nacional-de-Futbol/2026-2027"
+    assert f24["925"]["futbol24_id"] == 87659
     assert g["925"]["goaloo_id"] == 577
     assert g["925"]["season"] == "2026-2027"
     assert f24["11535"]["futbol24_id"] == 86980
     assert g["11535"]["goaloo_id"] == 504
     assert g["11535"]["season"] == "2026-2027"
-    assert len(f24) == 132  # + South Africa 358 dan Wales 254 (2026-12-16)
-    assert len(g) == 82  # + South Africa 358 goaloo 308 (2026-12-16)
+    assert len(f24) == 134  # + Tunisia 984 dan Honduras 925 (2026-12-17)
+    assert len(g) == 82  # Tunisia goaloo belum terverifikasi, tidak ditambah
+    # Tunisia Ligue 1 (984): Correct Score futbol24; round dari makeyourstats,
+    # goaloo TUN D1 id belum terbukti sehingga tanpa entri goaloo.
+    assert f24["984"]["futbol24_slug"] == "national/Tunisia/Ligue-Professionnelle-1/2026-2027"
+    assert f24["984"]["futbol24_id"] == 87904
+    assert "984" not in g
     # South Africa Premier League (358): futbol24 + goaloo fallback round
     # (round makeyourstats tidak tersedia: semua fixture round_id null)
     assert f24["358"]["futbol24_slug"] == "national/South-Africa/Premier-Soccer-League/2026-2027"

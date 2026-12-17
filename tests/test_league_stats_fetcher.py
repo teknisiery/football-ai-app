@@ -187,7 +187,7 @@ class TestRefresh:
 
     def test_mapping_file_loads(self):
         sources = load_league_sources()
-        assert len(sources) == 134  # + South Africa Premier League 358 (makeyourstats 806) 2026-12-16
+        assert len(sources) == 135  # + Tunisia Ligue 1 984 (makeyourstats 956) 2026-12-17
         assert sources["11539"]["makeyourstats_id"] == 672
         assert sources["278"]["makeyourstats_id"] == 770
         assert sources["11541"]["makeyourstats_id"] == 755
@@ -247,9 +247,15 @@ class TestRefresh:
         assert resolve_league_code(254) == 254
         assert resolve_league_code(90044) == 254  # alias lama, tanpa entri duplikat
         assert "90044" not in sources
+        # Tunisia Ligue 1 (984) — makeyourstats 956, musim 2026/2027
+        assert sources["984"]["makeyourstats_id"] == 956
+        assert sources["984"]["country"] == "Tunisia"
+        assert sources["984"]["profile_name"] == "Tunisia Ligue 1"
+        assert resolve_league_code(984) == 984
         # Honduras (925) + Costa Rica (11535)
         assert sources["925"]["makeyourstats_id"] == 734
         assert sources["925"]["country"] == "Honduras"
+        assert resolve_league_code(925) == 925
         assert sources["11535"]["makeyourstats_id"] == 687
         assert sources["11535"]["country"] == "Costa Rica"
         # Bekas kode sementara 90001-90007: kunci kanonis Sofascore asli,

@@ -658,5 +658,15 @@
     "futbol24_slug": "national/Wales/Premier/2026-2027",
     "futbol24_id": 87183,
     "profile_name": "Wales Premier League"
+  },
+  "984": {
+    "futbol24_slug": "national/Tunisia/Ligue-Professionnelle-1/2026-2027",
+    "futbol24_id": 87904,
+    "profile_name": "Tunisia Ligue 1"
+  },
+  "925": {
+    "futbol24_slug": "national/Honduras/Liga-Nacional-de-Futbol/2026-2027",
+    "futbol24_id": 87659,
+    "profile_name": "Honduras Liga Nacional"
   }
 }
