@@ -674,6 +674,18 @@ except Exception as _exc:  # redeploy sebagian/modul rusak: shadow belum tersedi
     compute_shin_1x2_shadow = None
     evaluate_shin_1x2_shadow = None
 try:
+    from services.bivariate_poisson_shadow import (
+        BIVARIATE_POISSON_COLUMNS,
+        compute_bivariate_poisson_shadow,
+        evaluate_bivariate_poisson_shadow,
+    )
+except Exception as _exc:  # redeploy sebagian/modul rusak: shadow belum tersedia
+    _record_local_import_error(
+        'services.bivariate_poisson_shadow', _exc)
+    BIVARIATE_POISSON_COLUMNS = []
+    compute_bivariate_poisson_shadow = None
+    evaluate_bivariate_poisson_shadow = None
+try:
     from services.conf_segment_forward import (
         evaluate_conf_segment_forward,
     )
@@ -2112,6 +2124,23 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
             summary["shin_1x2_shadow"] = {'error': str(e)}
     else:
         summary["shin_1x2_shadow"] = None
+    # Shadow bivariate Poisson c=0,05 + faktor kandang 1,240 (Ery
+    # 2026-12-17): pencatatan saja, Paper Rp0, keputusan/stake/
+    # threshold/gate tidak berubah.
+    if compute_bivariate_poisson_shadow is not None:
+        try:
+            _uploaded_bp = getattr(session, "uploaded_df", None)
+            _raw_bp = {}
+            if _uploaded_bp is not None and not _uploaded_bp.empty:
+                _raw_bp = _uploaded_bp.iloc[0].to_dict()
+            summary["bivariate_poisson_shadow"] = (
+                compute_bivariate_poisson_shadow(
+                    summary, row={**_raw_bp, **df.to_dict()},
+                    kickoff_time=df.get("kickoff_time")))
+        except Exception as e:
+            summary["bivariate_poisson_shadow"] = {'error': str(e)}
+    else:
+        summary["bivariate_poisson_shadow"] = None
     # Paper OU sementara (Ery 2026-12-15): stake nyata OU Rp0 seperti
     # Paper AH; rekomendasi/EV/probabilitas/closing tetap dicatat.
     # Diterapkan sesudah semua shadow agar definisi beku shadow yang
@@ -7198,6 +7227,123 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "selisih logloss. Shadow tidak mengubah "
                         "keputusan, stake, threshold, atau gate "
                         "produksi; Paper Rp0.")
+        st.markdown("**Shadow Bivariate Poisson c=0,05 + Faktor "
+                    "Kandang 1,240 (prospektif)**")
+        if evaluate_bivariate_poisson_shadow is None:
+            st.info("Modul shadow bivariate Poisson belum tersedia "
+                    "pada deploy ini. Keputusan produksi tidak berubah.")
+        else:
+            _bp_cols = lambda df: [c for c in df.columns
+                                   if str(c).startswith(
+                                       ("bp_", "match_uid",
+                                        "home_goals", "away_goals",
+                                        "home_team", "away_team"))]
+            try:
+                _bp = _cached_by_data(
+                    "home1240_biv_c05_eval_v1",
+                    [(hist, _bp_cols(hist)),
+                     (pending_cc, _bp_cols(pending_cc)),
+                     (dataset_cc, _bp_cols(dataset_cc))],
+                    lambda: evaluate_bivariate_poisson_shadow(
+                        hist, pending_df=pending_cc,
+                        dataset_df=dataset_cc))
+            except Exception as e:
+                _bp = None
+                st.info(f"Evaluator shadow bivariate Poisson belum "
+                        f"dapat dihitung ({e}).")
+            if _bp is not None:
+                if not _bp.get("total_snapshot_n"):
+                    st.info("Belum ada snapshot shadow bivariate "
+                            "Poisson c=0,05. Snapshot mulai tersimpan "
+                            "pada Save Pending berikutnya; target 1300 "
+                            "complete prospektif settle, stake nyata "
+                            "Rp0.")
+                else:
+                    _learning_dl_df = pd.DataFrame([{
+                        "Pending": _bp.get("pending_n"),
+                        "Complete settle": _bp.get("settled_n"),
+                        "Target": _bp.get("target_n"),
+                        "Logloss CS": _bp.get("logloss"),
+                        "Logloss baseline": _bp.get(
+                            "logloss_baseline"),
+                        "Selisih logloss (utama)": _bp.get(
+                            "logloss_diff_shadow_minus_baseline"),
+                        "Brier CS": _bp.get("brier_cs"),
+                        "Selisih Brier CS": _bp.get("brier_cs_diff"),
+                        "Brier AH": _bp.get("brier_ah"),
+                        "Selisih Brier AH": _bp.get("brier_ah_diff"),
+                        "Brier AH n": _bp.get("brier_ah_n"),
+                        "Brier OU": _bp.get("brier_ou"),
+                        "Selisih Brier OU": _bp.get("brier_ou_diff"),
+                        "Brier OU n": _bp.get("brier_ou_n"),
+                        "Top-1 1-1": _bp.get("top1_11_share"),
+                        "Hit top-1": _bp.get("hit1"),
+                        "Hit top-3": _bp.get("hit_top3"),
+                        "Progres": _bp.get("sample_progress"),
+                    }])
+                    st.dataframe(style_outcome_table(_learning_dl_df),
+                                 hide_index=True)
+                    render_learning_csv_download(
+                        "⬇️ Unduh CSV shadow bivariate Poisson c=0,05",
+                        _learning_dl_df,
+                        "learning-bivariate-poisson-c05.csv",
+                        "dl_learning_bivariate_poisson_c05")
+                    # Indikator warna hasil shadow (Ery 2026-12-17):
+                    # walau shadow/Paper Rp0, hasil settle selalu
+                    # berwarna FULL WIN hijau, HALF WIN hijau muda,
+                    # PUSH kuning, HALF LOSE oranye, FULL LOSE
+                    # merah, sama seperti History Paper.
+                    _bp_settled = _bp.get("settled") or []
+                    if _bp_settled:
+                        _bp_rows = []
+                        for _e in _bp_settled[-100:]:
+                            _ou_r = _e.get("ou_result")
+                            _ah_r = _e.get("ah_result")
+                            _badge = lambda _r: (
+                                f"<span style='background-color:"
+                                f"{paper_history_bg(_r)}; color:"
+                                f"{'black' if _r == 'PUSH' else 'white'};"
+                                f" padding:2px 8px; border-radius:8px;'>"
+                                f"{safe_html(_r or '-')}</span>")
+                            st.markdown(
+                                f"{safe_html(_e.get('match'))} "
+                                f"FT {safe_html(_e.get('ft'))} · "
+                                f"OU {safe_html(_e.get('ou_line'))} "
+                                f"{_badge(_ou_r)} · "
+                                f"AH HOME {safe_html(_e.get('ah_line'))} "
+                                f"{_badge(_ah_r)}",
+                                unsafe_allow_html=True)
+                            _bp_rows.append({
+                                "Match": _e.get("match"),
+                                "Kickoff UTC": _e.get("kickoff_utc"),
+                                "FT": _e.get("ft"),
+                                "Top-1": _e.get("top1"),
+                                "OU line": _e.get("ou_line"),
+                                "Hasil OU (OVER)": _ou_r,
+                                "AH line": _e.get("ah_line"),
+                                "Hasil AH (HOME)": _ah_r,
+                                "Logloss": _e.get("logloss"),
+                                "Logloss baseline": _e.get(
+                                    "logloss_baseline"),
+                            })
+                        render_learning_csv_download(
+                            "⬇️ Unduh CSV hasil settle bivariate "
+                            "Poisson",
+                            pd.DataFrame(_bp_rows),
+                            "learning-bivariate-poisson-settled.csv",
+                            "dl_learning_bivariate_poisson_settled")
+                    st.caption(
+                        f"Snapshot complete {_bp.get('complete_n', 0)}, "
+                        f"incomplete {_bp.get('incomplete_n', 0)}, "
+                        f"after_kickoff "
+                        f"{_bp.get('after_kickoff_n', 0)}. Metrik "
+                        "utama selisih logloss CS shadow-baseline "
+                        "(negatif = shadow lebih baik); sekunder "
+                        "selisih Brier CS/AH/OU. Warna hasil sisi "
+                        "OVER dan AH HOME pada garis snapshot, bukan "
+                        "taruhan. Shadow tidak mengubah keputusan, "
+                        "stake, threshold, atau gate produksi; "
+                        "Paper Rp0.")
         # Lazy: evaluator berat hanya dihitung bila dibuka, agar tab
         # Learning tidak membebani memori/cold start (Oh no 2026-12-13).
     if st.checkbox("Tampilkan Evaluator Forward Conf Segmen",
@@ -8448,6 +8594,35 @@ def main():
                             if shin_data and 'error' not in shin_data:
                                 for _col in SHIN_1X2_COLUMNS:
                                     row[_col] = shin_data.get(_col)
+                                row['summary_json'] = summary_to_json(summary)
+                            # Snapshot bivariate Poisson c=0,05
+                            # dibekukan ulang tepat Save Pending dari
+                            # score_probs final; Paper Rp0, keputusan
+                            # tidak berubah.
+                            if compute_bivariate_poisson_shadow is not None:
+                                try:
+                                    _raw_bp_save = {}
+                                    _uploaded_bp_save = getattr(
+                                        session, "uploaded_df", None)
+                                    if (_uploaded_bp_save is not None
+                                            and not _uploaded_bp_save.empty):
+                                        _raw_bp_save = (
+                                            _uploaded_bp_save.iloc[0]
+                                            .to_dict())
+                                    summary["bivariate_poisson_shadow"] = (
+                                        compute_bivariate_poisson_shadow(
+                                            summary,
+                                            row={**_raw_bp_save, **row},
+                                            kickoff_time=row.get(
+                                                'kickoff_time')))
+                                except Exception as e:
+                                    summary["bivariate_poisson_shadow"] = {
+                                        'error': str(e)}
+                            bp_data = summary.get(
+                                'bivariate_poisson_shadow') or {}
+                            if bp_data and 'error' not in bp_data:
+                                for _col in BIVARIATE_POISSON_COLUMNS:
+                                    row[_col] = bp_data.get(_col)
                                 row['summary_json'] = summary_to_json(summary)
                             if not existing_hist.empty and 'match_uid' in existing_hist.columns:
                                 if row['match_uid'] in existing_hist['match_uid'].values:
