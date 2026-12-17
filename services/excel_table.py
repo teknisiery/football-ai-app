@@ -140,10 +140,42 @@ def _ou_direction(row: dict) -> str:
     return ""
 
 
+def _paper_truthy(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value == value and value != 0)
+    return _text(value).lower() in ("true", "1", "1.0", "yes", "ya")
+
+
+def _is_paper_ou(row: dict) -> bool:
+    return _paper_truthy(row.get("ou_paper_mode"))
+
+
+def _ou_bet_side(row: dict) -> str:
+    recommendation = _text(row.get("recommendation")).upper()
+    if recommendation in ("TARUHAN OVER", "OVER"):
+        return "OVER"
+    if recommendation in ("TARUHAN UNDER", "UNDER"):
+        return "UNDER"
+    return ""
+
+
+def _ou_paper_hypo(row: dict) -> float:
+    stake = _num(row.get("ou_paper_stake_hypothetical")) or 0.0
+    if stake > 0:
+        return stake
+    # Baris lama rusak: TARUHAN hipotetis 0 -> flat Rp100.000.
+    return 100000.0 if _ou_bet_side(row) else 0.0
+
+
 def _ou_state(row: dict) -> str:
-    """'active', 'no_bet', atau 'unknown' dari field tersimpan."""
+    """'active', 'paper', 'no_bet', atau 'unknown' dari field tersimpan."""
     recommendation = _text(row.get("recommendation")).upper()
     stake = _num(row.get("stake"))
+    if _is_paper_ou(row):
+        # Paper OU: TARUHAN stake nyata Rp0 bukan NO BET.
+        return "paper" if _ou_bet_side(row) else "no_bet"
     if recommendation == "NO BET" or stake == 0:
         return "no_bet"
     if stake is not None and stake > 0 and _ou_direction(row):
@@ -176,10 +208,7 @@ def _ah_side(row: dict) -> str:
 
 
 def _is_paper_ah(row: dict) -> bool:
-    value = row.get("ah_paper_mode")
-    if isinstance(value, bool):
-        return value
-    return _text(value).lower() in ("true", "1", "yes", "ya")
+    return _paper_truthy(row.get("ah_paper_mode"))
 
 
 def _ah_state(row: dict) -> str:
@@ -227,8 +256,29 @@ def _ou_result_profit(row: dict, settled: bool):
     if not settled:
         return "", None
     state = _ou_state(row)
+    if state == "paper":
+        # Profit nyata Rp0; hasil paper flat ditandai terpisah.
+        hypo = _ou_paper_hypo(row)
+        side = _ou_bet_side(row)
+        if hypo <= 0 or not side:
+            return "Paper OU", 0.0
+        prow = dict(row)
+        prow["stake"] = hypo
+        prow["prediction"] = side
+        line = _num(row.get("ou_model_line"))
+        if line is not None:
+            prow["current_ou"] = line
+        odds = _ou_odds(row, side)
+        if odds is not None:
+            prow["current_over_odds" if side == "OVER"
+                 else "current_under_odds"] = odds
+        paper_profit, result = ProfitCalculator.calculate(prow)
+        return (f"Paper OU {result} "
+                f"(hipotetis Rp{float(paper_profit):+,.0f})"), 0.0
     if state == "no_bet":
-        return _no_bet_result(ou_nobet(row)), 0.0
+        label = _no_bet_result(ou_nobet(row))
+        return (f"Paper OU {label}" if _is_paper_ou(row)
+                else label), 0.0
     if state != "active":
         return "", None
 
@@ -312,14 +362,17 @@ def _row_to_excel(row: dict, status: str) -> dict:
         tips_ou = ou_direction
         if ou_line is not None:
             tips_ou += f" {ou_line:.2f}"
-        if ou_state == "no_bet":
-            tips_ou = f"NO BET {tips_ou}"
+        if ou_state == "paper":
+            tips_ou = f"Paper OU {tips_ou}"
+        elif ou_state == "no_bet":
+            tips_ou = (f"Paper OU NO BET {tips_ou}"
+                       if _is_paper_ou(row) else f"NO BET {tips_ou}")
     elif ou_state == "no_bet":
-        tips_ou = "NO BET"
+        tips_ou = "Paper OU NO BET" if _is_paper_ou(row) else "NO BET"
     else:
         tips_ou = "-"
     stake_ou = _num(row.get("stake"))
-    if ou_state == "no_bet":
+    if ou_state in ("no_bet", "paper"):
         stake_ou = 0.0
     elif ou_state != "active":
         stake_ou = None

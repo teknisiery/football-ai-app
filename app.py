@@ -425,6 +425,151 @@ try:
 except Exception:  # modul lama saat redeploy sebagian: fallback lama
     paper_ah_hypothetical_stake = lambda row: 0.0
     paper_ou_hypothetical_stake = lambda row: 0.0
+
+
+# --- Paper OU/AH tampilan: helper lokal entrypoint (2026-12-17) ---
+# Fix 259dbde tidak tampil di History karena modul shadow_governance
+# lama tertahan partial redeploy: helper baru tidak ada sehingga
+# fallback 0 membuat TARUHAN tampil "Paper OU NO BET / Stake: -",
+# dan is_paper_* lama menolak pandas Series serta flag 1.0.
+# Helper di app.py ini tidak bergantung versi modul; keputusan,
+# threshold, stake nyata Rp0, dan data tersimpan tidak berubah.
+def _paper_flag(row, key):
+    if not hasattr(row, "get"):
+        return False
+    value = row.get(key)
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value == value and value != 0)
+    return str(value or "").strip().lower() in (
+        "true", "1", "1.0", "yes", "ya")
+
+
+def _paper_num(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number == number else None
+
+
+def _paper_ou_side(row):
+    if not hasattr(row, "get"):
+        return None
+    rec = str(row.get("recommendation") or "").strip().upper()
+    if rec in ("TARUHAN OVER", "OVER"):
+        return "OVER"
+    if rec in ("TARUHAN UNDER", "UNDER"):
+        return "UNDER"
+    return None
+
+
+def _is_paper_ou_local(row):
+    return _paper_flag(row, "ou_paper_mode")
+
+
+def _is_paper_ah_local(row):
+    return _paper_flag(row, "ah_paper_mode")
+
+
+def _paper_ou_hypo_local(row):
+    if not hasattr(row, "get"):
+        return 0.0
+    stake = _paper_num(row.get("ou_paper_stake_hypothetical")) or 0.0
+    if stake > 0:
+        return stake
+    # Baris lama rusak: TARUHAN tersimpan hipotetis 0 -> flat 100rb.
+    return 100000.0 if _paper_ou_side(row) else 0.0
+
+
+def _paper_ah_hypo_local(row):
+    if not hasattr(row, "get"):
+        return 0.0
+    stake = _paper_num(row.get("ah_paper_stake_hypothetical")) or 0.0
+    if stake > 0:
+        return stake
+    pred = str(row.get("prediction_ah") or "").strip().upper()
+    would_be = _paper_num(row.get("ah_stake_would_be")) or 0.0
+    return 100000.0 if pred in ("HOME", "AWAY") and would_be > 0 else 0.0
+
+
+def _paper_ou_profit_local(row, stake):
+    """Profit paper OU flat, garis kuarter exact; None bila tak cukup."""
+    side = _paper_ou_side(row)
+    home = _paper_num(row.get("home_goals"))
+    away = _paper_num(row.get("away_goals"))
+    line = _paper_num(row.get("ou_model_line"))
+    if line is None:
+        line = _paper_num(row.get("current_ou"))
+    odds = _paper_num(row.get("ou_selected_odds"))
+    if odds is None and side:
+        odds = _paper_num(row.get(
+            "current_over_odds" if side == "OVER"
+            else "current_under_odds"))
+    if side is None or None in (home, away, line, odds) or odds <= 1:
+        return None
+    total = home + away
+    frac = round((line % 1) * 4) / 4
+    if frac in (0.25, 0.75):
+        lines = [(line - 0.25, 0.5), (line + 0.25, 0.5)]
+    else:
+        lines = [(line, 1.0)]
+    profit = 0.0
+    for sub_line, weight in lines:
+        won = total > sub_line if side == "OVER" else total < sub_line
+        if total == sub_line:
+            continue
+        profit += (stake * weight * (odds - 1) if won
+                   else -stake * weight)
+    return profit
+
+
+def _evaluate_paper_ou_local(history_df, pending_df=None):
+    """Ringkasan ROI Paper OU History, bebas versi modul evaluator."""
+    seen = {}
+    for df in (pending_df, history_df):
+        if df is None:
+            continue
+        try:
+            records = df.to_dict("records")
+        except Exception:
+            continue
+        for row in records:
+            if _is_paper_ou_local(row):
+                key = str(row.get("match_uid") or id(row))
+                seen[key] = row
+    pending = settled = bets = 0
+    profit = modal = 0.0
+    for row in seen.values():
+        if (_paper_num(row.get("home_goals")) is None
+                or _paper_num(row.get("away_goals")) is None):
+            pending += 1
+            continue
+        settled += 1
+        stake = _paper_ou_hypo_local(row)
+        if stake <= 0 or _paper_ou_side(row) is None:
+            continue
+        paper_profit = _paper_ou_profit_local(row, stake)
+        if paper_profit is None:
+            continue
+        bets += 1
+        modal += stake
+        profit += paper_profit
+    return {
+        "pending_n": pending, "settled_n": settled,
+        "paper_bets": bets, "modal_hypothetical": modal,
+        "profit_paper": profit,
+        "roi_paper": profit / modal if modal else None,
+        "profit_real": 0.0,
+    }
+
+
+# Entrypoint menang atas modul lama untuk semua permukaan tampilan.
+is_paper_ou = _is_paper_ou_local
+is_paper_ah = _is_paper_ah_local
+paper_ou_hypothetical_stake = _paper_ou_hypo_local
+paper_ah_hypothetical_stake = _paper_ah_hypo_local
 try:
     from services.ah_v3_shadow import (
         AH_V3_COLUMNS,
@@ -2524,8 +2669,7 @@ def render_pending(session: SessionManager, storage: StorageProvider):
                     _odds_txt = (
                         f" @{_paper_odds:.2f}"
                         if _paper_odds and _paper_odds > 1 else "")
-                    _hypo = _safe_float(
-                        row.get('ah_paper_stake_hypothetical')) or 0.0
+                    _hypo = paper_ah_hypothetical_stake(row)
                     lines.append(
                         f"Paper AH ({_paper_side or 'NO BET'}{_line_txt}"
                         f"{_odds_txt} - stake nyata Rp0"
@@ -3857,9 +4001,14 @@ def render_excel_table(session: SessionManager, storage: StorageProvider):
         "ah_line", "ah_selected_odds", "stake_ah", "home_ht_goals",
         "away_ht_goals", "home_goals", "away_goals", "profit_ou",
         "profit_ah", "result_ou", "result_ah", "settlement_time",
-        "ou_no_bet_direction", "ah_model_side"]
+        "ou_no_bet_direction", "ah_model_side",
+        "ou_paper_mode", "ou_paper_stake_hypothetical",
+        "ou_paper_would_be_active", "ou_model_line",
+        "ou_selected_odds", "ah_paper_mode",
+        "ah_paper_stake_hypothetical", "ah_stake_would_be",
+        "ah_selected_odds", "ah_line"]
     table = _cached_by_data(
-        "excel_table_alias_v3",
+        "excel_table_paper_ou_v4",
         [(pending_df, _excel_cols), (history_df, _excel_cols)],
         lambda: build_excel_table_with_metadata(pending_df, history_df))
     if table.empty:
@@ -4095,13 +4244,15 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
     hari_ini = datetime.now().date()
 
     pc = ProfitCalculator()
-    if evaluate_paper_ou is not None:
+    # Evaluator lokal entrypoint: modul lama saat partial redeploy
+    # membaca TARUHAN sebagai bukan taruhan (ROI "-"/0 settle).
+    if True:
         try:
             _paper_ou_pending = storage.load_dataframe(
                 ResourceRegistry.PENDING)
         except Exception:
             _paper_ou_pending = pd.DataFrame()
-        _paper_ou_eval = evaluate_paper_ou(
+        _paper_ou_eval = _evaluate_paper_ou_local(
             raw, pending_df=_paper_ou_pending)
         if (_paper_ou_eval.get("settled_n")
                 or _paper_ou_eval.get("pending_n")):
@@ -4232,7 +4383,24 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
                     if _hypo > 0:
                         _prow = row.to_dict()
                         _prow['stake'] = _hypo
+                        # Samakan garis/odds/arah dengan ringkasan
+                        # paper: TARUHAN + odds terpilih, bukan
+                        # prediction/stake nyata 0 (NO BET palsu).
+                        _side = _paper_ou_side(_prow)
+                        if _side:
+                            _prow['prediction'] = _side
+                        _line = _safe_float(_prow.get('ou_model_line'))
+                        if _line is not None:
+                            _prow['current_ou'] = _line
+                        _sel = _safe_float(_prow.get('ou_selected_odds'))
+                        if _sel is not None and _side:
+                            _prow['current_over_odds' if _side == 'OVER'
+                                  else 'current_under_odds'] = _sel
                         _p_profit, _p_status = pc.calculate(_prow, 100000)
+                        _local_profit = _paper_ou_profit_local(
+                            _prow, _hypo)
+                        if _local_profit is not None:
+                            _p_profit = _local_profit
                         status = f"Paper OU {_p_status}"
                         profit_str = (
                             f"profit nyata Rp0 | profit paper "
@@ -4809,8 +4977,7 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                         f"Paper AH {top_pick} {display_line:+.2f}"
                         if top_pick and display_line is not None
                         else "Paper AH")
-                    _hypo = _safe_float(
-                        row.get('ah_paper_stake_hypothetical')) or 0.0
+                    _hypo = paper_ah_hypothetical_stake(row)
                     _odds = _safe_float(row.get('ah_selected_odds'))
                     _paper_profit = 0.0
                     _paper_result = ""
@@ -5364,9 +5531,29 @@ def render_history(session: SessionManager, storage: StorageProvider):
     _pc = ProfitCalculator()
     _statuses = []
     for _, _row in _hist_view.iterrows():
-        _status = _pc.calculate(_row.to_dict(), 100000)[1]
-        if _status == 'NO BET':
-            _status = format_no_bet_status(ou_nobet(_row.to_dict()))
+        _rd = _row.to_dict()
+        if is_paper_ou(_rd) and _paper_ou_side(_rd):
+            # TARUHAN paper stake nyata 0 bukan NO BET: nilai hasil
+            # paper flat-nya, profit nyata tetap Rp0.
+            _prow = dict(_rd)
+            _prow['stake'] = paper_ou_hypothetical_stake(_rd)
+            _prow['prediction'] = _paper_ou_side(_rd)
+            _line = _safe_float(_prow.get('ou_model_line'))
+            if _line is not None:
+                _prow['current_ou'] = _line
+            _sel = _safe_float(_prow.get('ou_selected_odds'))
+            if _sel is not None:
+                _prow['current_over_odds'
+                      if _paper_ou_side(_rd) == 'OVER'
+                      else 'current_under_odds'] = _sel
+            _status = f"Paper OU {_pc.calculate(_prow, 100000)[1]}"
+        elif is_paper_ou(_rd):
+            _status = (f"Paper OU "
+                       f"{format_no_bet_status(ou_nobet(_rd))}")
+        else:
+            _status = _pc.calculate(_rd, 100000)[1]
+            if _status == 'NO BET':
+                _status = format_no_bet_status(ou_nobet(_rd))
         _statuses.append(_status)
     _hist_view['status_ou'] = _statuses
     _hist_view = _hist_view.rename(columns={

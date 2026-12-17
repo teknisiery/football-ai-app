@@ -323,13 +323,26 @@ def apply_paper_ah_to_summary(summary, now=None):
     return summary
 
 
-def is_paper_ah(row) -> bool:
-    if not isinstance(row, dict):
-        return False
-    value = row.get("ah_paper_mode")
+def _paper_truthy(value) -> bool:
+    """Flag paper tersimpan: bool/1/1.0/'1.0'/'true' semua sah.
+
+    History CSV campuran bool+float membuat pandas membaca kolom
+    ou_paper_mode sebagai 1.0; cek string lama menolaknya sehingga
+    baris TARUHAN tampil NO BET. NaN/None/0 tetap False.
+    """
     if isinstance(value, bool):
         return value
-    return str(value or "").strip().lower() in ("true", "1", "yes", "ya")
+    if isinstance(value, (int, float)):
+        return bool(value == value and value != 0)
+    return str(value or "").strip().lower() in (
+        "true", "1", "1.0", "yes", "ya")
+
+
+def is_paper_ah(row) -> bool:
+    # Terima dict maupun pandas Series (punya .get).
+    if not hasattr(row, "get"):
+        return False
+    return _paper_truthy(row.get("ah_paper_mode"))
 
 
 def apply_paper_ou_to_summary(summary, now=None):
@@ -362,12 +375,10 @@ def apply_paper_ou_to_summary(summary, now=None):
 
 
 def is_paper_ou(row) -> bool:
-    if not isinstance(row, dict):
+    # Terima dict maupun pandas Series (punya .get).
+    if not hasattr(row, "get"):
         return False
-    value = row.get("ou_paper_mode")
-    if isinstance(value, bool):
-        return value
-    return str(value or "").strip().lower() in ("true", "1", "yes", "ya")
+    return _paper_truthy(row.get("ou_paper_mode"))
 
 
 def _shrink(probability):
