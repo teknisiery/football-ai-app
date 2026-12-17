@@ -663,6 +663,17 @@ except Exception as _exc:  # redeploy sebagian/modul rusak: shadow belum tersedi
     compute_home_factor_shadow = None
     evaluate_home_factor_shadow = None
 try:
+    from services.shin_1x2_shadow import (
+        SHIN_1X2_COLUMNS,
+        compute_shin_1x2_shadow,
+        evaluate_shin_1x2_shadow,
+    )
+except Exception as _exc:  # redeploy sebagian/modul rusak: shadow belum tersedia
+    _record_local_import_error('services.shin_1x2_shadow', _exc)
+    SHIN_1X2_COLUMNS = []
+    compute_shin_1x2_shadow = None
+    evaluate_shin_1x2_shadow = None
+try:
     from services.conf_segment_forward import (
         evaluate_conf_segment_forward,
     )
@@ -2053,6 +2064,22 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
             summary["home_factor_shadow"] = {'error': str(e)}
     else:
         summary["home_factor_shadow"] = None
+    # Shadow fair 1X2 Shin (Ery 2026-12-17): pencatatan saja,
+    # Paper Rp0, keputusan/stake/threshold/gate tidak berubah.
+    if compute_shin_1x2_shadow is not None:
+        try:
+            _uploaded_shin = getattr(session, "uploaded_df", None)
+            _raw_shin = {}
+            if _uploaded_shin is not None and not _uploaded_shin.empty:
+                _raw_shin = _uploaded_shin.iloc[0].to_dict()
+            summary["shin_1x2_shadow"] = (
+                compute_shin_1x2_shadow(
+                    summary, row={**_raw_shin, **df.to_dict()},
+                    kickoff_time=df.get("kickoff_time")))
+        except Exception as e:
+            summary["shin_1x2_shadow"] = {'error': str(e)}
+    else:
+        summary["shin_1x2_shadow"] = None
     # Paper OU sementara (Ery 2026-12-15): stake nyata OU Rp0 seperti
     # Paper AH; rekomendasi/EV/probabilitas/closing tetap dicatat.
     # Diterapkan sesudah semua shadow agar definisi beku shadow yang
@@ -7130,6 +7157,67 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "selisih Brier CS/AH. Shadow tidak mengubah "
                         "keputusan, stake, threshold, atau gate "
                         "produksi; Paper Rp0.")
+        st.markdown("**Shadow Fair 1X2 Shin (prospektif)**")
+        if evaluate_shin_1x2_shadow is None:
+            st.info("Modul shadow fair 1X2 Shin belum tersedia pada "
+                    "deploy ini. Keputusan produksi tidak berubah.")
+        else:
+            _shin_cols = lambda df: [c for c in df.columns
+                                     if str(c).startswith(
+                                         ("shin1x2_", "match_uid",
+                                          "home_goals", "away_goals",
+                                          "home_team", "away_team"))]
+            try:
+                _shin = _cached_by_data(
+                    "shin_1x2_eval_v1",
+                    [(hist, _shin_cols(hist)),
+                     (pending_cc, _shin_cols(pending_cc)),
+                     (dataset_cc, _shin_cols(dataset_cc))],
+                    lambda: evaluate_shin_1x2_shadow(
+                        hist, pending_df=pending_cc,
+                        dataset_df=dataset_cc))
+            except Exception as e:
+                _shin = None
+                st.info(f"Evaluator shadow fair 1X2 Shin belum dapat "
+                        f"dihitung ({e}).")
+            if _shin is not None:
+                if not _shin.get("total_snapshot_n"):
+                    st.info("Belum ada snapshot shadow fair 1X2 Shin. "
+                            "Snapshot mulai tersimpan pada Save "
+                            "Pending berikutnya; target 1300 complete "
+                            "prospektif settle, stake nyata Rp0.")
+                else:
+                    _learning_dl_df = pd.DataFrame([{
+                        "Pending": _shin.get("pending_n"),
+                        "Complete settle": _shin.get("settled_n"),
+                        "Target": _shin.get("target_n"),
+                        "Brier Shin": _shin.get("brier"),
+                        "Brier proporsional": _shin.get("brier_prop"),
+                        "Selisih Brier (utama)": _shin.get(
+                            "brier_diff_shin_minus_prop"),
+                        "Logloss Shin": _shin.get("logloss"),
+                        "Logloss proporsional": _shin.get(
+                            "logloss_prop"),
+                        "Selisih logloss": _shin.get(
+                            "logloss_diff_shin_minus_prop"),
+                        "Progres": _shin.get("sample_progress"),
+                    }])
+                    st.dataframe(_learning_dl_df, hide_index=True)
+                    render_learning_csv_download(
+                        "⬇️ Unduh CSV shadow fair 1X2 Shin",
+                        _learning_dl_df,
+                        "learning-shin-1x2.csv",
+                        "dl_learning_shin_1x2")
+                    st.caption(
+                        f"Snapshot complete {_shin.get('complete_n', 0)}, "
+                        f"incomplete {_shin.get('incomplete_n', 0)}, "
+                        f"after_kickoff "
+                        f"{_shin.get('after_kickoff_n', 0)}. Metrik "
+                        "utama selisih Brier 1X2 Shin-proporsional "
+                        "(negatif = Shin lebih baik); sekunder "
+                        "selisih logloss. Shadow tidak mengubah "
+                        "keputusan, stake, threshold, atau gate "
+                        "produksi; Paper Rp0.")
         # Lazy: evaluator berat hanya dihitung bila dibuka, agar tab
         # Learning tidak membebani memori/cold start (Oh no 2026-12-13).
     if st.checkbox("Tampilkan Evaluator Forward Conf Segmen",
@@ -8353,6 +8441,33 @@ def main():
                             if hf_data and 'error' not in hf_data:
                                 for _col in HOME_FACTOR_COLUMNS:
                                     row[_col] = hf_data.get(_col)
+                                row['summary_json'] = summary_to_json(summary)
+                            # Snapshot fair 1X2 Shin dibekukan ulang
+                            # tepat Save Pending; Paper Rp0.
+                            if compute_shin_1x2_shadow is not None:
+                                try:
+                                    _raw_shin_save = {}
+                                    _uploaded_shin_save = getattr(
+                                        session, "uploaded_df", None)
+                                    if (_uploaded_shin_save is not None
+                                            and not _uploaded_shin_save.empty):
+                                        _raw_shin_save = (
+                                            _uploaded_shin_save.iloc[0]
+                                            .to_dict())
+                                    summary["shin_1x2_shadow"] = (
+                                        compute_shin_1x2_shadow(
+                                            summary,
+                                            row={**_raw_shin_save, **row},
+                                            kickoff_time=row.get(
+                                                'kickoff_time')))
+                                except Exception as e:
+                                    summary["shin_1x2_shadow"] = {
+                                        'error': str(e)}
+                            shin_data = summary.get(
+                                'shin_1x2_shadow') or {}
+                            if shin_data and 'error' not in shin_data:
+                                for _col in SHIN_1X2_COLUMNS:
+                                    row[_col] = shin_data.get(_col)
                                 row['summary_json'] = summary_to_json(summary)
                             if not existing_hist.empty and 'match_uid' in existing_hist.columns:
                                 if row['match_uid'] in existing_hist['match_uid'].values:
