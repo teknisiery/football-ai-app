@@ -10,6 +10,12 @@ fraksional berpasangan blend - pasar (positif = blend lebih
 buruk, negatif = blend lebih baik) pada snapshot complete prospektif
 settle; gerbang sekunder ROI flat >0 dan CLV disesuaikan garis >0;
 target n>=1300 complete settle.
+
+Hipotesis primer (Ery 2026-12-17): shadow ini satu-satunya primer,
+alpha 0,05 satu sisi pada selisih Brier OU blend-pasar; shadow lain
+eksploratori FDR. Gerbang n>=1300 + ROI flat + CLV tetap. Evaluator
+prospektif hanya menghitung kickoff > trained_through meta dan
+snapshot/prediction_time < kickoff.
 """
 from __future__ import annotations
 
@@ -306,7 +312,15 @@ def evaluate_xgb_shrink_anchor_shadow(history_df, pending_df=None,
             records[uid] = {"row": row, "pending_source":
                             old.get("pending_source", False)
                             or kind == "pending"}
+    try:
+        _meta = json.load(open(os.path.join(
+            _HERE, "xgb_shrink_anchor_meta.json")))
+    except Exception:
+        _meta = {}
+    trained_through = _parse_time(
+        _meta.get("trained_through_utc") or _meta.get("train_kickoff_max"))
     counts = {"complete": 0, "incomplete": 0, "after_kickoff": 0}
+    excluded_provenance = 0
     pending, settled = [], []
     for record in records.values():
         row = record["row"]
@@ -314,6 +328,17 @@ def evaluate_xgb_shrink_anchor_shadow(history_df, pending_df=None,
         if status in counts:
             counts[status] += 1
         if status != "complete":
+            continue
+        # Validator provenance prospektif: kickoff wajib sesudah
+        # trained_through model beku dan snapshot sebelum kickoff.
+        _kick = _parse_time(row.get("xsa_kickoff_utc")
+                            or row.get("kickoff_time"))
+        _snap = _parse_time(row.get("xsa_snapshot_at_utc")
+                            or row.get("prediction_time_utc")
+                            or row.get("prediction_time"))
+        if (trained_through is None or _kick is None or _snap is None
+                or not (_kick > trained_through and _snap < _kick)):
+            excluded_provenance += 1
             continue
         entry = {
             "match": f"{row.get('home_team')} vs {row.get('away_team')}",
@@ -359,6 +384,20 @@ def evaluate_xgb_shrink_anchor_shadow(history_df, pending_df=None,
     b_blend, b_market, b_model = brier("p_blend"), brier("p_market"), \
         brier("p_model")
     diff = (b_blend - b_market) if None not in (b_market, b_blend) else None
+    _diffs = [(e["p_blend"] - e["y_frac"]) ** 2
+              - (e["p_market"] - e["y_frac"]) ** 2
+              for e in settled
+              if e.get("p_blend") is not None
+              and e.get("p_market") is not None]
+    if len(_diffs) >= 2:
+        _sd = statistics.stdev(_diffs)
+        _se = _sd / math.sqrt(len(_diffs)) if _sd > 0 else None
+        # H1 primer: selisih Brier < 0, alpha 0,05 satu sisi (normal).
+        primary_p = (0.5 * (1 + math.erf(
+            (sum(_diffs) / len(_diffs)) / _se / math.sqrt(2)))
+            if _se else None)
+    else:
+        primary_p = None
     clvs = [e["clv_adj"] for e in bets if e.get("clv_adj") is not None]
     clv_mean = sum(clvs) / len(clvs) if clvs else None
     return {
@@ -367,6 +406,9 @@ def evaluate_xgb_shrink_anchor_shadow(history_df, pending_df=None,
         "complete_n": counts["complete"],
         "incomplete_n": counts["incomplete"],
         "after_kickoff_n": counts["after_kickoff"],
+        "excluded_provenance_n": excluded_provenance,
+        "trained_through_utc": _iso(trained_through),
+        "primary_alpha": 0.05, "primary_p_one_sided": primary_p,
         "pending_n": len(pending), "settled_n": n,
         "target_n": TARGET_N, "sample_progress": f"{n}/{TARGET_N}",
         "sample_gate_met": n >= TARGET_N,
@@ -380,6 +422,8 @@ def evaluate_xgb_shrink_anchor_shadow(history_df, pending_df=None,
         "gates": {
             "n>=1300_complete_settle": n >= TARGET_N,
             "brier_beats_market": bool(diff is not None and diff < 0),
+            "primary_brier_alpha05_one_sided": bool(
+                primary_p is not None and primary_p < 0.05),
             "roi_flat_positive": bool(roi is not None and roi > 0),
             "clv_adj_positive": bool(clv_mean is not None and clv_mean > 0),
         },

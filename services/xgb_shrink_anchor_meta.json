@@ -121,5 +121,8 @@
     "colsample_bytree": 0.7,
     "min_child_weight": 10,
     "random_state": 7
-  }
+  },
+  "trained_through_utc": "2026-12-14T20:15:00Z",
+  "n_train": 2101,
+  "frozen": true
 }

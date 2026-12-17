@@ -168,8 +168,53 @@ SHADOW_REGISTRY = [
      "hypotheses": 1},
 ]
 TOTAL_HYPOTHESES = sum(r["hypotheses"] for r in SHADOW_REGISTRY)
+# Hipotesis primer + eksploratori (Ery 2026-12-17, kritik eksternal
+# terverifikasi): satu primer xgb_shrink_anchor80 Brier OU alpha 0,05
+# satu sisi; sisanya eksploratori FDR (Benjamini-Hochberg q=0,05),
+# bukan Holm keluarga yang sangat konservatif untuk varian berkorelasi.
+# Gerbang promosi tidak dilonggarkan: n>=1300 complete prospektif
+# settle + Brier mengalahkan pasar + ROI flat positif + CLV bersih
+# positif tetap wajib untuk primer.
+PRIMARY_SHADOW = "xgb_shrink_anchor80"
+PRIMARY_ALPHA = 0.05
+EXPLORATORY_FDR_Q = 0.05
 for _row in SHADOW_REGISTRY:
     _row["holm_alpha_family"] = 0.05 / TOTAL_HYPOTHESES
+    if _row["shadow"] == PRIMARY_SHADOW:
+        _row.update({
+            "role": "primer", "alpha": PRIMARY_ALPHA,
+            "test": "satu sisi Brier OU blend-pasar < 0",
+            "multiplicity": "primer alpha 0,05 satu sisi",
+        })
+    else:
+        _row.update({
+            "role": "eksploratori", "alpha": None,
+            "test": "eksploratori",
+            "multiplicity": "FDR Benjamini-Hochberg q=0,05",
+        })
+
+
+def benjamini_hochberg(pvalues, q=EXPLORATORY_FDR_Q):
+    """BH-FDR: daftar dict p/adjusted/reject urutan input dipertahankan."""
+    vals = []
+    for p in pvalues:
+        try:
+            v = float(p)
+        except (TypeError, ValueError):
+            v = None
+        vals.append(v if v is not None and 0.0 <= v <= 1.0 else None)
+    ranked = sorted((v, i) for i, v in enumerate(vals) if v is not None)
+    m = len(ranked)
+    adjusted = [None] * len(vals)
+    running = 1.0
+    for rank in range(m, 0, -1):
+        v, i = ranked[rank - 1]
+        running = min(running, v * m / rank)
+        adjusted[i] = min(1.0, running)
+    return [{"p": vals[i], "p_adjusted_fdr": adjusted[i],
+             "reject_fdr": bool(adjusted[i] is not None
+                                and adjusted[i] <= q)}
+            for i in range(len(vals))]
 
 SCHEMA_MIGRATION_DESIGN = {
     "status": "dual_write_design_no_cutover",

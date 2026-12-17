@@ -686,6 +686,22 @@ except Exception as _exc:  # redeploy sebagian/modul rusak: shadow belum tersedi
     compute_bivariate_poisson_shadow = None
     evaluate_bivariate_poisson_shadow = None
 try:
+    from services.model_provenance import (
+        MODEL_PROVENANCE_COLUMNS, build_model_meta,
+        load_model_provenance, retrain_blocked,
+        stamp_prediction_provenance, write_model_meta,
+    )
+except Exception as _exc:  # redeploy sebagian: validator belum tersedia
+    _record_local_import_error('services.model_provenance', _exc)
+    MODEL_PROVENANCE_COLUMNS = [
+        "model_sha256", "model_trained_through_utc", "model_n_train",
+        "model_provenance_status", "model_provenance_version"]
+    build_model_meta = None
+    load_model_provenance = None
+    retrain_blocked = lambda provenance: False
+    stamp_prediction_provenance = None
+    write_model_meta = None
+try:
     from services.conf_segment_forward import (
         evaluate_conf_segment_forward,
     )
@@ -1063,6 +1079,7 @@ class Predictor:
             self._platt_intercept = None
         self.league_profile = league_profile
         self.btts_available = self.model_btts is not None
+        self.model_provenance = bundle.get('model_provenance') or {}
 
     def _calibrate_prob(self, p: float) -> float:
         """Terapkan kalibrator OU ke probabilitas mentah (P1-2)."""
@@ -1914,6 +1931,13 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
         "shadow_prediction": shadow_result,
         "market_anchor_shadow": market_anchor_result,
     }
+    # Provenance model produksi: hash + trained_through dicap ke
+    # summary agar Save Pending menyimpannya per prediksi.
+    _mp = getattr(predictor, "model_provenance", None) or {}
+    summary["model_sha256"] = _mp.get("model_sha256")
+    summary["model_trained_through_utc"] = _mp.get("trained_through_utc")
+    summary["model_n_train"] = _mp.get("n_train")
+    summary["model_provenance_status"] = _mp.get("status", "invalid")
     # Kalibrasi confidence shadow AH/OU terpisah. Dihitung dari
     # keputusan yang sudah final; tidak mengubah rekomendasi/stake.
     if compute_confidence_calibration_shadow is not None:
@@ -3659,6 +3683,8 @@ def build_learning_zip_tables(storage, session_tables=None):
                     "Gerbang sekunder": r["secondary_gates"],
                     "Sampel minimum": r["min_sample"],
                     "Hipotesis": r["hypotheses"],
+                    "Peran": r.get("role", "eksploratori"),
+                    "Multiplisitas": r.get("multiplicity", ""),
                     "Holm alpha keluarga": r["holm_alpha_family"],
                 } for r in SHADOW_REGISTRY]))
     except Exception:
@@ -5882,7 +5908,22 @@ def render_learning(session: SessionManager, storage: StorageProvider):
     if not _history_exists:
         st.warning("History kosong.")
 
+    _model_prov = (load_model_provenance(BASE_DIR)
+                   if load_model_provenance is not None else None)
+    if _model_prov is not None and _model_prov.get("status") != "valid":
+        st.warning(
+            "Provenance model belum valid ("
+            + ", ".join(_model_prov.get("errors") or [])
+            + "); prediksi baru dicap invalid dan tidak masuk "
+            "evaluator prospektif sampai model dilatih ulang "
+            "dengan meta sah.")
     if st.button("🚀 Latih Ulang Model"):
+        if retrain_blocked(_model_prov):
+            st.error(
+                "Model dibekukan selama jendela uji prospektif "
+                "(meta valid + frozen); latih ulang ditolak agar "
+                "trained_through tidak bergeser.")
+            st.stop()
         with st.spinner("Melatih..."):
             from xgboost import XGBRegressor, XGBClassifier
             from sklearn.calibration import CalibratedClassifierCV
@@ -5958,6 +5999,18 @@ def render_learning(session: SessionManager, storage: StorageProvider):
             }
             app_storage = LocalStorageProvider()
             app_storage.save_pickle(ResourceRegistry.MODEL, bundle)
+            # Meta provenance wajib: hash file model final,
+            # trained_through = kickoff maksimum data latih, n_train.
+            if build_model_meta is not None and write_model_meta is not None:
+                _kick_col = next((c for c in (
+                    "kickoff_time", "kickoff_utc", "match_date")
+                    if c in hist.columns), None)
+                _trained_through = (
+                    hist[_kick_col].max() if _kick_col else None)
+                _meta = build_model_meta(
+                    BASE_DIR / "model.pkl", _trained_through,
+                    len(hist), frozen=True)
+                write_model_meta(BASE_DIR, _meta)
             st.cache_resource.clear()
             st.cache_data.clear()
             if "evaluate_model_cache" in st.session_state: del st.session_state["evaluate_model_cache"]
@@ -6160,8 +6213,10 @@ def render_learning(session: SessionManager, storage: StorageProvider):
             "Metrik utama semua shadow: selisih Brier fraksional "
             "berpasangan vs pasar (shadow - pasar; positif = shadow "
             "lebih buruk, negatif = shadow lebih baik). Gerbang sekunder wajib ROI stake flat dan "
-            "CLV disesuaikan garis. Promosi hanya setelah sampel "
-            "minimum dan koreksi Holm keluarga shadow.")
+            "CLV disesuaikan garis. Satu hipotesis primer "
+            "xgb_shrink_anchor80 alpha 0,05 satu sisi Brier OU; "
+            "sisanya eksploratori FDR q=0,05. Promosi primer hanya "
+            "setelah n>=1300 + Brier + ROI flat + CLV lolos.")
         if SHADOW_REGISTRY:
             _learning_dl_df = pd.DataFrame([{
                 "Shadow": r["shadow"],
@@ -6170,6 +6225,8 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                 "Gerbang sekunder": r["secondary_gates"],
                 "Sampel minimum": r["min_sample"],
                 "Hipotesis": r["hypotheses"],
+                "Peran": r.get("role", "eksploratori"),
+                "Multiplisitas": r.get("multiplicity", ""),
                 "Holm alpha keluarga": r["holm_alpha_family"],
             } for r in SHADOW_REGISTRY])
             st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
@@ -6927,7 +6984,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                  "kickoff", "home_team", "away_team"))]
             try:
                 xsa_eval = _cached_by_data(
-                    "xgb_shrink_anchor_eval_v1",
+                    "xgb_shrink_anchor_eval_v2_primary_provenance",
                     [(hist, _xsa_cols(hist)),
                      (pending_cc, _xsa_cols(pending_cc)),
                      (dataset_cc, _xsa_cols(dataset_cc))],
@@ -6966,6 +7023,10 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "CLV adj n": xsa_eval.get("clv_adj_n"),
                         "CLV adj rata-rata": (
                             f"{_x_clv:+.2%}" if _x_clv is not None else "-"),
+                        "p primer satu sisi": xsa_eval.get(
+                            "primary_p_one_sided"),
+                        "Excluded provenance": xsa_eval.get(
+                            "excluded_provenance_n"),
                         "Progres": xsa_eval.get("sample_progress"),
                     }])
                     st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
@@ -7617,7 +7678,12 @@ def main():
                 league_profile = db_storage.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
             except:
                 league_profile = pd.DataFrame()
-            return Predictor(bundle, league_profile=league_profile)
+            _predictor = Predictor(
+                bundle, league_profile=league_profile)
+            if load_model_provenance is not None:
+                _predictor.model_provenance = load_model_provenance(
+                    BASE_DIR)
+            return _predictor
         return None
 
     predictor = get_predictor()
@@ -8624,6 +8690,24 @@ def main():
                                 for _col in BIVARIATE_POISSON_COLUMNS:
                                     row[_col] = bp_data.get(_col)
                                 row['summary_json'] = summary_to_json(summary)
+                            # Cap provenance model per prediksi:
+                            # hash + trained_through wajib tersimpan.
+                            if stamp_prediction_provenance is not None:
+                                stamp_prediction_provenance(
+                                    row, {
+                                        "model_sha256": summary.get(
+                                            "model_sha256"),
+                                        "trained_through_utc": summary.get(
+                                            "model_trained_through_utc"),
+                                        "n_train": summary.get(
+                                            "model_n_train"),
+                                        "status": summary.get(
+                                            "model_provenance_status",
+                                            "invalid")})
+                            else:
+                                for _col in MODEL_PROVENANCE_COLUMNS:
+                                    row.setdefault(_col, summary.get(_col))
+                                row["model_provenance_status"] = "invalid"
                             if not existing_hist.empty and 'match_uid' in existing_hist.columns:
                                 if row['match_uid'] in existing_hist['match_uid'].values:
                                     st.warning("Pertandingan ini sudah ada di History.")
