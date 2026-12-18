@@ -243,13 +243,6 @@ except Exception as _exc:  # KeyError redeploy sebagian, dll.
     _record_local_import_error('services.pending_service', _exc, critical=True)
     PendingService = _UnavailableLocal('services.pending_service.PendingService')
 try:
-    from services.bulk_settlement import (
-        build_bulk_template, plan_bulk_settlement)
-except Exception as _exc:  # redeploy sebagian: bulk belum tersedia
-    _record_local_import_error('services.bulk_settlement', _exc)
-    build_bulk_template = None
-    plan_bulk_settlement = None
-try:
     from services.score_correction import (
         correct_settled_score, closing_defaults, format_correction_success)
 except Exception as _exc:  # redeploy sebagian: fitur koreksi belum tersedia
@@ -488,7 +481,7 @@ _REGISTRY_FALLBACK_LOCAL = [
      "200 kandidat settle (lihat pertama 100)", 1),
     ("xgb_shrink_anchor80", "2026-12-15",
      "paired_fractional_brier_diff_vs_market",
-     "ROI flat + CLV disesuaikan garis",
+     "ROI flat + CLV disesuaikan garis; panel e-process pemantauan primer e>=20 alpha 0,05 batch frac_quarter_v2 (bukan gerbang promosi)",
      "1300 complete prospektif OU settle", 1),
     ("anchor_reverse_line_weight", "2026-12-16",
      "paired_fractional_brier_diff_vs_market",
@@ -892,6 +885,17 @@ except Exception as _exc:  # redeploy sebagian/modul rusak: shadow belum tersedi
     XGB_SHRINK_ANCHOR_COLUMNS = []
     compute_xgb_shrink_anchor_shadow = None
     evaluate_xgb_shrink_anchor_shadow = None
+try:
+    from services.eprocess_panel import (
+        EPROCESS_COLUMNS,
+        compute_eprocess_snapshot,
+        evaluate_eprocess_panel,
+    )
+except Exception as _exc:  # redeploy sebagian/modul rusak: panel belum tersedia
+    _record_local_import_error('services.eprocess_panel', _exc)
+    EPROCESS_COLUMNS = []
+    compute_eprocess_snapshot = None
+    evaluate_eprocess_panel = None
 try:
     from services.anchor_variants_shadow import (
         ANCHOR_VARIANTS_COLUMNS,
@@ -2804,87 +2808,6 @@ def build_segment_snapshot(row, ah_wpl, ou_wpl, score_probs=None,
     return snapshot
 
 
-def render_bulk_settlement(session, storage, pending_df):
-    """Bulk settlement satu CSV di atas kartu Pending.
-
-    Template berisi match_uid semua Pending; operator mengisi skor
-    HT/FT + closing match yang sudah selesai lalu mengunggah lagi.
-    Pratinjau memvalidasi per match_uid sebelum simpan, dan
-    penyimpanan menegakkan anti-duplikat ulang dari storage segar
-    dengan satu kali simpan per file. Kegagalan fitur ini tidak
-    boleh memblokir kartu Pending/Save Score satu-satu.
-    """
-    result = st.session_state.pop('bulk_settlement_result', None)
-    if result:
-        st.success(result)
-    if build_bulk_template is None or plan_bulk_settlement is None:
-        st.warning(
-            "Bulk settlement belum tersedia pada versi aplikasi ini; "
-            "Save Score satu-satu tetap bisa dipakai.")
-        return
-    with st.expander(
-            "⚡ Bulk Settlement (satu CSV, banyak match)", expanded=False):
-        st.caption(
-            "Unduh template, isi skor HT/FT dan closing odds match "
-            "yang sudah selesai (baris kosong dilewati), lalu unggah "
-            "kembali. Kunci pencocokan match_uid; match yang sudah "
-            "ada di History tidak akan diduplikat. Closing kosong = "
-            "tidak ada data, jangan isi dari odds upload.")
-        try:
-            template_csv = build_bulk_template(pending_df).to_csv(
-                index=False).encode('utf-8')
-        except Exception as exc:
-            st.warning(f"Template bulk settlement gagal dibuat: {exc}")
-            return
-        st.download_button(
-            "⬇️ Unduh template bulk settlement (CSV)",
-            data=template_csv,
-            file_name="bulk_settlement_template.csv",
-            mime="text/csv",
-            key="bulk_settlement_template_download")
-        uploaded = st.file_uploader(
-            "Unggah CSV bulk settlement terisi",
-            type=["csv"], key="bulk_settlement_upload")
-        if uploaded is None:
-            return
-        try:
-            upload_df = pd.read_csv(
-                uploaded, dtype=str, keep_default_na=False)
-        except Exception as exc:
-            st.error(f"CSV bulk settlement tidak terbaca: {exc}")
-            return
-        try:
-            history_df = storage.load_dataframe(ResourceRegistry.HISTORY)
-        except Exception:
-            history_df = pd.DataFrame()
-        plan = plan_bulk_settlement(upload_df, pending_df, history_df)
-        counts = plan['counts']
-        st.caption(
-            "Pratinjau: " + ", ".join(
-                f"{status} {count}"
-                for status, count in sorted(counts.items()))
-            + ". Hanya baris SIAP yang disimpan.")
-        if not plan['preview'].empty:
-            st.dataframe(plan['preview'], use_container_width=True)
-        ready = len(plan['entries'])
-        if ready and st.button(
-                f"💾 Simpan bulk settlement ({ready} match)",
-                key="bulk_settlement_save"):
-            try:
-                outcome = PendingService.process_bulk_settlement(
-                    plan['entries'], storage, session)
-            except Exception as exc:
-                st.error(f"Bulk settlement gagal disimpan: {exc}")
-                return
-            st.session_state['bulk_settlement_result'] = (
-                "Bulk settlement selesai: "
-                f"{len(outcome.get('settled', []))} match masuk History, "
-                f"{len(outcome.get('already_history', []))} sudah ada di "
-                "History (dilewati), "
-                f"{len(outcome.get('not_pending', []))} tidak di Pending, "
-                f"{len(outcome.get('duplicate', []))} duplikat di file.")
-            st.rerun()
-
 def render_pending(session: SessionManager, storage: StorageProvider, predictor=None):
     st.subheader("📋 Pending Manager")
     st.caption(
@@ -2893,12 +2816,6 @@ def render_pending(session: SessionManager, storage: StorageProvider, predictor=
     db = DatabaseManager(storage)
     df = db.load_pending()
     if df.empty: st.info("Belum ada data."); return
-    try:
-        render_bulk_settlement(session, storage, df)
-    except Exception as _bulk_exc:
-        st.warning(
-            "Bulk settlement tidak tampil; Save Score satu-satu "
-            f"tetap bisa dipakai. ({_bulk_exc})")
 
     # Rekor W/P/L history per segmen spesifik (AH sisi+garis,
     # OU arah+garis), hasil setengah dihitung setengah.
@@ -7396,6 +7313,82 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "CLV disesuaikan garis >0 pada n>=1300 complete "
                         "prospektif settle. Shadow tidak mengubah "
                         "keputusan, stake, atau threshold produksi.")
+        # Panel e-process hipotesis primer anchor80: pemantauan
+        # anytime-valid batch frac_quarter_v2, e mulai 1 sejak
+        # dipasang, ambang e>=20 alpha 0,05. Bukan gerbang promosi.
+        st.markdown("**Panel E-Process Primer Anchor80 (pemantauan)**")
+        if evaluate_eprocess_panel is None:
+            st.info(
+                "Modul panel e-process belum tersedia pada deploy "
+                "ini. Keputusan OU produksi tidak berubah.")
+        else:
+            _ep_cols = lambda df: [c for c in df.columns if str(c).startswith(
+                ("ep_", "match_uid", "home_goals", "away_goals",
+                 "home_team", "away_team"))]
+            try:
+                ep_eval = _cached_by_data(
+                    "eprocess_panel_eval_v1",
+                    [(hist, _ep_cols(hist)),
+                     (pending_cc, _ep_cols(pending_cc)),
+                     (dataset_cc, _ep_cols(dataset_cc))],
+                    lambda: evaluate_eprocess_panel(
+                        hist, pending_df=pending_cc,
+                        dataset_df=dataset_cc))
+            except Exception as e:
+                ep_eval = None
+                st.info(
+                    "Panel e-process belum dapat dihitung pada "
+                    f"deploy ini ({e}). Keputusan OU produksi "
+                    "tidak berubah.")
+            if ep_eval is not None:
+                _learning_dl_df = pd.DataFrame([{
+                    "e sekarang": ep_eval.get("e_value"),
+                    "e puncak": ep_eval.get("e_peak"),
+                    "Ambang alpha 0,05": ep_eval.get("threshold"),
+                    "Tembus ambang": ep_eval.get("crossed_threshold"),
+                    "Settle batch baru": ep_eval.get("settled_n"),
+                    "Pending batch baru": ep_eval.get("pending_n"),
+                    "Selisih Brier blend-pasar batch": ep_eval.get(
+                        "brier_diff_blend_minus_market"),
+                    "lambda terakhir": ep_eval.get("lambda_last"),
+                }])
+                st.dataframe(style_outcome_table(_learning_dl_df),
+                             hide_index=True)
+                render_learning_csv_download(
+                    "⬇️ Unduh CSV panel e-process", _learning_dl_df,
+                    "learning-eprocess-anchor80.csv",
+                    "dl_learning_eprocess")
+                _ep_settled = ep_eval.get("settled_matches") or []
+                if _ep_settled:
+                    _ep_df = pd.DataFrame([{
+                        "Kickoff UTC": e.get("kickoff_utc"),
+                        "Match": e.get("match"), "FT": e.get("ft"),
+                        "Garis": e.get("line"), "Sisi": e.get("side"),
+                        "Keputusan shadow": e.get("decision"),
+                        "Hasil": e.get("hasil"),
+                        "y fraksi Over": e.get("y_frac"),
+                        "p blend Over": e.get("q_blend_over"),
+                        "p pasar Over": e.get("m_market_over"),
+                        "g": e.get("g"), "lambda": e.get("lambda_t"),
+                        "e kumulatif": e.get("e_cum"),
+                    } for e in _ep_settled])
+                    st.dataframe(style_outcome_table(_ep_df),
+                                 hide_index=True)
+                    render_learning_csv_download(
+                        "⬇️ Unduh CSV match e-process", _ep_df,
+                        "learning-eprocess-matches.csv",
+                        "dl_learning_eprocess_matches")
+                st.caption(
+                    f"Snapshot batch baru complete "
+                    f"{ep_eval.get('complete_n', 0)}, incomplete "
+                    f"{ep_eval.get('incomplete_n', 0)}, excluded "
+                    f"provenance {ep_eval.get('excluded_provenance_n', 0)}. "
+                    "e mulai 1 sejak panel dipasang; data lama tidak "
+                    "dihitung dan tidak di-backfill. e>=20 bukti kuat "
+                    "anytime-valid alpha 0,05, tetapi bukan gerbang "
+                    "promosi dan e<20 bukan bukti gagal. Gerbang "
+                    "primer n>=1300 + Brier + ROI flat + CLV tetap; "
+                    "Paper OU/AH stake nyata Rp0.")
         # Shadow anchor terbalik + DC xG anchor80 + line shopping:
         # prospektif complete, target 1300, Paper Rp0.
         for _title, _eval_fn, _prefix in (
@@ -9061,6 +9054,18 @@ def main():
                                 for _col in MODEL_PROVENANCE_COLUMNS:
                                     row.setdefault(_col, summary.get(_col))
                                 row["model_provenance_status"] = "invalid"
+                            # Snapshot panel e-process primer dibekukan
+                            # tepat Save Pending dari xsa final +
+                            # provenance final. Gagal = panel kosong
+                            # (fail closed inklusi), Save Pending dan
+                            # Paper Rp0 tidak terblokir.
+                            if compute_eprocess_snapshot is not None:
+                                try:
+                                    _ep_data = compute_eprocess_snapshot(row)
+                                    for _col in EPROCESS_COLUMNS:
+                                        row[_col] = _ep_data.get(_col)
+                                except Exception:
+                                    pass
                             if not existing_hist.empty and 'match_uid' in existing_hist.columns:
                                 if row['match_uid'] in existing_hist['match_uid'].values:
                                     st.warning("Pertandingan ini sudah ada di History.")

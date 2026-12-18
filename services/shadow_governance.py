@@ -133,7 +133,7 @@ SHADOW_REGISTRY = [
      "hypotheses": 1},
     {"shadow": "xgb_shrink_anchor80", "freeze_date": "2026-12-15",
      "primary_metric": PRIMARY_METRIC,
-     "secondary_gates": "ROI flat + CLV disesuaikan garis",
+     "secondary_gates": "ROI flat + CLV disesuaikan garis; panel e-process pemantauan primer e>=20 alpha 0,05 batch frac_quarter_v2 (bukan gerbang promosi)",
      "min_sample": "1300 complete prospektif OU settle",
      "hypotheses": 1},
     {"shadow": "anchor_reverse_line_weight", "freeze_date": "2026-12-16",

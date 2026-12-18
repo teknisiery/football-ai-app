@@ -46,7 +46,12 @@ COLUMNS = [
     "xsa_odds_snapshot_at_utc", "xsa_stats_snapshot_at_utc",
     "xsa_mentalitas_snapshot_at_utc", "xsa_besoccer_snapshot_at_utc",
     "xsa_production_recommendation", "xsa_production_stake",
+    "xsa_p_def",
 ]
+# Definisi probabilitas Over fraksional terkoreksi garis kuarter
+# (Ery 2026-12-18): penanda batch prospektif panel e-process.
+# Baris lama tanpa penanda ini definisi lama, tidak di-backfill.
+P_DEF = "frac_quarter_v2"
 XGB_SHRINK_ANCHOR_COLUMNS = COLUMNS
 
 
@@ -106,17 +111,33 @@ def _load():
 
 
 def _p_over_frac(lam, line):
+    """E[fraksi settlement Over] Poisson(lambda total).
+
+    Garis kuarter dipecah dua sub-garis (2,25 = 2,0+2,5;
+    2,75 = 2,5+3,0) persis _frac_outcome: E[y] garis 2,25 =
+    P(T>=3)+0,25*P(T=2), garis 2,75 = P(T>=4)+0,75*P(T=3).
+    Definisi lama memberi P(T>=3) untuk keduanya (cacat
+    eprocess-20261218.md §5.1, diperbaiki Ery 2026-12-18).
+    """
     lam = min(max(float(lam), 0.2), 8.0)
-    # Poisson CDF manual (tanpa scipy): P(X<=floor(line))
-    fl = math.floor(line)
-    term = math.exp(-lam)
-    cdf = term
-    for k in range(1, fl + 1):
-        term *= lam / k
-        cdf += term
-    p = 1.0 - cdf
-    if abs(line - fl) < 1e-9:
-        p += 0.5 * term  # push fraksional garis bulat
+
+    def pmf(k):
+        return math.exp(-lam) * lam ** k / math.factorial(k)
+
+    def one(bound):
+        # P(T>bound) + 0,5*P(T=bound) bila bound bulat (push).
+        fl = math.floor(bound)
+        cdf = sum(pmf(k) for k in range(fl + 1))
+        p = 1.0 - cdf
+        if abs(bound - fl) < 1e-9:
+            p += 0.5 * pmf(fl)
+        return p
+
+    frac = line - math.floor(line)
+    if abs(frac - 0.25) < 1e-9 or abs(frac - 0.75) < 1e-9:
+        p = (one(line - 0.25) + one(line + 0.25)) / 2
+    else:
+        p = one(line)
     return min(max(p, 0.01), 0.99)
 
 
@@ -233,6 +254,7 @@ def compute_xgb_shrink_anchor_shadow(summary, row=None,
         "xsa_production_recommendation": _text(
             summary.get("recommendation")),
         "xsa_production_stake": _num(summary.get("stake_ou")),
+        "xsa_p_def": P_DEF,
     })
     return out
 
@@ -351,6 +373,7 @@ def evaluate_xgb_shrink_anchor_shadow(history_df, pending_df=None,
             "p_model": _num(row.get("xsa_p_model_over")),
             "p_market": _num(row.get("xsa_p_market_over")),
             "p_blend": _num(row.get("xsa_p_blend_over")),
+            "p_def": _text(row.get("xsa_p_def")),
         }
         home, away = _num(row.get("home_goals")), _num(row.get("away_goals"))
         if home is not None and away is not None:
@@ -410,6 +433,8 @@ def evaluate_xgb_shrink_anchor_shadow(history_df, pending_df=None,
         "trained_through_utc": _iso(trained_through),
         "primary_alpha": 0.05, "primary_p_one_sided": primary_p,
         "pending_n": len(pending), "settled_n": n,
+        "settled_frac_quarter_v2_n": sum(
+            1 for e in settled if e.get("p_def") == P_DEF),
         "target_n": TARGET_N, "sample_progress": f"{n}/{TARGET_N}",
         "sample_gate_met": n >= TARGET_N,
         "bets": len(bets), "no_bets": n - len(bets),
