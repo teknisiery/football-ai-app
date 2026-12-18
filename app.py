@@ -243,6 +243,13 @@ except Exception as _exc:  # KeyError redeploy sebagian, dll.
     _record_local_import_error('services.pending_service', _exc, critical=True)
     PendingService = _UnavailableLocal('services.pending_service.PendingService')
 try:
+    from services.bulk_settlement import (
+        build_bulk_template, plan_bulk_settlement)
+except Exception as _exc:  # redeploy sebagian: bulk belum tersedia
+    _record_local_import_error('services.bulk_settlement', _exc)
+    build_bulk_template = None
+    plan_bulk_settlement = None
+try:
     from services.score_correction import (
         correct_settled_score, closing_defaults, format_correction_success)
 except Exception as _exc:  # redeploy sebagian: fitur koreksi belum tersedia
@@ -646,7 +653,8 @@ def _anchor80_primary_provenance_local(*frames):
         snap = _time(row.get("xsa_snapshot_at_utc")
                      or row.get("prediction_time_utc")
                      or row.get("prediction_time"))
-        if kick is None or snap is None \
+        if _txt(row.get("model_provenance_status")) == "invalid" \
+                or kick is None or snap is None \
                 or not (kick > trained and snap < kick):
             excluded += 1
             continue
@@ -961,6 +969,13 @@ except Exception as _exc:  # redeploy sebagian: validator belum tersedia
     retrain_blocked = lambda provenance: False
     stamp_prediction_provenance = None
     write_model_meta = None
+try:
+    from services.model_provenance import (
+        build_model_meta_from_bytes, validate_model_meta,
+    )
+except Exception:  # modul lama partial redeploy: jalur lokal lama
+    build_model_meta_from_bytes = None
+    validate_model_meta = None
 try:
     from services.conf_segment_forward import (
         evaluate_conf_segment_forward,
@@ -2808,6 +2823,91 @@ def build_segment_snapshot(row, ah_wpl, ou_wpl, score_probs=None,
     return snapshot
 
 
+def render_bulk_settlement(session, storage, pending_df):
+    """Bulk settlement satu CSV di atas kartu Pending.
+
+    Template berisi match_uid semua Pending; operator mengisi skor
+    HT/FT + closing match yang sudah selesai lalu mengunggah lagi.
+    Pratinjau memvalidasi per match_uid sebelum simpan, dan
+    penyimpanan menegakkan anti-duplikat ulang dari storage segar
+    dengan satu kali simpan per file. Kegagalan fitur ini tidak
+    boleh memblokir kartu Pending/Save Score satu-satu.
+    """
+    result = st.session_state.pop('bulk_settlement_result', None)
+    if result:
+        st.success(result)
+    # Expander selalu dirender (sentinel keadaan default, termasuk
+    # Pending kosong dan partial redeploy modul bulk); kegagalan
+    # modul hanya menonaktifkan isi expander, bukan menyembunyikan
+    # kontrolnya dan tidak memblokir kartu Pending/Save Score.
+    with st.expander(
+            "⚡ Bulk Settlement (satu CSV, banyak match)", expanded=False):
+        if build_bulk_template is None or plan_bulk_settlement is None:
+            st.warning(
+                "Bulk settlement belum tersedia pada versi aplikasi "
+                "ini; Save Score satu-satu tetap bisa dipakai.")
+            return
+        st.caption(
+            "Unduh template, isi skor HT/FT dan closing odds match "
+            "yang sudah selesai (baris kosong dilewati), lalu unggah "
+            "kembali. Kunci pencocokan match_uid; match yang sudah "
+            "ada di History tidak akan diduplikat. Closing kosong = "
+            "tidak ada data, jangan isi dari odds upload.")
+        try:
+            template_csv = build_bulk_template(pending_df).to_csv(
+                index=False).encode('utf-8')
+        except Exception as exc:
+            st.warning(f"Template bulk settlement gagal dibuat: {exc}")
+            return
+        st.download_button(
+            "⬇️ Unduh template bulk settlement (CSV)",
+            data=template_csv,
+            file_name="bulk_settlement_template.csv",
+            mime="text/csv",
+            key="bulk_settlement_template_download")
+        uploaded = st.file_uploader(
+            "Unggah CSV bulk settlement terisi",
+            type=["csv"], key="bulk_settlement_upload")
+        if uploaded is None:
+            return
+        try:
+            upload_df = pd.read_csv(
+                uploaded, dtype=str, keep_default_na=False)
+        except Exception as exc:
+            st.error(f"CSV bulk settlement tidak terbaca: {exc}")
+            return
+        try:
+            history_df = storage.load_dataframe(ResourceRegistry.HISTORY)
+        except Exception:
+            history_df = pd.DataFrame()
+        plan = plan_bulk_settlement(upload_df, pending_df, history_df)
+        counts = plan['counts']
+        st.caption(
+            "Pratinjau: " + ", ".join(
+                f"{status} {count}"
+                for status, count in sorted(counts.items()))
+            + ". Hanya baris SIAP yang disimpan.")
+        if not plan['preview'].empty:
+            st.dataframe(plan['preview'], use_container_width=True)
+        ready = len(plan['entries'])
+        if ready and st.button(
+                f"💾 Simpan bulk settlement ({ready} match)",
+                key="bulk_settlement_save"):
+            try:
+                outcome = PendingService.process_bulk_settlement(
+                    plan['entries'], storage, session)
+            except Exception as exc:
+                st.error(f"Bulk settlement gagal disimpan: {exc}")
+                return
+            st.session_state['bulk_settlement_result'] = (
+                "Bulk settlement selesai: "
+                f"{len(outcome.get('settled', []))} match masuk History, "
+                f"{len(outcome.get('already_history', []))} sudah ada di "
+                "History (dilewati), "
+                f"{len(outcome.get('not_pending', []))} tidak di Pending, "
+                f"{len(outcome.get('duplicate', []))} duplikat di file.")
+            st.rerun()
+
 def render_pending(session: SessionManager, storage: StorageProvider, predictor=None):
     st.subheader("📋 Pending Manager")
     st.caption(
@@ -2815,6 +2915,17 @@ def render_pending(session: SessionManager, storage: StorageProvider, predictor=
         + OUTCOME_LEGEND)
     db = DatabaseManager(storage)
     df = db.load_pending()
+    # Bulk dirender SEBELUM return Pending kosong: sentinel expander
+    # wajib terlihat di keadaan default yang Ery temui (Pending
+    # kosong). Pending kosong aman: template hanya header dan
+    # pratinjau menolak baris yang tidak di Pending, jadi tidak ada
+    # match yang bisa disimpan dari keadaan kosong.
+    try:
+        render_bulk_settlement(session, storage, df)
+    except Exception as _bulk_exc:
+        st.warning(
+            "Bulk settlement tidak tampil; Save Score satu-satu "
+            f"tetap bisa dipakai. ({_bulk_exc})")
     if df.empty: st.info("Belum ada data."); return
 
     # Rekor W/P/L history per segmen spesifik (AH sisi+garis,
@@ -6154,6 +6265,29 @@ def render_ou_parlay(session: SessionManager, storage: StorageProvider):
                         hide_index=True)
 
 
+def _durable_model_provenance(storage):
+    """(provenance, model_bytes) dari storage database, else lokal.
+
+    Model+meta lokal di working tree tidak durable: redeploy
+    me-reset model.pkl tracked ke versi repo sedangkan
+    model_meta.json untracked bertahan -> model_sha256_mismatch
+    sesudah latih ulang produksi (temuan verifikasi 18 Des 2026).
+    Sumber sah adalah pasangan bytes+meta di storage database
+    (repo privat); lokal hanya cermin/fallback mode offline.
+    """
+    if validate_model_meta is not None and storage is not None:
+        try:
+            meta = storage.load_json(ResourceRegistry.MODEL_META)
+            data = storage.load_raw(ResourceRegistry.MODEL)
+            if meta and data:
+                return validate_model_meta(meta, model_bytes=data), data
+        except Exception:
+            pass
+    if load_model_provenance is not None:
+        return load_model_provenance(BASE_DIR), None
+    return None, None
+
+
 def render_learning(session: SessionManager, storage: StorageProvider):
     # Tombol ZIP PALING ATAS tab Learning, sebelum subheader/Latih/
     # checkbox/storage apa pun, fail-open di dalam helper-nya: tab
@@ -6168,8 +6302,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
     if not _history_exists:
         st.warning("History kosong.")
 
-    _model_prov = (load_model_provenance(BASE_DIR)
-                   if load_model_provenance is not None else None)
+    _model_prov, _durable_bytes = _durable_model_provenance(storage)
     if _model_prov is not None and _model_prov.get("status") != "valid":
         st.warning(
             "Provenance model belum valid ("
@@ -6257,20 +6390,44 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                 'model_btts': model_btts,
                 'calibrator': None
             }
-            app_storage = LocalStorageProvider()
-            app_storage.save_pickle(ResourceRegistry.MODEL, bundle)
-            # Meta provenance wajib: hash file model final,
-            # trained_through = kickoff maksimum data latih, n_train.
-            if build_model_meta is not None and write_model_meta is not None:
-                _kick_col = next((c for c in (
-                    "kickoff_time", "kickoff_utc", "match_date")
-                    if c in hist.columns), None)
-                _trained_through = (
-                    hist[_kick_col].max() if _kick_col else None)
-                _meta = build_model_meta(
-                    BASE_DIR / "model.pkl", _trained_through,
-                    len(hist), frozen=True)
-                write_model_meta(BASE_DIR, _meta)
+            # Simpan pasangan model+meta DURABLE di storage database
+            # (repo privat), meta terakhir sebagai titik commit:
+            # file lokal working tree ter-reset redeploy dan
+            # menimbulkan sha256 mismatch. Hash dari bytes persis
+            # yang disimpan; trained_through = kickoff maks latih.
+            import io as _io
+            import joblib as _joblib
+            _buf = _io.BytesIO()
+            _joblib.dump(bundle, _buf)
+            _model_bytes = _buf.getvalue()
+            _kick_col = next((c for c in (
+                "kickoff_time", "kickoff_utc", "match_date")
+                if c in hist.columns), None)
+            _trained_through = (
+                hist[_kick_col].max() if _kick_col else None)
+            _meta = (build_model_meta_from_bytes(
+                _model_bytes, _trained_through, len(hist), frozen=True)
+                if build_model_meta_from_bytes is not None else None)
+            _durable_ok = False
+            try:
+                storage.save_raw(ResourceRegistry.MODEL, _model_bytes)
+                if _meta is not None:
+                    storage.save_json(ResourceRegistry.MODEL_META, _meta)
+                _durable_ok = _meta is not None
+            except Exception as _save_exc:
+                st.warning(
+                    "Model gagal disimpan durable ke storage database "
+                    f"({_save_exc}); provenance akan invalid sesudah "
+                    "redeploy sampai latih ulang berhasil disimpan.")
+            try:  # cermin lokal mode offline, bukan sumber sah
+                (BASE_DIR / "model.pkl").write_bytes(_model_bytes)
+                if _meta is not None and write_model_meta is not None:
+                    write_model_meta(BASE_DIR, _meta)
+            except Exception:
+                pass
+            if _durable_ok:
+                st.info("Model + meta provenance tersimpan durable "
+                        "di storage database.")
             st.cache_resource.clear()
             st.cache_data.clear()
             if "evaluate_model_cache" in st.session_state: del st.session_state["evaluate_model_cache"]
@@ -7244,7 +7401,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                  "kickoff", "home_team", "away_team"))]
             try:
                 xsa_eval = _cached_by_data(
-                    "xgb_shrink_anchor_eval_v3_entrypoint_primary",
+                    "xgb_shrink_anchor_eval_v4_provenance_status",
                     [(hist, _xsa_cols(hist)),
                      (pending_cc, _xsa_cols(pending_cc)),
                      (dataset_cc, _xsa_cols(dataset_cc))],
@@ -8018,6 +8175,19 @@ def main():
 
     @st.cache_resource
     def get_predictor():
+        _prov, _bytes = _durable_model_provenance(db_storage)
+        if _bytes:
+            import io as _io
+            import joblib as _joblib
+            bundle = _joblib.load(_io.BytesIO(_bytes))
+            try:
+                league_profile = db_storage.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
+            except:
+                league_profile = pd.DataFrame()
+            _predictor = Predictor(
+                bundle, league_profile=league_profile)
+            _predictor.model_provenance = _prov
+            return _predictor
         if app_storage.exists(ResourceRegistry.MODEL):
             bundle = app_storage.load_pickle(ResourceRegistry.MODEL)
             try:

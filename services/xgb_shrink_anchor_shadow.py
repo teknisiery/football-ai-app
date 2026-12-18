@@ -358,7 +358,14 @@ def evaluate_xgb_shrink_anchor_shadow(history_df, pending_df=None,
         _snap = _parse_time(row.get("xsa_snapshot_at_utc")
                             or row.get("prediction_time_utc")
                             or row.get("prediction_time"))
-        if (trained_through is None or _kick is None or _snap is None
+        # Baris tercap provenance model invalid (meta kosong/mismatch
+        # saat Save Pending) tidak pernah masuk gerbang, walau kickoff
+        # sesudah trained_through XGB. Status kosong = baris lama
+        # pra-validator, tetap dihitung (audit sah 36/1300).
+        _prov_status = _text(row.get("model_provenance_status"))
+        if (_prov_status == "invalid"
+                or trained_through is None or _kick is None
+                or _snap is None
                 or not (_kick > trained_through and _snap < _kick)):
             excluded_provenance += 1
             continue

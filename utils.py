@@ -6,7 +6,13 @@ from io import BytesIO
 from datetime import datetime
 from typing import List, Tuple, Optional, Dict, Any
 
-def safe_html(text: str) -> str:
+def safe_html(text) -> str:
+    # Nilai tampil bisa float/None/NaN (mis. ou_line 2.5 dari baris
+    # Learning): koersi aman, jangan AttributeError .replace.
+    if text is None or (isinstance(text, float) and math.isnan(text)):
+        text = ""
+    else:
+        text = str(text)
     return (text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                 .replace('"', "&quot;").replace("'", "&#x27;"))
 

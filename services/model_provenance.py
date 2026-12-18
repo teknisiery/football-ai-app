@@ -81,7 +81,13 @@ def sha256_file(path) -> Optional[str]:
         return None
 
 
-def validate_model_meta(meta, model_path=None) -> dict:
+def sha256_bytes(data) -> Optional[str]:
+    if data is None:
+        return None
+    return hashlib.sha256(bytes(data)).hexdigest()
+
+
+def validate_model_meta(meta, model_path=None, model_bytes=None) -> dict:
     """Validasi meta; status valid hanya bila semua wajib + hash cocok."""
     errors = []
     meta = meta if isinstance(meta, dict) else {}
@@ -101,8 +107,9 @@ def validate_model_meta(meta, model_path=None) -> dict:
     except (TypeError, ValueError):
         n_train = None
         errors.append("n_train_missing_or_invalid")
-    actual_sha = sha256_file(model_path) if model_path else None
-    if model_path is not None:
+    actual_sha = sha256_bytes(model_bytes) if model_bytes is not None \
+        else sha256_file(model_path) if model_path else None
+    if model_path is not None or model_bytes is not None:
         if actual_sha is None:
             errors.append("model_file_missing")
         elif sha is not None and actual_sha != sha:
@@ -134,6 +141,20 @@ def build_model_meta(model_path, trained_through, n_train,
                      frozen=True, extra=None) -> dict:
     meta = {
         "model_sha256": sha256_file(model_path),
+        "trained_through_utc": iso_utc(trained_through),
+        "n_train": int(n_train) if n_train is not None else None,
+        "frozen": bool(frozen),
+        "version": MODEL_PROVENANCE_VERSION,
+    }
+    if extra:
+        meta.update(extra)
+    return meta
+
+
+def build_model_meta_from_bytes(model_bytes, trained_through, n_train,
+                                frozen=True, extra=None) -> dict:
+    meta = {
+        "model_sha256": sha256_bytes(model_bytes),
         "trained_through_utc": iso_utc(trained_through),
         "n_train": int(n_train) if n_train is not None else None,
         "frozen": bool(frozen),

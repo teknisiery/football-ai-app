@@ -23,6 +23,11 @@ class ResourceRegistry:
     LEAGUE_PROFILE_HISTORY = Resource("league_profile_history", "dataframe", "csv", "league_profile_history.csv")
     THRESHOLD = Resource("threshold", "dict", "json", "ev_threshold.json")
     MODEL = Resource("model", "pickle", "pickle", "model.pkl")
+    # Meta provenance model disimpan durable di storage database
+    # (repo privat) bersama model.pkl: file lokal di working tree
+    # app ter-reset redeploy (model.pkl tracked kembali versi repo,
+    # model_meta.json untracked bertahan -> sha256 mismatch).
+    MODEL_META = Resource("model_meta", "dict", "json", "model_meta.json")
     FEATURE_COLUMNS = Resource("feature_columns", "dict", "json", "feature_columns.json")
     LEAGUE_THRESHOLD = Resource("league_threshold", "dataframe", "csv", "league_threshold.csv")
     CS_ODDS_HISTORY = Resource("cs_odds_history", "dataframe", "csv", "correct_score_odds_history.csv")
@@ -40,5 +45,6 @@ OPTIONAL_RESOURCES = {
     ResourceRegistry.FEATURE_COLUMNS.id, ResourceRegistry.LEAGUE_THRESHOLD.id,
     ResourceRegistry.LEAGUE_PROFILE.id, ResourceRegistry.LEAGUE_PROFILE_HISTORY.id,
     ResourceRegistry.CS_ODDS_HISTORY.id,
+    ResourceRegistry.MODEL_META.id,
     ResourceRegistry.LEAGUE_REFRESH_CHECKPOINT.id,
 }

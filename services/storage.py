@@ -90,6 +90,12 @@ class LocalStorageProvider(StorageProvider):
     def save_pickle(self, r, o):
         joblib.dump(o, self._path(r))
 
+    def load_raw(self, r) -> bytes:
+        return self._path(r).read_bytes()
+
+    def save_raw(self, r, data: bytes):
+        self._path(r).write_bytes(bytes(data))
+
     def exists(self, r):
         return self._path(r).exists()
 
@@ -393,6 +399,21 @@ class GitHubStorageProvider(StorageProvider):
                 raise RuntimeError(
                     f"Gagal menyimpan file besar {r.default_filename}: {exc}"
                 )
+        else:
+            self._crud("put", r, data)
+
+    def load_raw(self, r) -> bytes:
+        return self._get_raw_content(r)
+
+    def save_raw(self, r, data: bytes):
+        self._invalidate_read_cache(r.id)
+        data = bytes(data)
+        if len(data) > self.LARGE_FILE_THRESHOLD:
+            try:
+                self._save_large_file(r, data)
+            except Exception as exc:
+                raise RuntimeError(
+                    f"Gagal menyimpan file besar {r.default_filename}: {exc}")
         else:
             self._crud("put", r, data)
 
