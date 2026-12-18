@@ -117,6 +117,13 @@ except Exception as _exc:  # KeyError redeploy sebagian, dll.
     summary_from_json = lambda value: json.loads(value) if isinstance(value, str) else {}
     reconstruct_summary_from_row = _unavailable_local('utils.reconstruct_summary_from_row')
     round_stake = lambda value: value
+# Entrypoint menang utils lama: safe_html selalu koersi float/None/NaN.
+_safe_html_imported = safe_html
+def safe_html(value):
+    import math as _m
+    if value is None or (isinstance(value,float) and _m.isnan(value)):
+        value = ''
+    return _html.escape(str(value))
 try:
     from services.settlement import SettlementEngine
 except Exception as _exc:  # KeyError redeploy sebagian, dll.
@@ -678,7 +685,8 @@ def _anchor80_primary_provenance_local(*frames):
             se = sd / _math.sqrt(len(diffs))
             p_value = 0.5 * (1 + _math.erf(
                 mean / se / _math.sqrt(2)))
-    return {"primary_alpha": 0.05,
+    return {"valid_settled_n": int(len(diffs)),
+            "primary_alpha": 0.05,
             "primary_p_one_sided": float(p_value),
             "excluded_provenance_n": int(excluded),
             "trained_through_utc": "2026-12-14T20:15:00Z"}
@@ -7418,9 +7426,12 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                 # Entrypoint menang evaluator lama (partial redeploy):
                 # p primer/excluded selalu angka dari baris tersimpan.
                 try:
-                    xsa_eval = {**xsa_eval,
-                                **_anchor80_primary_provenance_local(
-                                    hist, pending_cc, dataset_cc)}
+                    _prov = _anchor80_primary_provenance_local(
+                        hist, pending_cc, dataset_cc)
+                    xsa_eval = {**xsa_eval, **_prov,
+                                "settled_n": _prov["valid_settled_n"],
+                                "complete_n": _prov["valid_settled_n"],
+                                "sample_progress": f"{_prov['valid_settled_n']}/1300"}
                 except Exception:
                     xsa_eval = {**xsa_eval, "primary_alpha": 0.05,
                                 "primary_p_one_sided": 1.0,
