@@ -5,7 +5,8 @@ from typing import Dict, Any, Tuple, Optional
 from services.settlement import SettlementEngine
 from services.resource_registry import ResourceRegistry
 from services.storage import StorageProvider, DatabaseManager
-from services.league_profile import update_league_profile
+from services.league_profile import (
+    update_league_profile, update_league_profiles_bulk)
 from services.provenance import build_ou_closing_provenance
 from utils import normalize_kickoff, reorder_columns
 
@@ -49,30 +50,21 @@ def refresh_clv_adjusted(record):
 
 class PendingService:
     @staticmethod
-    def process_settlement(
+    def build_settled_record(
         row_dict: Dict[str, Any],
         ht_home_goals: int,
         ht_away_goals: int,
         ft_home_goals: int,
         ft_away_goals: int,
-        storage: StorageProvider,
-        session=None,
         close_over_odds=None,
         close_under_odds=None,
         closing_odds=None,
-    ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
-        """Proses settlement untuk satu baris pending.
+    ) -> Dict[str, Any]:
+        """Bangun record history lengkap tanpa menyentuh storage.
 
-        close_over_odds / close_under_odds (P1-3): closing odds (desimal)
-        pada garis taruhan, diisi dari UI settlement. Bila None/0, CLV tidak
-        dihitung (None), bukan 0.
-
-        Returns:
-            Tuple[bool, str, dict | None]:
-                (berhasil, pesan, data history lengkap jika berhasil, None jika gagal)
+        Dipakai settlement satu-satu dan bulk agar hasil, closing,
+        CLV adj, dan provenance identik di kedua jalur.
         """
-        db = DatabaseManager(storage)
-
         # Siapkan record lengkap
         full_record = dict(row_dict)
         full_record['kickoff_time'] = normalize_kickoff(full_record.get('kickoff_time'))
@@ -141,6 +133,38 @@ class PendingService:
         # Closing baru terisi di settlement ini: CLV adj/close_quality
         # wajib dihitung dari closing final, bukan snapshot Pending.
         refresh_clv_adjusted(full_record)
+        return full_record
+
+    @staticmethod
+    def process_settlement(
+        row_dict: Dict[str, Any],
+        ht_home_goals: int,
+        ht_away_goals: int,
+        ft_home_goals: int,
+        ft_away_goals: int,
+        storage: StorageProvider,
+        session=None,
+        close_over_odds=None,
+        close_under_odds=None,
+        closing_odds=None,
+    ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+        """Proses settlement untuk satu baris pending.
+
+        close_over_odds / close_under_odds (P1-3): closing odds (desimal)
+        pada garis taruhan, diisi dari UI settlement. Bila None/0, CLV tidak
+        dihitung (None), bukan 0.
+
+        Returns:
+            Tuple[bool, str, dict | None]:
+                (berhasil, pesan, data history lengkap jika berhasil, None jika gagal)
+        """
+        db = DatabaseManager(storage)
+        full_record = PendingService.build_settled_record(
+            row_dict, ht_home_goals, ht_away_goals,
+            ft_home_goals, ft_away_goals,
+            close_over_odds=close_over_odds,
+            close_under_odds=close_under_odds,
+            closing_odds=closing_odds)
 
         # Cek duplikasi di history
         existing_hist = db.load_history()
@@ -186,3 +210,119 @@ class PendingService:
         update_league_profile(storage, league_code, full_record, session)
 
         return True, "Skor disimpan dan dipindahkan ke History.", full_record
+
+
+    @staticmethod
+    def process_bulk_settlement(entries, storage, session=None):
+        """Settle banyak match dengan satu kali simpan per file.
+
+        entries: iterable dict berisi row_dict (baris Pending),
+        ht_home_goals, ht_away_goals, ft_home_goals, ft_away_goals,
+        dan closing_odds opsional. Identitas wajib match_uid.
+
+        Anti-duplikat ditegakkan ulang dari storage segar saat
+        eksekusi, bukan dari pratinjau: match_uid yang sudah ada di
+        History dilewati (Pending dibersihkan), yang tidak ada di
+        Pending ditolak, dan UID ganda di dalam batch hanya diproses
+        sekali. History, dataset_with_goal, Pending, dan profil liga
+        masing-masing disimpan sekali untuk seluruh batch — inilah
+        yang memotong antrean akhir pekan dibanding Save Score
+        satu-satu yang menulis ulang semua file per match.
+
+        Mengembalikan dict ringkasan berisi daftar match_uid per
+        status: settled, already_history, not_pending, duplicate.
+        """
+        db = DatabaseManager(storage)
+        pending = db.load_pending()
+        history = db.load_history()
+        dataset_wg = db.load_dataset_with_goal()
+
+        def _uid_set(frame):
+            if frame is None or frame.empty or 'match_uid' not in frame.columns:
+                return set()
+            return {str(v).strip() for v in frame['match_uid']
+                    if v is not None and str(v).strip()
+                    and str(v).strip().lower() != 'nan'}
+
+        pending_uids = _uid_set(pending)
+        history_uids = _uid_set(history)
+        dataset_uids = _uid_set(dataset_wg)
+        pending_by_uid = {}
+        if pending is not None and not pending.empty \
+                and 'match_uid' in pending.columns:
+            for _, row in pending.iterrows():
+                pending_by_uid.setdefault(
+                    str(row.get('match_uid')).strip(), row.to_dict())
+
+        result = {'settled': [], 'already_history': [],
+                  'not_pending': [], 'duplicate': []}
+        records = []
+        seen = set()
+        remove_from_pending = set()
+        for entry in entries or []:
+            row_dict = dict(entry.get('row_dict') or {})
+            uid = str(row_dict.get('match_uid') or '').strip()
+            if not uid:
+                result['not_pending'].append(uid)
+                continue
+            if uid in seen:
+                result['duplicate'].append(uid)
+                continue
+            seen.add(uid)
+            if uid in history_uids:
+                result['already_history'].append(uid)
+                if uid in pending_uids:
+                    remove_from_pending.add(uid)
+                continue
+            if uid not in pending_uids:
+                result['not_pending'].append(uid)
+                continue
+            # Baris Pending segar dari storage menang atas salinan
+            # pratinjau, agar field yang berubah sesudah pratinjau
+            # tidak tertimpa nilai lama.
+            fresh_row = dict(pending_by_uid.get(uid) or row_dict)
+            record = PendingService.build_settled_record(
+                fresh_row,
+                int(entry['ht_home_goals']), int(entry['ht_away_goals']),
+                int(entry['ft_home_goals']), int(entry['ft_away_goals']),
+                closing_odds=entry.get('closing_odds'))
+            records.append(record)
+            result['settled'].append(uid)
+            remove_from_pending.add(uid)
+
+        if records:
+            records_df = reorder_columns(pd.DataFrame(records))
+            new_history = pd.concat(
+                [history, records_df], ignore_index=True) \
+                if history is not None and not history.empty else records_df
+            db.save_history(new_history)
+
+            dataset_records = records_df.drop(
+                columns=['league_name'], errors='ignore')
+            dataset_records = dataset_records[
+                ~dataset_records['match_uid'].astype(str).str.strip()
+                .isin(dataset_uids)]
+            if not dataset_records.empty:
+                new_dataset = pd.concat(
+                    [dataset_wg, dataset_records], ignore_index=True) \
+                    if dataset_wg is not None and not dataset_wg.empty \
+                    else dataset_records
+                db.save_dataset_with_goal(new_dataset)
+
+        if remove_from_pending and pending is not None \
+                and not pending.empty and 'match_uid' in pending.columns:
+            mask = pending['match_uid'].astype(str).str.strip().isin(
+                remove_from_pending)
+            if mask.any():
+                db.save_pending(pending[~mask])
+
+        if records:
+            try:
+                update_league_profiles_bulk(storage, records, session)
+            except Exception:
+                # Profil liga adalah turunan; kegagalannya tidak boleh
+                # membatalkan settlement yang sudah tersimpan. Update
+                # statistik liga harian menghitung ulang profil.
+                result['league_profile_error'] = True
+        result['records'] = records
+        return result

@@ -163,23 +163,16 @@ def attach_league_profile(
     return df
 
 
-def update_league_profile(
-    storage: StorageProvider,
-    league_code: int,
-    match_data: Dict[str, Any],
-    session: Optional['SessionManager'] = None,
-) -> None:
-    """
-    Perbarui profil liga secara inkremental berdasarkan satu pertandingan yang baru selesai.
-    Tidak menghitung ulang prev_round_avg_goals & last_round_avg_goals; dibiarkan manual.
-    """
-    if not storage.exists(ResourceRegistry.LEAGUE_PROFILE):
-        return
-    profile_df = storage.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
+def _apply_league_profile_update(profile_df, league_code, match_data):
+    """Terapkan satu match ke salinan profil di memori.
 
+    Mengembalikan (profile_df, history_row) atau (profile_df, None)
+    bila liga tidak terdaftar. Tidak menyentuh storage: pemanggil
+    bulk dapat menerapkan banyak match lalu menyimpan sekali.
+    """
     mask = league_code_mask(profile_df, league_code)
     if not mask.any():
-        return
+        return profile_df, None
 
     idx, row = preferred_league_row(profile_df, league_code)
 
@@ -257,11 +250,6 @@ def update_league_profile(
     profile_df.loc[mask, 'away_avg_goals'] = new_away_avg_goals
     profile_df.loc[mask, 'score_combination_distribution'] = json.dumps(comb_dist)
 
-    storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profile_df)
-
-    if session:
-        session.invalidate_league_profile_cache()
-
     history_row = {
         'timestamp': datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         'league_code': canonical_league_code(league_code, default=league_code),
@@ -272,11 +260,72 @@ def update_league_profile(
         'league_under35_pct': new_under35_pct,
         'total_matches': new_total_matches,
     }
-    history_df = pd.DataFrame([history_row])
+    return profile_df, history_row
+
+
+def _save_league_profile_updates(storage, profile_df, history_rows, session=None):
+    storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE, profile_df)
+    if session:
+        session.invalidate_league_profile_cache()
+    if not history_rows:
+        return
+    history_df = pd.DataFrame(history_rows)
     if storage.exists(ResourceRegistry.LEAGUE_PROFILE_HISTORY):
-        existing_hist = storage.load_dataframe(ResourceRegistry.LEAGUE_PROFILE_HISTORY)
-        history_df = pd.concat([existing_hist, history_df], ignore_index=True)
-    storage.save_dataframe(ResourceRegistry.LEAGUE_PROFILE_HISTORY, history_df)
+        existing_hist = storage.load_dataframe(
+            ResourceRegistry.LEAGUE_PROFILE_HISTORY)
+        history_df = pd.concat(
+            [existing_hist, history_df], ignore_index=True)
+    storage.save_dataframe(
+        ResourceRegistry.LEAGUE_PROFILE_HISTORY, history_df)
+
+
+def update_league_profile(
+    storage: StorageProvider,
+    league_code: int,
+    match_data: Dict[str, Any],
+    session: Optional['SessionManager'] = None,
+) -> None:
+    """
+    Perbarui profil liga secara inkremental berdasarkan satu pertandingan yang baru selesai.
+    Tidak menghitung ulang prev_round_avg_goals & last_round_avg_goals; dibiarkan manual.
+    """
+    if not storage.exists(ResourceRegistry.LEAGUE_PROFILE):
+        return
+    profile_df = storage.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
+    profile_df, history_row = _apply_league_profile_update(
+        profile_df, league_code, match_data)
+    if history_row is None:
+        return
+    _save_league_profile_updates(
+        storage, profile_df, [history_row], session)
+
+
+def update_league_profiles_bulk(storage, records, session=None) -> int:
+    """Perbarui profil liga banyak match, simpan profil sekali.
+
+    records: iterable dict settled record (league_code + skor FT).
+    Mengembalikan jumlah match yang profil liganya terdaftar dan
+    diterapkan. Urutan records dipertahankan agar rata-rata
+    inkremental identik dengan settlement satu-satu.
+    """
+    records = list(records or [])
+    if not records or not storage.exists(ResourceRegistry.LEAGUE_PROFILE):
+        return 0
+    profile_df = storage.load_dataframe(ResourceRegistry.LEAGUE_PROFILE)
+    history_rows = []
+    for record in records:
+        try:
+            league_code = int(float(record.get('league_code', 0) or 0))
+        except (TypeError, ValueError):
+            continue
+        profile_df, history_row = _apply_league_profile_update(
+            profile_df, league_code, record)
+        if history_row is not None:
+            history_rows.append(history_row)
+    if history_rows:
+        _save_league_profile_updates(
+            storage, profile_df, history_rows, session)
+    return len(history_rows)
 
 
 def _save_league_round_config(league_code: int, teams: int, matches_per_round: int) -> None:

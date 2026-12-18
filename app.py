@@ -243,6 +243,13 @@ except Exception as _exc:  # KeyError redeploy sebagian, dll.
     _record_local_import_error('services.pending_service', _exc, critical=True)
     PendingService = _UnavailableLocal('services.pending_service.PendingService')
 try:
+    from services.bulk_settlement import (
+        build_bulk_template, plan_bulk_settlement)
+except Exception as _exc:  # redeploy sebagian: bulk belum tersedia
+    _record_local_import_error('services.bulk_settlement', _exc)
+    build_bulk_template = None
+    plan_bulk_settlement = None
+try:
     from services.score_correction import (
         correct_settled_score, closing_defaults, format_correction_success)
 except Exception as _exc:  # redeploy sebagian: fitur koreksi belum tersedia
@@ -2797,6 +2804,87 @@ def build_segment_snapshot(row, ah_wpl, ou_wpl, score_probs=None,
     return snapshot
 
 
+def render_bulk_settlement(session, storage, pending_df):
+    """Bulk settlement satu CSV di atas kartu Pending.
+
+    Template berisi match_uid semua Pending; operator mengisi skor
+    HT/FT + closing match yang sudah selesai lalu mengunggah lagi.
+    Pratinjau memvalidasi per match_uid sebelum simpan, dan
+    penyimpanan menegakkan anti-duplikat ulang dari storage segar
+    dengan satu kali simpan per file. Kegagalan fitur ini tidak
+    boleh memblokir kartu Pending/Save Score satu-satu.
+    """
+    result = st.session_state.pop('bulk_settlement_result', None)
+    if result:
+        st.success(result)
+    if build_bulk_template is None or plan_bulk_settlement is None:
+        st.warning(
+            "Bulk settlement belum tersedia pada versi aplikasi ini; "
+            "Save Score satu-satu tetap bisa dipakai.")
+        return
+    with st.expander(
+            "⚡ Bulk Settlement (satu CSV, banyak match)", expanded=False):
+        st.caption(
+            "Unduh template, isi skor HT/FT dan closing odds match "
+            "yang sudah selesai (baris kosong dilewati), lalu unggah "
+            "kembali. Kunci pencocokan match_uid; match yang sudah "
+            "ada di History tidak akan diduplikat. Closing kosong = "
+            "tidak ada data, jangan isi dari odds upload.")
+        try:
+            template_csv = build_bulk_template(pending_df).to_csv(
+                index=False).encode('utf-8')
+        except Exception as exc:
+            st.warning(f"Template bulk settlement gagal dibuat: {exc}")
+            return
+        st.download_button(
+            "⬇️ Unduh template bulk settlement (CSV)",
+            data=template_csv,
+            file_name="bulk_settlement_template.csv",
+            mime="text/csv",
+            key="bulk_settlement_template_download")
+        uploaded = st.file_uploader(
+            "Unggah CSV bulk settlement terisi",
+            type=["csv"], key="bulk_settlement_upload")
+        if uploaded is None:
+            return
+        try:
+            upload_df = pd.read_csv(
+                uploaded, dtype=str, keep_default_na=False)
+        except Exception as exc:
+            st.error(f"CSV bulk settlement tidak terbaca: {exc}")
+            return
+        try:
+            history_df = storage.load_dataframe(ResourceRegistry.HISTORY)
+        except Exception:
+            history_df = pd.DataFrame()
+        plan = plan_bulk_settlement(upload_df, pending_df, history_df)
+        counts = plan['counts']
+        st.caption(
+            "Pratinjau: " + ", ".join(
+                f"{status} {count}"
+                for status, count in sorted(counts.items()))
+            + ". Hanya baris SIAP yang disimpan.")
+        if not plan['preview'].empty:
+            st.dataframe(plan['preview'], use_container_width=True)
+        ready = len(plan['entries'])
+        if ready and st.button(
+                f"💾 Simpan bulk settlement ({ready} match)",
+                key="bulk_settlement_save"):
+            try:
+                outcome = PendingService.process_bulk_settlement(
+                    plan['entries'], storage, session)
+            except Exception as exc:
+                st.error(f"Bulk settlement gagal disimpan: {exc}")
+                return
+            st.session_state['bulk_settlement_result'] = (
+                "Bulk settlement selesai: "
+                f"{len(outcome.get('settled', []))} match masuk History, "
+                f"{len(outcome.get('already_history', []))} sudah ada di "
+                "History (dilewati), "
+                f"{len(outcome.get('not_pending', []))} tidak di Pending, "
+                f"{len(outcome.get('duplicate', []))} duplikat di file.")
+            st.rerun()
+
 def render_pending(session: SessionManager, storage: StorageProvider, predictor=None):
     st.subheader("📋 Pending Manager")
     st.caption(
@@ -2805,6 +2893,12 @@ def render_pending(session: SessionManager, storage: StorageProvider, predictor=
     db = DatabaseManager(storage)
     df = db.load_pending()
     if df.empty: st.info("Belum ada data."); return
+    try:
+        render_bulk_settlement(session, storage, df)
+    except Exception as _bulk_exc:
+        st.warning(
+            "Bulk settlement tidak tampil; Save Score satu-satu "
+            f"tetap bisa dipakai. ({_bulk_exc})")
 
     # Rekor W/P/L history per segmen spesifik (AH sisi+garis,
     # OU arah+garis), hasil setengah dihitung setengah.
