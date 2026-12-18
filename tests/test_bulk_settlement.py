@@ -228,3 +228,54 @@ def test_bulk_record_identik_settlement_satu_satu(monkeypatch):
         if col == 'settlement_time':
             continue
         assert col in bulk, f'bulk kehilangan {col}'
+
+
+def test_pending_kosong_template_dan_pratinjau_aman():
+    # Keadaan default Ery: Pending kosong. Template tetap terunduh
+    # (header saja) dan CSV terisi tidak menghasilkan entri simpan.
+    template = build_bulk_template(pd.DataFrame())
+    assert template.empty
+    assert 'match_uid' in template.columns
+    plan = plan_bulk_settlement(_upload([{
+        'match_uid': 'A|B|2026-12-19 22:00:00',
+        'ht_home_goals': '1', 'ht_away_goals': '0',
+        'ft_home_goals': '2', 'ft_away_goals': '1',
+    }]), pd.DataFrame(), pd.DataFrame())
+    assert plan['entries'] == []
+    assert plan['counts'].get('TIDAK DI PENDING') == 1
+
+
+def test_render_pending_merender_bulk_sebelum_return_kosong():
+    # Regresi sentinel 18 Des 2026: return "Belum ada data." saat
+    # Pending kosong mendahului render_bulk_settlement, sehingga
+    # expander bulk tidak pernah tampil di keadaan default.
+    import ast
+    app_path = Path(__file__).resolve().parents[1] / 'app.py'
+    tree = ast.parse(app_path.read_text(encoding='utf-8'))
+    funcs = {node.name: node for node in tree.body
+             if isinstance(node, ast.FunctionDef)}
+    render_pending = funcs['render_pending']
+    bulk_lines = [node.lineno for node in ast.walk(render_pending)
+                  if isinstance(node, ast.Call)
+                  and isinstance(node.func, ast.Name)
+                  and node.func.id == 'render_bulk_settlement']
+    empty_info_lines = [
+        node.lineno for node in ast.walk(render_pending)
+        if isinstance(node, ast.Constant)
+        and node.value == 'Belum ada data.']
+    assert bulk_lines and empty_info_lines
+    assert min(bulk_lines) < min(empty_info_lines)
+    # Expander sentinel dirender sebelum cek modul bulk None
+    # (partial redeploy tidak menyembunyikan kontrolnya).
+    render_bulk = funcs['render_bulk_settlement']
+    expander_lines = [node.lineno for node in ast.walk(render_bulk)
+                      if isinstance(node, ast.Constant)
+                      and isinstance(node.value, str)
+                      and 'Bulk Settlement (satu CSV' in node.value]
+    none_check_lines = [
+        node.lineno for node in ast.walk(render_bulk)
+        if isinstance(node, ast.Compare)
+        and isinstance(node.left, ast.Name)
+        and node.left.id == 'build_bulk_template']
+    assert expander_lines and none_check_lines
+    assert min(expander_lines) < min(none_check_lines)
