@@ -7634,10 +7634,11 @@ def render_learning(session: SessionManager, storage: StorageProvider):
             _ls_cols = lambda df: [c for c in df.columns
                                    if str(c).startswith(
                                        ("ls_", "match_uid",
-                                        "home_team", "away_team"))]
+                                        "home_team", "away_team",
+                                        "market_odds_1x2_"))]
             try:
                 _ls = _cached_by_data(
-                    "line_shopping_eval_v1",
+                    "line_shopping_eval_v2",
                     [(hist, _ls_cols(hist)),
                      (pending_cc, _ls_cols(pending_cc)),
                      (dataset_cc, _ls_cols(dataset_cc))],
@@ -7655,25 +7656,39 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                             "samping Bet365; kosong tidak menolak "
                             "upload dan tidak mengubah gate.")
                 else:
-                    _go = _ls.get("gain_over_mean")
-                    _gu = _ls.get("gain_under_mean")
+                    def _pct(v):
+                        return f"{v:+.2%}" if v is not None else "-"
                     _learning_dl_df = pd.DataFrame([{
                         "Snapshot": _ls.get("total_snapshot_n"),
                         "Complete": _ls.get("complete_n"),
                         "Incomplete": _ls.get("incomplete_n"),
-                        "Gain Over vs Bet365": (
-                            f"{_go:+.2%}" if _go is not None else "-"),
-                        "Gain Under vs Bet365": (
-                            f"{_gu:+.2%}" if _gu is not None else "-"),
+                        "Gain OU pairwise": _pct(
+                            _ls.get("gain_ou_pairwise_mean")),
+                        "Gain OU garis-sama 3 bandar": _pct(
+                            _ls.get("gain_ou_same_line_all3_mean")),
+                        "Laga OU garis-sama": (
+                            f"{_ls.get('ou_same_line_all3_n', 0)}/"
+                            f"{_ls.get('target_same_line_n', 300)}"),
+                        "Gain AH pairwise": _pct(
+                            _ls.get("gain_ah_pairwise_mean")),
+                        "Gain AH garis-sama 3 bandar": _pct(
+                            _ls.get("gain_ah_same_line_all3_mean")),
+                        "Laga AH garis-sama": (
+                            f"{_ls.get('ah_same_line_all3_n', 0)}/"
+                            f"{_ls.get('target_same_line_n', 300)}"),
+                        "Rentang timestamp median (detik)":
+                            _ls.get("timestamp_spread_median_seconds"),
                         "Target": _ls.get("target_n"),
                     }])
                     st.dataframe(style_outcome_table(_learning_dl_df), hide_index=True)
                     render_learning_csv_download(
                         "⬇️ Unduh CSV line shopping", _learning_dl_df, "learning-line-shopping.csv", "dl_learning_line_shopping")
                     st.caption(
-                        "Harga terbaik hanya garis OU sama dengan "
-                        "Bet365, snapshot sebelum kickoff dengan "
-                        "provenance timestamp. Line shopping shadow "
+                        "Harga terbaik hanya garis sama dengan "
+                        "Bet365 (AH sesudah normalisasi tanda dari "
+                        "voor 1X2), snapshot sebelum kickoff, "
+                        "timestamp per bandar rentang <=300 detik "
+                        "untuk complete v2. Line shopping shadow "
                         "tidak mengubah keputusan atau stake.")
         st.markdown("**Shadow Faktor Kandang 1,240 Split Lambda "
                     "CS/AH (prospektif)**")

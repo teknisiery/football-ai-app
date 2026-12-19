@@ -67,6 +67,9 @@ def test_line_shopping_best_price_same_line():
     out = compute_anchor_variants_shadow(
         _summary(),
         row=_row(ls_source="goaloo", ls_odds_snapshot_at_utc=NOW,
+                 ls_bet365_odds_snapshot_at_utc=NOW,
+                 ls_sbobet_odds_snapshot_at_utc=NOW,
+                 ls_crown_odds_snapshot_at_utc=NOW,
                  ls_sbobet_ou_line=3.0, ls_sbobet_over_odds=2.02,
                  ls_sbobet_under_odds=1.90, ls_crown_ou_line=3.0,
                  ls_crown_over_odds=1.98, ls_crown_under_odds=1.97),
@@ -88,7 +91,7 @@ def test_after_kickoff_and_registry():
     assert "anchor_reverse_line_weight" in names
     assert "dc_xg_anchor80" in names
     assert "line_shopping_best_price" in names
-    assert TOTAL_HYPOTHESES == 45
+    assert TOTAL_HYPOTHESES == 48
 
 
 def test_evaluators_brier_roi_clv_target():
@@ -97,6 +100,9 @@ def test_evaluators_brier_roi_clv_target():
     out = compute_anchor_variants_shadow(
         _summary(),
         row=_row(ls_source="goaloo", ls_odds_snapshot_at_utc=NOW,
+                 ls_bet365_odds_snapshot_at_utc=NOW,
+                 ls_sbobet_odds_snapshot_at_utc=NOW,
+                 ls_crown_odds_snapshot_at_utc=NOW,
                  ls_sbobet_ou_line=3.0, ls_sbobet_over_odds=2.02,
                  ls_sbobet_under_odds=1.90, ls_crown_ou_line=3.0,
                  ls_crown_over_odds=1.98, ls_crown_under_odds=1.97),
