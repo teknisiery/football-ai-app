@@ -1,6 +1,6 @@
 """Alias kode liga lama -> kode kanonis Sofascore (registry Ery).
 
-Satu liga satu kode kanonis. Kode sementara 90001-90067 (kecuali
+Satu liga satu kode kanonis. Kode sementara 90001-90068 (kecuali
 90062/90064 skip permanen xG kosong) terlanjur tersimpan di
 match/profil lama; data lama TIDAK ditulis ulang. Modul ini hanya
 menyatukan pembacaan: filter, pencarian Tabel Excel,
@@ -8,7 +8,8 @@ evaluator/threshold per liga, parlay, dan dashboard Statistik Liga
 memperlakukan alias dan kanonis sebagai liga yang sama (mis.
 Poland I Liga 90003 = Poland 1. Liga 229; India I-League
 90008 = 848; El Salvador Apertura 11537, Guatemala Apertura
-11619, Georgia play-offs 90067 digabung ke 704).
+11619, Georgia play-offs 90067 digabung ke 704; Spain
+Primera Division RFEF Group 1 90068 = 17073).
 
 Sumber: workspace/review/sample_collection_20261206/
 league_code_registry.json (alias_of, audit kode Sofascore
@@ -85,6 +86,7 @@ LEAGUE_CODE_ALIASES = {
     90065: 186,   # Greece Super League 2
     90066: 1032,   # Thailand Thai Premier League
     90067: 704,   # Georgia Crystalbet Erovnuli Liga
+    90068: 17073,   # Spain Primera Division RFEF Group 1
 }
 
 CANONICAL_LEAGUE_NAMES = {
@@ -153,6 +155,7 @@ CANONICAL_LEAGUE_NAMES = {
     186: 'Greece Super League 2',
     1032: 'Thailand Thai Premier League',
     704: 'Georgia Crystalbet Erovnuli Liga',
+    17073: 'Spain Primera Division RFEF Group 1',
 }
 
 # Nama lama di profil/match lama -> kode kanonis, untuk baris tanpa
@@ -260,6 +263,9 @@ _LEAGUE_NAME_ALIASES = {
     'thai premier league': 1032,
     'georgia crystalbet erovnuli liga': 704,
     'play offs 1 2': 704,
+    'spain primera division rfef group 1': 17073,
+    'primera division rfef group 1': 17073,
+    'primera federacion group 1': 17073,
 }
 
 def _norm_name(name) -> str:

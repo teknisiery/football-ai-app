@@ -164,7 +164,7 @@ def test_sofascore_canonical_aliases_20261215():
     """Audit Sofascore 15 Des: 90008-90067 digabung ke kanonis,
     termasuk Apertura El Salvador/Guatemala dan Georgia play-offs."""
     from services.league_alias import LEAGUE_CODE_ALIASES
-    assert len(LEAGUE_CODE_ALIASES) == 65
+    assert len(LEAGUE_CODE_ALIASES) == 66
     assert canonical_league_code(90008) == 848
     assert canonical_league_name(90008) == "India I-League"
     assert canonical_league_code(90010) == 24
@@ -214,6 +214,19 @@ def test_source_mappings_keyed_canonical_no_temp_codes():
     assert futbol24["925"]["futbol24_id"] == 87659
     assert futbol24["925"]["futbol24_slug"] == "national/Honduras/Liga-Nacional-de-Futbol/2026-2027"
     assert goaloo["925"]["goaloo_id"] == 577
+    # Spain Primera Division RFEF Group 1: 90068 alias ke Sofascore
+    # 17073 sejak 2026-12-20; sumber Group 1 saja, goaloo kosong.
+    assert canonical_league_code(90068) == 17073
+    assert canonical_league_name(90068) == "Spain Primera Division RFEF Group 1"
+    assert league["17073"]["makeyourstats_id"] == 2333
+    assert futbol24["17073"]["futbol24_id"] == 88244
+    assert futbol24["17073"]["futbol24_slug"].endswith("/Grupo-1")
+    assert "17073" not in goaloo
+    # Anti-duplikat: ID sumber Group 1 hanya muncul sekali.
+    assert [k for k, v in league.items()
+            if v.get("makeyourstats_id") == 2333] == ["17073"]
+    assert [k for k, v in futbol24.items()
+            if v.get("futbol24_id") == 88244] == ["17073"]
 
 
 def test_fetch_entry_stats_id_only(monkeypatch):
@@ -224,3 +237,48 @@ def test_fetch_entry_stats_id_only(monkeypatch):
         lambda league_id, session=None: seen.update(id=league_id) or {"ok": 1})
     assert fetcher.fetch_entry_stats({"makeyourstats_id": 1010}) == {"ok": 1}
     assert seen["id"] == 1010
+
+
+def test_spain_rfef_group1_alias_exact_token_and_dedupe():
+    """Profil/match lama 90068 dan kanonis 17073 satu grup Group 1;
+    Group 2 (90069) tidak ikut, token kode exact bukan substring,
+    data asal tidak diubah."""
+    from services.excel_table import build_excel_table_with_metadata
+    from services.loading_optimizations import filter_excel_table
+    history = pd.DataFrame([
+        {"home_team": "Lugo", "away_team": "Barakaldo",
+         "league_code": 90068.0,
+         "league_name": "Spain Primera Division RFEF Group 1",
+         "kickoff_time": "2026-12-20 20:00"},
+        {"home_team": "CE Europa", "away_team": "Gimnastic",
+         "league_code": 90069.0,
+         "league_name": "Spain Primera Division RFEF Group 2",
+         "kickoff_time": "2026-12-20 22:00"},
+        {"home_team": "Team 117073", "away_team": "Other",
+         "league_code": 44, "league_name": "2. Bundesliga",
+         "kickoff_time": "2026-12-20 18:30"},
+    ])
+    pending = pd.DataFrame([
+        {"home_team": "Next", "away_team": "Match",
+         "league_code": 17073,
+         "league_name": "Spain Primera Division RFEF Group 1",
+         "kickoff_time": "2026-12-27 20:00"}])
+    table = build_excel_table_with_metadata(pending, history)
+    for query in ("17073", "90068", "Spain Primera Division RFEF Group 1"):
+        found = filter_excel_table(table, "Semua", query, None)
+        assert sorted(found["Match"].tolist()) == [
+            "Lugo vs Barakaldo", "Next vs Match"], query
+    found = filter_excel_table(table, "Semua", "117073", None)
+    assert found["Match"].tolist() == ["Team 117073 vs Other"]
+    assert league_code_mask(history, 17073).tolist() == [True, False, False]
+    profiles = pd.DataFrame([
+        {"league_code": 90068,
+         "league_name": "Spain Primera Division RFEF Group 1"},
+        {"league_code": 17073,
+         "league_name": "Spain Primera Division RFEF Group 1"},
+        {"league_code": 90069,
+         "league_name": "Spain Primera Division RFEF Group 2"},
+    ])
+    out = dedupe_league_profile(profiles)
+    assert sorted(out["league_code"].tolist()) == [17073, 90069]
+    assert profiles["league_code"].tolist() == [90068, 17073, 90069]

@@ -187,7 +187,7 @@ class TestRefresh:
 
     def test_mapping_file_loads(self):
         sources = load_league_sources()
-        assert len(sources) == 135  # + Tunisia Ligue 1 984 (makeyourstats 956) 2026-12-17
+        assert len(sources) == 136  # + Spain RFEF Group 1 17073 (makeyourstats 2333) 2026-12-20
         assert sources["11539"]["makeyourstats_id"] == 672
         assert sources["278"]["makeyourstats_id"] == 770
         assert sources["11541"]["makeyourstats_id"] == 755
@@ -258,6 +258,15 @@ class TestRefresh:
         assert resolve_league_code(925) == 925
         assert sources["11535"]["makeyourstats_id"] == 687
         assert sources["11535"]["country"] == "Costa Rica"
+        # Spain Primera Division RFEF Group 1: kode Sofascore 17073,
+        # makeyourstats 2333 (Group 1, bukan Group 2 = 2334); profil
+        # lama 90068 terhubung lewat alias, tanpa kunci sementara.
+        assert sources["17073"]["makeyourstats_id"] == 2333
+        assert sources["17073"]["country"] == "Spain"
+        assert sources["17073"]["profile_name"] == "Spain Primera Division RFEF Group 1"
+        assert resolve_league_code(90068) == 17073
+        assert resolve_league_code(17073) == 17073
+        assert "90068" not in sources
         # Bekas kode sementara 90001-90007: kunci kanonis Sofascore asli,
         # profil lama tetap terhubung lewat alias.
         expected = {

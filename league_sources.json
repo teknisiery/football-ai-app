@@ -889,5 +889,11 @@
     "country": "Tunisia",
     "league_name": "Ligue 1",
     "profile_name": "Tunisia Ligue 1"
+  },
+  "17073": {
+    "makeyourstats_id": 2333,
+    "country": "Spain",
+    "league_name": "Primera Division RFEF Group 1",
+    "profile_name": "Spain Primera Division RFEF Group 1"
   }
 }

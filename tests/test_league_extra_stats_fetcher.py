@@ -375,8 +375,8 @@ def test_mapping_files_load():
     assert f24["11535"]["futbol24_id"] == 86980
     assert g["11535"]["goaloo_id"] == 504
     assert g["11535"]["season"] == "2026-2027"
-    assert len(f24) == 134  # + Tunisia 984 dan Honduras 925 (2026-12-17)
-    assert len(g) == 82  # Tunisia goaloo belum terverifikasi, tidak ditambah
+    assert len(f24) == 135  # + Spain RFEF Group 1 17073 (2026-12-20)
+    assert len(g) == 82  # Tunisia/Spain RFEF goaloo belum terverifikasi
     # Tunisia Ligue 1 (984): Correct Score futbol24; round dari makeyourstats,
     # goaloo TUN D1 id belum terbukti sehingga tanpa entri goaloo.
     assert f24["984"]["futbol24_slug"] == "national/Tunisia/Ligue-Professionnelle-1/2026-2027"
@@ -393,6 +393,13 @@ def test_mapping_files_load():
     # bukan "Premier-League"/"Cymru-Premier" yang 404)
     assert f24["254"]["futbol24_slug"] == "national/Wales/Premier/2026-2027"
     assert f24["254"]["futbol24_id"] == 87183
+    # Spain Primera Division RFEF Group 1 (17073): Correct Score
+    # futbol24 Grupo-1; round dari makeyourstats. ID/sub-liga goaloo
+    # SPA D3 belum terbukti sehingga tanpa entri goaloo.
+    assert f24["17073"]["futbol24_slug"] == "national/Spain/Primera-Division-RFEF/2026-2027/Grupo-1"
+    assert f24["17073"]["futbol24_id"] == 88244
+    assert "17073" not in g
+    assert "90068" not in f24 and "90068" not in g
     assert "90044" not in f24  # alias lama Wales, tanpa entri duplikat
     # Ettan South punya sub_league_name
     assert g["68"].get("sub_league_name") == "South"
