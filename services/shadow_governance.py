@@ -166,6 +166,16 @@ SHADOW_REGISTRY = [
      "secondary_gates": "selisih Brier CS + Brier AH + Brier OU vs baseline",
      "min_sample": "1300 complete prospektif settle",
      "hypotheses": 1},
+    {"shadow": "ou_ht_sharp_fair", "freeze_date": "2026-12-20",
+     "primary_metric": "Brier fair sharp OU HT garis utama + Over 0,5 HT",
+     "secondary_gates": "coverage complete snapshot pra-kickoff",
+     "min_sample": "1300 complete prospektif settle",
+     "hypotheses": 1},
+    {"shadow": "btts_sharp_model", "freeze_date": "2026-12-20",
+     "primary_metric": "selisih Brier BTTS model-fair sharp berpasangan",
+     "secondary_gates": "ROI flat hipotetis EV>2% + CLV closing sharp",
+     "min_sample": "1300 complete prospektif settle",
+     "hypotheses": 1},
 ]
 TOTAL_HYPOTHESES = sum(r["hypotheses"] for r in SHADOW_REGISTRY)
 # Hipotesis primer + eksploratori (Ery 2026-12-17, kritik eksternal

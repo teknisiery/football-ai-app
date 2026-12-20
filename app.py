@@ -521,11 +521,19 @@ _REGISTRY_FALLBACK_LOCAL = [
      "selisih logloss CS shadow-baseline berpasangan",
      "selisih Brier CS + Brier AH + Brier OU vs baseline",
      "1300 complete prospektif settle", 1),
+    ("ou_ht_sharp_fair", "2026-12-20",
+     "Brier fair sharp OU HT garis utama + Over 0,5 HT",
+     "coverage complete snapshot pra-kickoff",
+     "1300 complete prospektif settle", 1),
+    ("btts_sharp_model", "2026-12-20",
+     "selisih Brier BTTS model-fair sharp berpasangan",
+     "ROI flat hipotetis EV>2% + CLV closing sharp",
+     "1300 complete prospektif settle", 1),
 ]
 
 
 def _normalize_shadow_registry_local(registry):
-    """Registri lengkap 48 + peran primer, menang modul lama."""
+    """Registri lengkap 50 + peran primer, menang modul lama."""
     rows, seen = [], set()
     for raw in (registry or []):
         if not isinstance(raw, dict):
@@ -949,6 +957,17 @@ except Exception as _exc:  # redeploy sebagian/modul rusak: shadow belum tersedi
     SHIN_1X2_COLUMNS = []
     compute_shin_1x2_shadow = None
     evaluate_shin_1x2_shadow = None
+try:
+    from services.ht_btts_shadow import (
+        HT_BTTS_COLUMNS,
+        compute_ht_btts_shadow,
+        evaluate_ht_btts_shadow,
+    )
+except Exception as _exc:  # redeploy sebagian/modul rusak: shadow belum tersedia
+    _record_local_import_error('services.ht_btts_shadow', _exc)
+    HT_BTTS_COLUMNS = []
+    compute_ht_btts_shadow = None
+    evaluate_ht_btts_shadow = None
 try:
     from services.bivariate_poisson_shadow import (
         BIVARIATE_POISSON_COLUMNS,
@@ -2431,6 +2450,23 @@ def get_match_prediction_summary(session: SessionManager, storage: StorageProvid
             summary["shin_1x2_shadow"] = {'error': str(e)}
     else:
         summary["shin_1x2_shadow"] = None
+    # Shadow OU HT + BTTS sharp OddsPapi (Ery 2026-12-20):
+    # tambahan prediksi prospektif Paper Rp0; kolom op_* kosong =
+    # incomplete shadow, bukan penolak upload/gate.
+    if compute_ht_btts_shadow is not None:
+        try:
+            _uploaded_hb = getattr(session, "uploaded_df", None)
+            _raw_hb = {}
+            if _uploaded_hb is not None and not _uploaded_hb.empty:
+                _raw_hb = _uploaded_hb.iloc[0].to_dict()
+            summary["ht_btts_shadow"] = (
+                compute_ht_btts_shadow(
+                    summary, row={**_raw_hb, **df.to_dict()},
+                    kickoff_time=df.get("kickoff_time")))
+        except Exception as e:
+            summary["ht_btts_shadow"] = {'error': str(e)}
+    else:
+        summary["ht_btts_shadow"] = None
     # Shadow bivariate Poisson c=0,05 + faktor kandang 1,240 (Ery
     # 2026-12-17): pencatatan saja, Paper Rp0, keputusan/stake/
     # threshold/gate tidak berubah.
@@ -7934,6 +7970,125 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                         "taruhan. Shadow tidak mengubah keputusan, "
                         "stake, threshold, atau gate produksi; "
                         "Paper Rp0.")
+        st.markdown("**Shadow OU HT + BTTS Sharp OddsPapi "
+                    "(prospektif)**")
+        if evaluate_ht_btts_shadow is None:
+            st.info("Modul shadow OU HT + BTTS belum tersedia pada "
+                    "deploy ini. Keputusan produksi tidak berubah.")
+        else:
+            _hb_cols = lambda df: [c for c in df.columns
+                                   if str(c).startswith(
+                                       ("htbtts_", "match_uid",
+                                        "home_ht_goals",
+                                        "away_ht_goals",
+                                        "home_goals", "away_goals",
+                                        "home_team", "away_team"))]
+            try:
+                _hb = _cached_by_data(
+                    "ht_btts_eval_v1",
+                    [(hist, _hb_cols(hist)),
+                     (pending_cc, _hb_cols(pending_cc)),
+                     (dataset_cc, _hb_cols(dataset_cc))],
+                    lambda: evaluate_ht_btts_shadow(
+                        hist, pending_df=pending_cc,
+                        dataset_df=dataset_cc))
+            except Exception as e:
+                _hb = None
+                st.info(f"Evaluator shadow OU HT + BTTS belum dapat "
+                        f"dihitung ({e}).")
+            if _hb is not None:
+                if not _hb.get("total_snapshot_n"):
+                    st.info("Belum ada snapshot shadow OU HT + BTTS. "
+                            "Snapshot mulai tersimpan pada Save "
+                            "Pending berikutnya bila kolom op_* "
+                            "OddsPapi ter-join; target 1300 complete "
+                            "prospektif settle per pasar, stake "
+                            "nyata Rp0.")
+                else:
+                    _learning_dl_df = pd.DataFrame([{
+                        "Pending": _hb.get("pending_n"),
+                        "OU HT settle": _hb.get("ou_ht_settled_n"),
+                        "Brier fair OU HT": _hb.get(
+                            "ou_ht_brier_fair"),
+                        "Over 0,5 HT settle": _hb.get(
+                            "ou_ht05_settled_n"),
+                        "Brier fair Over 0,5 HT": _hb.get(
+                            "ou_ht05_brier_fair"),
+                        "BTTS settle": _hb.get("btts_settled_n"),
+                        "Brier model BTTS": _hb.get(
+                            "btts_brier_model"),
+                        "Brier fair BTTS": _hb.get("btts_brier_fair"),
+                        "Selisih Brier BTTS (utama)": _hb.get(
+                            "btts_brier_diff_model_minus_fair"),
+                        "Taruhan shadow BTTS": _hb.get("btts_bet_n"),
+                        "Profit hipotetis BTTS": _hb.get(
+                            "btts_profit_hypothetical"),
+                        "ROI flat BTTS": _hb.get("btts_roi_flat"),
+                        "Progres": _hb.get("sample_progress"),
+                    }])
+                    st.dataframe(style_outcome_table(_learning_dl_df),
+                                 hide_index=True)
+                    render_learning_csv_download(
+                        "⬇️ Unduh CSV shadow OU HT + BTTS",
+                        _learning_dl_df,
+                        "learning-ou-ht-btts-shadow.csv",
+                        "dl_learning_ou_ht_btts")
+                    _hb_settled = _hb.get("settled") or []
+                    if _hb_settled:
+                        _hb_rows = []
+                        for _e in _hb_settled[-100:]:
+                            _badge = lambda _r: (
+                                f"<span style='background-color:"
+                                f"{paper_history_bg(_r)}; color:"
+                                f"{'black' if _r == 'PUSH' else 'white'};"
+                                f" padding:2px 8px; border-radius:8px;'>"
+                                f"{safe_html(_r or '-')}</span>")
+                            st.markdown(
+                                f"{safe_html(_e.get('match'))} "
+                                f"HT {safe_html(_e.get('ht'))} "
+                                f"FT {safe_html(_e.get('ft'))} · "
+                                f"OU HT {safe_html(_e.get('ou_ht_line'))} "
+                                f"{_badge(_e.get('ou_ht_outcome'))} · "
+                                f"BTTS {safe_html(_e.get('btts_side') or 'NO BET')} "
+                                f"{_badge(_e.get('btts_outcome'))}",
+                                unsafe_allow_html=True)
+                            _hb_rows.append({
+                                "Match": _e.get("match"),
+                                "Kickoff UTC": _e.get("kickoff_utc"),
+                                "HT": _e.get("ht"),
+                                "FT": _e.get("ft"),
+                                "OU HT line": _e.get("ou_ht_line"),
+                                "Hasil OU HT (OVER)": _e.get(
+                                    "ou_ht_outcome"),
+                                "Brier fair OU HT": _e.get(
+                                    "ou_ht_brier_fair"),
+                                "Sisi BTTS": _e.get("btts_side"),
+                                "Hasil BTTS": _e.get("btts_outcome"),
+                                "Brier model BTTS": _e.get(
+                                    "btts_brier_model"),
+                                "Brier fair BTTS": _e.get(
+                                    "btts_brier_fair"),
+                                "Profit hipotetis BTTS": _e.get(
+                                    "btts_profit_hypothetical"),
+                            })
+                        render_learning_csv_download(
+                            "⬇️ Unduh CSV hasil settle OU HT + BTTS",
+                            pd.DataFrame(_hb_rows),
+                            "learning-ou-ht-btts-settled.csv",
+                            "dl_learning_ou_ht_btts_settled")
+                    st.caption(
+                        f"Snapshot complete {_hb.get('complete_n', 0)}, "
+                        f"partial {_hb.get('partial_n', 0)}, "
+                        f"incomplete {_hb.get('incomplete_n', 0)}, "
+                        f"after_kickoff "
+                        f"{_hb.get('after_kickoff_n', 0)}. Metrik "
+                        "utama selisih Brier BTTS model-fair sharp "
+                        "(negatif = model lebih baik) dan Brier fair "
+                        "OU HT; sekunder ROI flat hipotetis "
+                        "Rp100.000. Warna hasil wajib tampil walau "
+                        "shadow. Shadow tidak mengubah keputusan, "
+                        "stake, threshold, atau gate produksi; "
+                        "Paper Rp0.")
         # Lazy: evaluator berat hanya dihitung bila dibuka, agar tab
         # Learning tidak membebani memori/cold start (Oh no 2026-12-13).
     if st.checkbox("Tampilkan Evaluator Forward Conf Segmen",
@@ -9231,6 +9386,35 @@ def main():
                             if bp_data and 'error' not in bp_data:
                                 for _col in BIVARIATE_POISSON_COLUMNS:
                                     row[_col] = bp_data.get(_col)
+                                row['summary_json'] = summary_to_json(summary)
+                            # Snapshot OU HT + BTTS sharp dibekukan
+                            # ulang tepat Save Pending; kolom op_*
+                            # kosong = incomplete shadow, Paper Rp0,
+                            # keputusan/gate tidak berubah.
+                            if compute_ht_btts_shadow is not None:
+                                try:
+                                    _raw_hb_save = {}
+                                    _uploaded_hb_save = getattr(
+                                        session, "uploaded_df", None)
+                                    if (_uploaded_hb_save is not None
+                                            and not _uploaded_hb_save.empty):
+                                        _raw_hb_save = (
+                                            _uploaded_hb_save.iloc[0]
+                                            .to_dict())
+                                    summary["ht_btts_shadow"] = (
+                                        compute_ht_btts_shadow(
+                                            summary,
+                                            row={**_raw_hb_save, **row},
+                                            kickoff_time=row.get(
+                                                'kickoff_time')))
+                                except Exception as e:
+                                    summary["ht_btts_shadow"] = {
+                                        'error': str(e)}
+                            hb_data = summary.get(
+                                'ht_btts_shadow') or {}
+                            if hb_data and 'error' not in hb_data:
+                                for _col in HT_BTTS_COLUMNS:
+                                    row[_col] = hb_data.get(_col)
                                 row['summary_json'] = summary_to_json(summary)
                             # Cap provenance model per prediksi:
                             # hash + trained_through wajib tersimpan.
