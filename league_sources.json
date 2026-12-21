@@ -895,5 +895,11 @@
     "country": "Spain",
     "league_name": "Primera Division RFEF Group 1",
     "profile_name": "Spain Primera Division RFEF Group 1"
+  },
+  "90069": {
+    "makeyourstats_id": 2334,
+    "country": "Spain",
+    "league_name": "Primera Division RFEF Group 2",
+    "profile_name": "Spain Primera Division RFEF Group 2"
   }
 }

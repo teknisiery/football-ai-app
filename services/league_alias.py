@@ -10,6 +10,10 @@ Poland I Liga 90003 = Poland 1. Liga 229; India I-League
 90008 = 848; El Salvador Apertura 11537, Guatemala Apertura
 11619, Georgia play-offs 90067 digabung ke 704; Spain
 Primera Division RFEF Group 1 90068 = 17073).
+Spain Primera Division RFEF Group 2 tidak punya kode Sofascore
+khusus grup (17073 turnamen dua grup, khusus Group 1 di aplikasi),
+jadi 90069 adalah kode kanonisnya sendiri: bukan alias, tidak
+boleh digabung ke 17073.
 
 Sumber: workspace/review/sample_collection_20261206/
 league_code_registry.json (alias_of, audit kode Sofascore
@@ -156,6 +160,8 @@ CANONICAL_LEAGUE_NAMES = {
     1032: 'Thailand Thai Premier League',
     704: 'Georgia Crystalbet Erovnuli Liga',
     17073: 'Spain Primera Division RFEF Group 1',
+    # Bukan kode Sofascore: kode kanonis sendiri Group 2 (lihat docstring).
+    90069: 'Spain Primera Division RFEF Group 2',
 }
 
 # Nama lama di profil/match lama -> kode kanonis, untuk baris tanpa
@@ -266,6 +272,9 @@ _LEAGUE_NAME_ALIASES = {
     'spain primera division rfef group 1': 17073,
     'primera division rfef group 1': 17073,
     'primera federacion group 1': 17073,
+    'spain primera division rfef group 2': 90069,
+    'primera division rfef group 2': 90069,
+    'primera federacion group 2': 90069,
 }
 
 def _norm_name(name) -> str:

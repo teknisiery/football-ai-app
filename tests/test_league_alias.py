@@ -191,7 +191,10 @@ def test_source_mappings_keyed_canonical_no_temp_codes():
     for fn in ("league_sources.json", "futbol24_sources.json",
                "goaloo_sources.json"):
         data = json.loads((base / fn).read_text())
-        assert not [k for k in data if str(k).startswith("900")], fn
+        # Satu-satunya pengecualian: 90069 Spain RFEF Group 2 adalah
+        # kode kanonis sendiri (tidak ada kode Sofascore khusus grup).
+        assert [k for k in data if str(k).startswith("900")] in (
+            [], ["90069"]), fn
     league = json.loads((base / "league_sources.json").read_text())
     assert league["848"]["makeyourstats_id"] == 1010
     assert league["24"]["makeyourstats_id"] is not None
@@ -227,6 +230,20 @@ def test_source_mappings_keyed_canonical_no_temp_codes():
             if v.get("makeyourstats_id") == 2333] == ["17073"]
     assert [k for k, v in futbol24.items()
             if v.get("futbol24_id") == 88244] == ["17073"]
+    # Spain RFEF Group 2: 90069 kanonis sendiri, BUKAN alias 17073.
+    from services.league_alias import LEAGUE_CODE_ALIASES
+    assert 90069 not in LEAGUE_CODE_ALIASES
+    assert canonical_league_code(90069) == 90069
+    assert canonical_league_name(90069) == \
+        "Spain Primera Division RFEF Group 2"
+    assert league["90069"]["makeyourstats_id"] == 2334
+    assert futbol24["90069"]["futbol24_id"] == 88245
+    assert futbol24["90069"]["futbol24_slug"].endswith("/Grupo-2")
+    assert "90069" not in goaloo
+    assert [k for k, v in league.items()
+            if v.get("makeyourstats_id") == 2334] == ["90069"]
+    assert [k for k, v in futbol24.items()
+            if v.get("futbol24_id") == 88245] == ["90069"]
 
 
 def test_fetch_entry_stats_id_only(monkeypatch):
@@ -271,6 +288,56 @@ def test_spain_rfef_group1_alias_exact_token_and_dedupe():
     found = filter_excel_table(table, "Semua", "117073", None)
     assert found["Match"].tolist() == ["Team 117073 vs Other"]
     assert league_code_mask(history, 17073).tolist() == [True, False, False]
+    profiles = pd.DataFrame([
+        {"league_code": 90068,
+         "league_name": "Spain Primera Division RFEF Group 1"},
+        {"league_code": 17073,
+         "league_name": "Spain Primera Division RFEF Group 1"},
+        {"league_code": 90069,
+         "league_name": "Spain Primera Division RFEF Group 2"},
+    ])
+    out = dedupe_league_profile(profiles)
+    assert sorted(out["league_code"].tolist()) == [17073, 90069]
+    assert profiles["league_code"].tolist() == [90068, 17073, 90069]
+
+
+def test_spain_rfef_group2_own_code_exact_token_separate():
+    """90069 Group 2 terpisah dari 17073/90068 Group 1 di pencarian
+    Tabel Excel exact-token, mask, dan dedupe; data asal utuh."""
+    from services.excel_table import build_excel_table_with_metadata
+    from services.loading_optimizations import filter_excel_table
+    history = pd.DataFrame([
+        {"home_team": "Lugo", "away_team": "Barakaldo",
+         "league_code": 90068.0,
+         "league_name": "Spain Primera Division RFEF Group 1",
+         "kickoff_time": "2026-12-20 20:00"},
+        {"home_team": "CE Europa", "away_team": "Gimnastic",
+         "league_code": 90069.0,
+         "league_name": "Spain Primera Division RFEF Group 2",
+         "kickoff_time": "2026-12-21 00:00"},
+        {"home_team": "Team 190069", "away_team": "Other",
+         "league_code": 44, "league_name": "2. Bundesliga",
+         "kickoff_time": "2026-12-20 18:30"},
+    ])
+    pending = pd.DataFrame([
+        {"home_team": "Next", "away_team": "Group1",
+         "league_code": 17073,
+         "league_name": "Spain Primera Division RFEF Group 1",
+         "kickoff_time": "2026-12-27 20:00"}])
+    table = build_excel_table_with_metadata(pending, history)
+    for query in ("90069", "Spain Primera Division RFEF Group 2"):
+        found = filter_excel_table(table, "Semua", query, None)
+        assert found["Match"].tolist() == ["CE Europa vs Gimnastic"], query
+    for query in ("17073", "90068"):
+        found = filter_excel_table(table, "Semua", query, None)
+        assert sorted(found["Match"].tolist()) == [
+            "Lugo vs Barakaldo", "Next vs Group1"], query
+    found = filter_excel_table(table, "Semua", "190069", None)
+    assert found["Match"].tolist() == ["Team 190069 vs Other"]
+    assert league_code_mask(history, 90069).tolist() == [False, True, False]
+    assert league_code_mask(history, 17073).tolist() == [True, False, False]
+    assert league_group_key(90069, "Spain Primera Division RFEF Group 2") != \
+        league_group_key(17073, "Spain Primera Division RFEF Group 1")
     profiles = pd.DataFrame([
         {"league_code": 90068,
          "league_name": "Spain Primera Division RFEF Group 1"},

@@ -187,7 +187,7 @@ class TestRefresh:
 
     def test_mapping_file_loads(self):
         sources = load_league_sources()
-        assert len(sources) == 136  # + Spain RFEF Group 1 17073 (makeyourstats 2333) 2026-12-20
+        assert len(sources) == 137  # + Spain RFEF Group 2 90069 (makeyourstats 2334) 2026-12-21
         assert sources["11539"]["makeyourstats_id"] == 672
         assert sources["278"]["makeyourstats_id"] == 770
         assert sources["11541"]["makeyourstats_id"] == 755
@@ -267,6 +267,14 @@ class TestRefresh:
         assert resolve_league_code(90068) == 17073
         assert resolve_league_code(17073) == 17073
         assert "90068" not in sources
+        # Spain RFEF Group 2: tidak ada kode Sofascore khusus grup
+        # (17073 dua grup, khusus Group 1), jadi 90069 kode kanonis
+        # sendiri berkunci sumber; bukan alias ke 17073.
+        assert sources["90069"]["makeyourstats_id"] == 2334
+        assert sources["90069"]["country"] == "Spain"
+        assert sources["90069"]["profile_name"] == \
+            "Spain Primera Division RFEF Group 2"
+        assert resolve_league_code(90069) == 90069
         # Bekas kode sementara 90001-90007: kunci kanonis Sofascore asli,
         # profil lama tetap terhubung lewat alias.
         expected = {
