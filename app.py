@@ -3045,9 +3045,16 @@ def render_pending(session: SessionManager, storage: StorageProvider, predictor=
             _league_labels.setdefault(league_row_key(_row), _label)
     _league_options = ["ALL"] + sorted(set(_league_labels.values()))
     with tab_l: league = st.selectbox("League", _league_options)
-    with tab_c: conf = st.radio(
-        "Confidence (R&D match baru; legacy match lama)",
-        CONFIDENCE_FILTER_OPTIONS, horizontal=True)
+    with tab_c:
+        conf = st.radio(
+            "Blend pasar–model (belum terbukti; match baru) / "
+            "legacy (match lama) — filter riset, bukan ranking",
+            CONFIDENCE_FILTER_OPTIONS, horizontal=True)
+        st.caption(
+            "Bin blend belum terbukti monoton (audit 21 Des 2026, "
+            "n=334): 48–52% winrate 47,9%, 52–55% 54,6% tetapi CLV "
+            "-8,24%, ≥55% n kecil historis terbalik. Warna netral; "
+            "jangan pakai filter ini untuk ranking/shortlist.")
     if status!="ALL": df = df[df['prediction_status']==status]
     if league!="ALL":
         df = df[df.apply(
@@ -4301,11 +4308,10 @@ def confidence_calibration_text(row, market):
     if is_confidence_rd(row):
         rd = main_confidence(row, market)
         if rd is None:
-            return f"Confidence {label} (R&D): -"
+            return f"Blend pasar–model {label} (belum terbukti): -"
         display = confidence_display_text(row, market) or confidence_display_range(rd)
-        return (f"Confidence {label} (R&D): {display} "
-                f"(blend pasar 80% + model 20%, rentang tampil cap 60%; "
-                f"exact tersimpan tidak diubah)")
+        return (f"Blend pasar–model {label} (belum terbukti): {display} "
+                f"(pasar 80% + model 20%; exact tersimpan tidak diubah)")
     production = _safe_float(row.get(f'cc_{market}_confidence_production'))
     shadow = _safe_float(row.get(f'cc_{market}_confidence_shadow'))
     if production is None and shadow is None:
@@ -4560,7 +4566,7 @@ def render_excel_table(session: SessionManager, storage: StorageProvider):
         "htbtts_status", "htbtts_btts_yes_price", "htbtts_ou_ht_line",
         "ls_status", "ls_best_over_odds"]
     table = _cached_by_data(
-        "excel_table_shadow_v5",
+        "excel_table_shadow_v6_conf_honest",
         [(pending_df, _excel_cols), (history_df, _excel_cols)],
         lambda: build_excel_table_with_metadata(pending_df, history_df))
     if table.empty:
@@ -4631,7 +4637,19 @@ def render_excel_table(session: SessionManager, storage: StorageProvider):
             filtered = filtered[
                 dates.notna() & (dates >= start_date) & (dates <= end_date)]
 
-    display = filtered[EXCEL_TABLE_COLUMNS].reset_index(drop=True)
+    # Daftar kolom milik entrypoint agar modul excel_table lama saat
+    # redeploy sebagian tidak menyembunyikan kolom shadow; kolom
+    # hilang ditambah kosong (fail-open tampilan).
+    _display_columns = [
+        "Tanggal", "Match", "Tips OU", "Odds OU", "Stake OU",
+        "Tips AH", "Odds AH", "Stake AH", "Result HT:FT",
+        "Tips Result OU", "Profit OU", "Tips Result AH", "Profit AH",
+        "htbtts_status", "htbtts_btts_yes_price", "htbtts_ou_ht_line",
+        "ls_status", "ls_best_over_odds"]
+    for _col in _display_columns:
+        if _col not in filtered.columns:
+            filtered[_col] = None
+    display = filtered[_display_columns].reset_index(drop=True)
     st.caption(
         f"{len(display)} match tampil "
         f"({int((filtered['_status'] == 'Pending').sum())} Pending, "
@@ -4672,6 +4690,16 @@ def render_excel_table(session: SessionManager, storage: StorageProvider):
                 "Tips Result AH", width="medium"),
             "Profit AH": st.column_config.NumberColumn(
                 "Profit AH", format="Rp%+,.0f", width="small"),
+            "htbtts_status": st.column_config.TextColumn(
+                "htbtts_status", width="small"),
+            "htbtts_btts_yes_price": st.column_config.NumberColumn(
+                "htbtts_btts_yes_price", format="%.2f", width="small"),
+            "htbtts_ou_ht_line": st.column_config.NumberColumn(
+                "htbtts_ou_ht_line", format="%.2f", width="small"),
+            "ls_status": st.column_config.TextColumn(
+                "ls_status", width="small"),
+            "ls_best_over_odds": st.column_config.NumberColumn(
+                "ls_best_over_odds", format="%.2f", width="small"),
         },
     )
     st.download_button(
@@ -6960,7 +6988,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                 "model_raw": "Model mentah",
                 "market": "Pasar de-vig",
                 "blend80_20": "Blend pasar 80/model 20",
-                "shadow": "Confidence R&D",
+                "shadow": "Blend pasar–model (belum terbukti)",
             }
             for market in ("ou", "ah"):
                 market_eval = cc_eval.get(market, {})
@@ -7000,7 +7028,7 @@ def render_learning(session: SessionManager, storage: StorageProvider):
                             "Kickoff": entry.get("kickoff_time"),
                             "Status": entry.get("status"),
                             "Sisi/garis": side_line,
-                            "Confidence R&D": (
+                            "Blend pasar–model (belum terbukti)": (
                                 confidence_display_range(shadow) or "-"),
                             "Stake": (
                                 f"Rp{stake:,.0f}" if stake is not None else "-"),

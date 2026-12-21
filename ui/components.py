@@ -75,10 +75,7 @@ def render_prediction_card(summary: dict):
     def conf_color(pct, rd_era=False):
         # Skala R&D realistis ~48-55%; legacy match lama skala lama.
         if rd_era:
-            if pct >= 55: return "#16a34a"
-            elif pct >= 52: return "#65a30d"
-            elif pct >= 50: return "#eab308"
-            else: return "#334155"
+            return "#475569"  # netral: bin belum terbukti (audit 21 Des 2026)
         if pct >= 80: return "#16a34a"
         elif pct >= 70: return "#65a30d"
         elif pct >= 60: return "#eab308"
@@ -106,7 +103,7 @@ def render_prediction_card(summary: dict):
     # Baris pertama metrik
     _render_horizontal_metric_row([
         ("⚽", "Expected Goal", f"{expected_goal:.2f}", eg_c(expected_goal)),
-        ("📈", "Confidence OU (R&D)" if _rd_era else "Confidence OU (legacy)",
+        ("📈", "Blend pasar–model OU (belum terbukti)" if _rd_era else "Confidence OU (legacy)",
          (confidence_display_text(summary, 'ou') or confidence_display_range(confidence_ou) or "-") if _rd_era else (f"{confidence_ou:.0%}" if confidence_ou is not None else "-"),
          conf_color((confidence_ou or 0) * 100, _rd_era)),
         ("💰", "EV Over", f"{ev_over:+.3f}<br>Odds: {over_odds:.2f}", ev_c(ev_over)),
@@ -176,7 +173,7 @@ def render_prediction_card(summary: dict):
                     continue
                 _row = dict(summary); _row[f'confidence_{market}_rd'] = rd
                 _disp = confidence_display_text(_row, market) or confidence_display_range(rd)
-                parts.append(f"{market.upper()} R&D {_disp}")
+                parts.append(f"{market.upper()} blend {_disp}")
             else:
                 if production is None and shadow is None:
                     continue

@@ -87,7 +87,13 @@ def shadow_line(row):
             return None
         parts = []
         label = None
-        if status is not None and status != "complete":
+        if status is None:
+            # Baris lama (mis. Basel): ls_* ada tetapi htbtts_* belum
+            # tercatat; tampilkan alasan, jangan diam.
+            parts.append(
+                "shadow OU HT/BTTS incomplete: belum tercatat "
+                "(baris lama)")
+        elif status != "complete":
             reason = _text(_get(row, "htbtts_status_reason")) \
                 or status
             parts.append(f"shadow OU HT/BTTS incomplete: {reason}")

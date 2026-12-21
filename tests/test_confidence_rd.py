@@ -74,7 +74,7 @@ def test_row_freezes_rd_and_overwrites_serialized_legacy():
     assert is_confidence_rd(row)
     assert main_confidence(row, "ou") == 0.53
     assert main_confidence(row, "ah") == 0.52
-    assert confidence_label(row, "ou") == "Confidence OU (R&D)"
+    assert confidence_label(row, "ou") == "Blend pasar–model OU (belum terbukti)"
 
 
 def test_old_row_unchanged_and_labeled_legacy():
@@ -105,8 +105,10 @@ def test_filter_era_aware_legacy_not_ranked_as_rd():
 
 
 def test_badge_color_rd_scale():
-    assert confidence_badge_color(0.56, True) == "#16a34a"
-    assert confidence_badge_color(0.53, True) == "#65a30d"
+    # Audit 21 Des 2026: semua bin R&D netral, tanpa hijau bertingkat.
+    assert confidence_badge_color(0.56, True) == "#475569"
+    assert confidence_badge_color(0.53, True) == "#475569"
+    assert confidence_badge_color(0.50, True) == "#475569"
     assert confidence_badge_color(0.53, False) == "#334155"
     assert confidence_badge_color(0.86, False) == "#16a34a"
 
@@ -148,7 +150,7 @@ def test_app_wiring_no_legacy_display_for_new_matches():
     assert "CONFIDENCE_FILTER_OPTIONS" in app
     assert '">90%"' not in app
     # Kartu: label R&D/legacy, legacy tidak tampil match baru.
-    assert "Confidence OU (R&D)" in ui
+    assert "Blend pasar–model OU (belum terbukti)" in ui
     assert "Confidence OU (legacy)" in ui
     assert "Confidence produksi" not in app
     assert "Confidence shadow" not in app
@@ -165,11 +167,13 @@ def test_confidence_display_range_cap_and_zone():
         confidence_display_range, confidence_display_text)
     assert confidence_display_range(0.535) == "52–55%"
     assert confidence_display_range(0.50) == "48–52%"
-    assert confidence_display_range(0.72) == "60% (cap)"
+    assert confidence_display_range(0.72) == "≥55% (n kecil, belum terbukti)"
+    assert confidence_display_range(0.565) == "≥55% (n kecil, belum terbukti)"
     row = {"confidence_rd_version": "confidence-rd-v1",
            "confidence_ou_rd": 0.50, "cc_ou_side": "UNDER"}
     assert confidence_display_text(row, "ou") == (
-        "UNDER · 48–52% · zona NO BET 48–52% (shadow/display)")
+        "UNDER · 48–52% · zona NO BET 48–52% (shadow/display) · "
+        "historis bin 48–52%: n=235, winrate 47.9%")
     legacy = {"confidence_ou": 0.82, "prediction": "OVER"}
     assert confidence_display_text(legacy, "ou") is None
 
@@ -193,8 +197,18 @@ def test_confidence_display_tahan_nilai_duplikat_dan_aneh():
         index=["confidence_rd_version", "confidence_rd_version",
                "confidence_ou_rd", "confidence_ou_rd"])
     assert is_confidence_rd(row) is True
-    assert confidence_display_text(row, "ou") == "52–55%"
+    assert confidence_display_text(row, "ou") == (
+        "52–55% · historis bin 52–55%: n=81, winrate 54.6%")
     assert confidence_display_range("bukan angka") is None
     assert confidence_display_range(float("nan")) is None
     assert bin_proof(0.53, 0.51, "300")["proven"] is True
     assert bin_proof(None, None, None)["proven"] is False
+
+
+def test_shadow_display_baris_lama_belum_tercatat():
+    from services.shadow_display import shadow_line
+    found = shadow_line({"ls_status": "complete",
+                         "ls_best_over_odds": 2.08,
+                         "ls_best_over_bookmaker": "Sbobet"})
+    assert found is not None
+    assert "belum tercatat (baris lama)" in found[0]

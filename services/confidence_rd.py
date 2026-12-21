@@ -50,8 +50,8 @@ CONFIDENCE_RD_COLUMNS = [
 
 CONFIDENCE_FILTER_OPTIONS = [
     "ALL",
-    "R&D ≥52%",
-    "R&D ≥55%",
+    "Blend ≥52% (belum terbukti)",
+    "Blend ≥55% (belum terbukti)",
     "Legacy >70%",
 ]
 
@@ -127,8 +127,9 @@ def main_confidence(row, market) -> Optional[float]:
 
 def confidence_label(row, market) -> str:
     label = str(market or "").strip().upper()
-    era = "R&D" if is_confidence_rd(row) else "legacy"
-    return f"Confidence {label} ({era})"
+    if is_confidence_rd(row):
+        return f"Blend pasar–model {label} (belum terbukti)"
+    return f"Confidence {label} (legacy)"
 
 
 def apply_confidence_rd_to_summary(summary, snapshot_at=None):
@@ -193,13 +194,10 @@ def confidence_badge_color(value, rd_era) -> str:
     """Warna badge Pending; skala R&D realistis ~48-55%, legacy lama."""
     pct = (_num(value) or 0.0) * 100.0
     if rd_era:
-        if pct >= 55:
-            return "#16a34a"
-        if pct >= 52:
-            return "#65a30d"
-        if pct >= 50:
-            return "#eab308"
-        return "#334155"
+        # Audit 21 Des 2026 (n=334): bin tidak monoton, >=55% terbalik.
+        # Satu warna netral semua bin sampai bin terbukti; hijau
+        # bertingkat menyiratkan keunggulan yang belum ada.
+        return "#475569"
     if pct >= 80:
         return "#16a34a"
     if pct >= 70:
@@ -227,9 +225,9 @@ def confidence_filter_mask(df, option):
     conf = pd.to_numeric(
         df.get("confidence_ou", pd.Series(index=df.index)),
         errors="coerce")
-    if option == "R&D ≥52%":
+    if option in ("Blend ≥52% (belum terbukti)", "R&D ≥52%"):
         return rd & (conf >= 0.52)
-    if option == "R&D ≥55%":
+    if option in ("Blend ≥55% (belum terbukti)", "R&D ≥55%"):
         return rd & (conf >= 0.55)
     if option == "Legacy >70%":
         return (~rd) & (conf > 0.70)
@@ -248,17 +246,41 @@ def confidence_display_range(value) -> Optional[str]:
     prob = _prob(value)
     if prob is None:
         return None
-    if prob >= CONFIDENCE_DISPLAY_CAP:
-        return "60% (cap)"
     if prob < 0.48:
         return "<48%"
     if prob < 0.52:
         return "48–52%"
     if prob < 0.55:
         return "52–55%"
-    if prob < 0.58:
-        return "55–58%"
-    return "58–60%"
+    # >=55% digabung: n kecil dan historis terbalik (audit 21 Des
+    # 2026), jangan tampil presisi 55-58/58-60/cap seolah terbukti.
+    return "≥55% (n kecil, belum terbukti)"
+
+
+# Historis bin OU audit 21 Des 2026, anchor80 complete settle n=334:
+# (label, n, winrate fraksional). Tampilan bukti, bukan gerbang.
+BIN_HISTORY_OU = [
+    ("<48%", 9, 0.361),
+    ("48–52%", 235, 0.479),
+    ("52–55%", 81, 0.546),
+    ("≥55%", 9, 0.444),
+]
+
+
+def confidence_bin_history(value) -> Optional[str]:
+    """n + winrate historis bin OU dari audit; kosong tidak dikarang."""
+    prob = _prob(value)
+    if prob is None:
+        return None
+    if prob < 0.48:
+        label, n, win = BIN_HISTORY_OU[0]
+    elif prob < 0.52:
+        label, n, win = BIN_HISTORY_OU[1]
+    elif prob < 0.55:
+        label, n, win = BIN_HISTORY_OU[2]
+    else:
+        label, n, win = BIN_HISTORY_OU[3]
+    return f"historis bin {label}: n={n}, winrate {win:.1%}"
 
 
 def confidence_zone(value) -> Optional[str]:
@@ -304,6 +326,11 @@ def confidence_display_text(row, market) -> Optional[str]:
     zone = confidence_zone(value)
     if zone:
         parts.append(zone)
+    if value is not None and value >= 0.55:
+        parts.append("model melawan pasar ekstrem — historis terbalik")
+    history = confidence_bin_history(value)
+    if history and str(market).lower() == "ou":
+        parts.append(history)
     return " · ".join(parts)
 
 
