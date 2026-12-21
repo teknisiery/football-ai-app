@@ -15,6 +15,8 @@ EXPECTED_COLUMNS = [
     "Tanggal", "Match", "Tips OU", "Odds OU", "Stake OU",
     "Tips AH", "Odds AH", "Stake AH", "Result HT:FT",
     "Tips Result OU", "Profit OU", "Tips Result AH", "Profit AH",
+    "htbtts_status", "htbtts_btts_yes_price", "htbtts_ou_ht_line",
+    "ls_status", "ls_best_over_odds",
 ]
 
 

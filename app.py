@@ -1033,6 +1033,13 @@ except Exception as _exc:  # redeploy sebagian: tabel Excel belum tersedia
     build_excel_table_with_metadata = None
     style_excel_table = None
 try:
+    from services.shadow_display import shadow_line
+except Exception as _exc:  # redeploy sebagian: baris shadow tidak tampil
+    _record_local_import_error('services.shadow_display', _exc)
+
+    def shadow_line(row):
+        return None
+try:
     from services.outcome_colors import (
         OUTCOME_LEGEND,
         outcome_bg,
@@ -3296,6 +3303,7 @@ def render_pending(session: SessionManager, storage: StorageProvider, predictor=
                         st.markdown(f"<p style='margin:2px 0;'>{safe_html(line)}</p>", unsafe_allow_html=True)
                 else:
                     st.markdown("<p>Belum ada rekomendasi.</p>", unsafe_allow_html=True)
+                render_shadow_line(row)
                 # Keterangan tambahan bila ada pasar yang di-veto coherence
                 # (mis. 1X2 bertentangan dengan top-3 Correct Score) — jangan
                 # hanya tampil "NO BET" tanpa alasan.
@@ -3898,6 +3906,27 @@ def paper_history_bg(result):
     tidak mengubah profit nyata/stake/keputusan.
     """
     return outcome_bg(result)
+
+
+def render_shadow_line(row):
+    """Baris ringkas shadow htbtts_*/ls_* per match, fail-open.
+
+    Warna hasil win/half/push/lose sesudah settle, abu-abu sebelum
+    settle; incomplete tampil dengan alasan. Murni tampilan field
+    tersimpan, tidak mengubah keputusan/stake/gate.
+    """
+    try:
+        found = shadow_line(row)
+        if not found:
+            return
+        text, label = found
+        bg = outcome_bg(label) if label else "#334155"
+        st.markdown(
+            f"<div style='background-color:{bg}; padding:6px 8px; "
+            f"border-radius:8px; margin:4px 0; color:white;'>"
+            f"{safe_html(text)}</div>", unsafe_allow_html=True)
+    except Exception:
+        return
 
 def learning_csv_bytes(frame):
     """CSV UTF-8 BOM dari tabel Learning; kosong -> bytes kosong."""
@@ -4527,9 +4556,11 @@ def render_excel_table(session: SessionManager, storage: StorageProvider):
         "ou_paper_would_be_active", "ou_model_line",
         "ou_selected_odds", "ah_paper_mode",
         "ah_paper_stake_hypothetical", "ah_stake_would_be",
-        "ah_selected_odds", "ah_line"]
+        "ah_selected_odds", "ah_line",
+        "htbtts_status", "htbtts_btts_yes_price", "htbtts_ou_ht_line",
+        "ls_status", "ls_best_over_odds"]
     table = _cached_by_data(
-        "excel_table_paper_ou_v4",
+        "excel_table_shadow_v5",
         [(pending_df, _excel_cols), (history_df, _excel_cols)],
         lambda: build_excel_table_with_metadata(pending_df, history_df))
     if table.empty:
@@ -4941,6 +4972,7 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
                         f"Skor: {score} | {confidence_text}{ou_odds_stake_text(row)} | {status} | {profit_str}"
                         f"</div>", unsafe_allow_html=True
                     )
+                    render_shadow_line(row)
                     continue
                 if status == "NO BET":
                     # NO BET tetap dinilai benar/salah (arah OU vs total gol).
@@ -4957,6 +4989,7 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
                     f"Skor: {score} | {confidence_text}{ou_odds_stake_text(row)} | {status} | {profit_str}"
                     f"</div>", unsafe_allow_html=True
                 )
+                render_shadow_line(row)
 
 
 def render_1x2_history(session: SessionManager, storage: StorageProvider):
@@ -6030,11 +6063,15 @@ def render_history(session: SessionManager, storage: StorageProvider):
                 _status = format_no_bet_status(ou_nobet(_rd))
         _statuses.append(_status)
     _hist_view['status_ou'] = _statuses
+    _hist_view['shadow_htbtts_ls'] = [
+        (shadow_line(_r.to_dict()) or ('', None))[0]
+        for _, _r in _hist_view.iterrows()]
     _hist_view = _hist_view.rename(columns={
         'settlement_time': 'settlement_time (UTC)'})
     st.dataframe(style_outcome_table(_hist_view[[
         'settlement_time (UTC)', 'home_team', 'away_team', 'prediction',
-        'recommendation', 'status_ou', 'home_goals', 'away_goals']]))
+        'recommendation', 'status_ou', 'shadow_htbtts_ls',
+        'home_goals', 'away_goals']]))
 
 
 def render_cs_history(session: SessionManager, storage: StorageProvider):

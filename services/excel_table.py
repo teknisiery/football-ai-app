@@ -35,6 +35,13 @@ EXCEL_TABLE_COLUMNS = [
     "Profit OU",
     "Tips Result AH",
     "Profit AH",
+    # Shadow per match (2026-12-21): field tersimpan htbtts_*/ls_*,
+    # kosong pada baris lama, tidak mengubah keputusan/stake.
+    "htbtts_status",
+    "htbtts_btts_yes_price",
+    "htbtts_ou_ht_line",
+    "ls_status",
+    "ls_best_over_odds",
 ]
 
 METADATA_COLUMNS = ["_status", "_league", "_kickoff_dt", "_search"]
@@ -436,6 +443,12 @@ def _row_to_excel(row: dict, status: str) -> dict:
         "Profit OU": _money(profit_ou),
         "Tips Result AH": result_ah,
         "Profit AH": _money(profit_ah),
+        "htbtts_status": _text(row.get("htbtts_status")),
+        "htbtts_btts_yes_price": _odds(
+            row.get("htbtts_btts_yes_price")),
+        "htbtts_ou_ht_line": _num(row.get("htbtts_ou_ht_line")),
+        "ls_status": _text(row.get("ls_status")),
+        "ls_best_over_odds": _odds(row.get("ls_best_over_odds")),
         "_status": status,
         "_league": league,
         "_kickoff_dt": kickoff,
