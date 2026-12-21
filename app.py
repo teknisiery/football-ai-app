@@ -1033,10 +1033,12 @@ except Exception as _exc:  # redeploy sebagian: tabel Excel belum tersedia
     build_excel_table_with_metadata = None
     style_excel_table = None
 try:
-    from services.shadow_display import shadow_line
+    from services.shadow_display import postponed_label, shadow_line
 except Exception as _exc:  # redeploy sebagian: baris shadow tidak tampil
     _record_local_import_error('services.shadow_display', _exc)
 
+    def postponed_label(row):
+        return None
     def shadow_line(row):
         return None
 try:
@@ -3114,9 +3116,24 @@ def render_pending(session: SessionManager, storage: StorageProvider, predictor=
             )
         with cols[1]:
             ko_label = format_kickoff_wib(row.get('kickoff_time'))
-            live_badge = " 🔴 LIVE" if is_likely_live(row.get('kickoff_time')) else ""
+            _postponed = None
+            try:
+                _postponed = postponed_label(row)
+            except Exception:
+                _postponed = None
+            live_badge = ("" if _postponed else
+                          " 🔴 LIVE" if is_likely_live(
+                              row.get('kickoff_time')) else "")
             ko_text = f" • KO {ko_label}" if ko_label else ""
-            with st.expander(f"▶ {home_safe} vs {away_safe}{ko_text}{live_badge}"):
+            _postponed_badge = " ⏸️ DITUNDA" if _postponed else ""
+            with st.expander(
+                    f"▶ {home_safe} vs {away_safe}{ko_text}"
+                    f"{live_badge}{_postponed_badge}"):
+                if _postponed:
+                    st.warning(
+                        _postponed + ". Baris dan prediksi pra-KO "
+                        "dipertahankan; settlement menunggu jadwal "
+                        "resmi. Paper Rp0.")
                 lines = []
                 pred_str = str(row.get('prediction', '')).strip()
                 rec_str = str(row.get('recommendation', '')).strip()

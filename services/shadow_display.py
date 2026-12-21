@@ -150,3 +150,28 @@ def shadow_line(row):
         return "Shadow: " + " · ".join(parts), label
     except Exception:
         return None
+
+
+# Status tunda terverifikasi manual (21 Des 2026): match sah yang
+# belum selesai, bukan fixture salah. Kunci tim persis + tanggal KO
+# tersimpan; baris/prediksi tidak dihapus, settlement menunggu
+# jadwal resmi dua sumber.
+POSTPONED_LABELS = {
+    ("basel", "zurich", "2026-12-20"): (
+        "⏸️ DITUNDA — dihentikan menit 14–15 skor 1-0 hujan deras, "
+        "lanjut 2027, tanggal belum diumumkan"),
+    ("stellenbosch", "mamelodi sundowns", "2026-12-20"): (
+        "⏸️ DITUNDA — insiden medis sebelum KO, "
+        "tanggal baru belum diumumkan"),
+}
+
+
+def postponed_label(row):
+    """Label tunda kartu Pending, atau None; fail-open."""
+    try:
+        home = str(_get(row, "home_team") or "").strip().lower()
+        away = str(_get(row, "away_team") or "").strip().lower()
+        ko = str(_get(row, "kickoff_time") or "")[:10]
+        return POSTPONED_LABELS.get((home, away, ko))
+    except Exception:
+        return None

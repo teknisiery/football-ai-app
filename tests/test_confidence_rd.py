@@ -212,3 +212,16 @@ def test_shadow_display_baris_lama_belum_tercatat():
                          "ls_best_over_bookmaker": "Sbobet"})
     assert found is not None
     assert "belum tercatat (baris lama)" in found[0]
+
+
+def test_postponed_label_basel_stellenbosch():
+    from services.shadow_display import postponed_label
+    basel = postponed_label({"home_team": "Basel", "away_team": "Zurich",
+                             "kickoff_time": "2026-12-20 02:30:00"})
+    assert basel and "DITUNDA" in basel and "2027" in basel
+    stel = postponed_label({"home_team": "Stellenbosch",
+                            "away_team": "Mamelodi Sundowns",
+                            "kickoff_time": "2026-12-20 20:30:00"})
+    assert stel and "insiden medis" in stel
+    assert postponed_label({"home_team": "Basel", "away_team": "Zurich",
+                            "kickoff_time": "2027-02-01"}) is None
