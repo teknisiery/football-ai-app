@@ -8436,29 +8436,6 @@ def main():
         db_storage = LocalStorageProvider()
         st.sidebar.warning("Mode Offline: GitHub token tidak ditemukan. Data hanya disimpan lokal.")
 
-    # Maintenance sekali jalan hapus data lama (disetujui Ery 22 Des 2026).
-    # Hanya berjalan bila URL memuat ?maintenance=hapus-lama-20261222;
-    # load biasa tidak menyentuhnya. Modul hilang saat partial redeploy =
-    # tampilan tetap jalan (fail-open), maintenance tidak menulis apa pun
-    # (fail-closed). Dicabut sesudah terbukti selesai.
-    try:
-        _maint_trigger = st.query_params.get("maintenance")
-    except Exception:
-        _maint_trigger = None
-    if _maint_trigger == "hapus-lama-20261222":
-        if not st.session_state.get("_maintenance_hapus_lama_done"):
-            st.session_state["_maintenance_hapus_lama_done"] = True
-            try:
-                from services.maintenance_hapus_lama import run_maintenance
-                _maint_result = run_maintenance(db_storage)
-                st.success(
-                    "Maintenance hapus data lama: "
-                    f"{_maint_result.get('status')} "
-                    f"kandidat={_maint_result.get('candidates')} "
-                    f"hitungan={_maint_result.get('counts')}")
-            except Exception as _maint_exc:
-                st.error(f"Maintenance hapus data lama gagal/abort: {_maint_exc}")
-
     @st.cache_resource
     def get_predictor():
         _prov, _bytes = _durable_model_provenance(db_storage)
