@@ -3698,6 +3698,65 @@ def is_likely_live(kickoff_raw):
     return ts <= now_wib <= ts + timedelta(hours=2)
 
 
+
+# --- Tampilan informasi seragam (22 Des 2026, permintaan Ery) ---
+# Satu komponen ringkasan untuk Settlement/1X2/OU/AH/BTTS/OU HT.
+# Modul hilang saat partial redeploy = kartu tidak tampil, tab
+# lama tetap jalan (fail-open tampilan).
+try:
+    from services.info_summary import (
+        aggregate_info_summary as _aggregate_info_summary,
+        render_info_summary as _render_info_summary,
+    )
+except Exception as _exc:
+    _record_local_import_error('services.info_summary', _exc)
+    _aggregate_info_summary = None
+    _render_info_summary = None
+
+
+def _render_info_cards(raw, markets):
+    if _aggregate_info_summary is None or _render_info_summary is None:
+        return
+    try:
+        fingerprint = (
+            len(raw),
+            str(raw.get('settlement_time', pd.Series(dtype=str)).max()),
+            float(pd.to_numeric(raw.get('home_goals', 0),
+                                errors='coerce').fillna(0).sum()),
+            float(pd.to_numeric(raw.get('away_goals', 0),
+                                errors='coerce').fillna(0).sum()),
+        )
+        cache = st.session_state.get('_info_summary_cache')
+        if not cache or cache[0] != fingerprint:
+            summary = _aggregate_info_summary(
+                raw.to_dict('records'),
+                baseline_uids=_baseline_uids_local())
+            st.session_state['_info_summary_cache'] = (fingerprint, summary)
+        else:
+            summary = cache[1]
+        for market in markets:
+            _render_info_summary(st, summary, market)
+    except Exception:
+        st.caption('Ringkasan informasi belum tersedia.')
+
+
+def render_ou_ht_history(session: SessionManager, storage: StorageProvider):
+    st.subheader("⏱️ OU HT")
+    st.caption(
+        "Belum ada pilihan sisi OU HT tercatat; kartu di bawah "
+        "hipotetis Over garis sharp complete dan Over 0,5 HT, "
+        "label Paper kecil, bukan keputusan utama.")
+    raw, _load_err = _load_history_df(storage)
+    if raw.empty:
+        if _load_err is not None:
+            st.warning(
+                "Gagal memuat history OU HT dari storage "
+                f"({type(_load_err).__name__}).")
+        else:
+            st.info("Belum ada data history OU HT.")
+        return
+    _render_info_cards(raw, ['ou_ht', 'ou_ht05'])
+
 CURRENT_DATASET_START = "2026-12-04"
 
 
@@ -4785,39 +4844,12 @@ def render_settlement(session: SessionManager, storage: StorageProvider):
     # Label eksplisit anti salah baca (2026-12-14): blok ini AKUMULASI
     # baseline + dataset seragam, bukan 7 hari. Jumlah match/taruhan
     # akumulasi selalu menyertai profitnya.
-    st.markdown(
-        "### Akumulasi taruhan nyata (dataset seragam mulai 4 Des 2026)")
-    st.caption(
-        f"Cakupan akumulasi nyata: {_n_match_akumulasi} match dataset "
-        f"seragam, {_n_ah_bets} taruhan nyata AH, {_n_ou_bets} taruhan "
-        "nyata OU. Stake nyata lama dikonversi Paper Rp0 pada "
-        "22 Des 2026; baseline 109 backtest ditampilkan terpisah di "
-        "bawah dan tidak masuk akumulasi ini. Angka 7 hari/Hari "
-        "Ini/Kemarin ada di tab AH dan OU.")
-    st.metric(
-        "Total Profit AH + OU (akumulasi)",
-        f"Rp {combined_total:+,.0f} · {_n_match_akumulasi} match akumulasi")
-    st.metric(
-        "Profit Akumulasi AH",
-        f"Rp {combined_ah:+,.0f} · {_n_ah_bets} taruhan AH akumulasi")
-    st.metric(
-        "Profit Akumulasi OU",
-        f"Rp {combined_ou:+,.0f} · {_n_ou_bets} taruhan OU akumulasi")
+    _render_info_cards(raw, ['settlement', 'ou', 'ah'])
     if baseline:
-        st.metric(
-            "Baseline 109 match (backtest hipotetis, terpisah)",
-            f"Rp {base_total:+,.0f}  (AH Rp {base_ah:+,.0f} · OU Rp {base_ou:+,.0f})",
-        )
-    st.metric(
-        "Dataset seragam saat ini (mulai 4 Des 2026)",
-        f"Rp {live['total_profit']:+,.0f} · "
-        f"{live['n_matches']} match dataset seragam")
-    st.metric(
-        "Match akumulasi nyata",
-        f"{_n_match_akumulasi} dataset seragam "
-        f"(+ {base_n} baseline backtest terpisah)")
-    st.metric("Taruhan AH (akumulasi)", f"{_n_ah_bets}")
-    st.metric("Taruhan OU (akumulasi)", f"{_n_ou_bets}")
+        st.caption(
+            f"Baseline {base_n} match backtest hipotetis terpisah: "
+            f"Rp {base_total:+,.0f} (AH Rp {base_ah:+,.0f} · "
+            f"OU Rp {base_ou:+,.0f}), tidak masuk kartu di atas.")
     st.markdown("**Grafik Profit Kumulatif AH dan OU**")
     st.plotly_chart(cumulative_profit_chart(
         cumulative_profit_series(raw, baseline)), use_container_width=True)
@@ -4852,6 +4884,7 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
         return
     if 'settlement_time' not in raw.columns: st.warning("Data history tidak memiliki kolom settlement_time."); return
 
+    _render_info_cards(raw, ['ou'])
     raw['settlement_dt'] = pd.to_datetime(raw['settlement_time'], errors='coerce')
     raw = raw.dropna(subset=['settlement_dt'])
     if raw.empty: st.info("Tidak ada data dengan settlement_time valid."); return
@@ -5063,6 +5096,7 @@ def render_1x2_history(session: SessionManager, storage: StorageProvider):
         st.info("Belum ada data history.")
         return
 
+    _render_info_cards(raw, ['x12'])
     if 'prediction_1x2' not in raw.columns:
         st.info("Data 1X2 belum tersedia di history.")
         return
@@ -5350,6 +5384,7 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
         "ROI paper flat Rp100.000. Stake nyata lama dikonversi "
         "menjadi Paper pada 22 Des 2026, jadi Paper kumulatif "
         "mencakup seluruh dataset seragam.")
+    _render_info_cards(raw, ['ah'])
     if evaluate_paper_ah is not None:
         try:
             _paper_pending = storage.load_dataframe(
@@ -5671,6 +5706,7 @@ def render_btts_history(session: SessionManager, storage: StorageProvider):
         st.info("Belum ada data history.")
         return
 
+    _render_info_cards(raw, ['btts_rec', 'btts_shadow'])
     if 'recommendation_btts' not in raw.columns:
         st.info("Data BTTS belum tersedia di history.")
         return
@@ -8685,11 +8721,11 @@ def main():
     # Home lengkap sejak aplikasi dibuka: semua tab langsung tersedia
     # tanpa upload CSV. Upload dan prediksi baru ada di tab pertama.
     summary = None
-    tab_shadow, tab1, tab_excel, tab2, tab2_5, tab_ah, tab_ou, tab_parlay, tab2_6, tab3, tab4, tab5, tab6, tab7, tab8, tab9 = st.tabs([
+    tab_shadow, tab1, tab_excel, tab2, tab2_5, tab_ah, tab_ou, tab_parlay, tab2_6, tab_ou_ht, tab3, tab4, tab5, tab6, tab7, tab8, tab9 = st.tabs([
         "🆕 Prediksi Baru",
         "📋 Pending", "📊 Tabel Excel", "📝 Settlement", "🎯 1X2",
         "🎯 AH", "📈 OU", "🎯 Parlay OU",
-        "🤝 BTTS", "🎯 Correct Score", "📜 History", "🧠 Learning",
+        "🤝 BTTS", "⏱️ OU HT", "🎯 Correct Score", "📜 History", "🧠 Learning",
         "🗄️ Database", "📋 Trans Log", "🐞 Debug", "📊 Perf"
     ], on_change="rerun", key="main_tabs")
 
@@ -9584,6 +9620,8 @@ def main():
         with tab_parlay: render_ou_parlay(session, db_storage)
     if tab2_6.open:
         with tab2_6: render_btts_history(session, db_storage)
+    if tab_ou_ht.open:
+        with tab_ou_ht: render_ou_ht_history(session, db_storage)
     if tab3.open:
         with tab3: render_cs_history(session, db_storage)
     if tab4.open:
