@@ -8450,39 +8450,6 @@ def main():
         db_storage = LocalStorageProvider()
         st.sidebar.warning("Mode Offline: GitHub token tidak ditemukan. Data hanya disimpan lokal.")
 
-    # Maintenance sekali jalan konversi stake nyata lama -> Paper Rp0
-    # (disetujui Ery 22 Des 2026). Hanya berjalan dengan parameter URL
-    # khusus; load biasa tidak menyentuhnya. Modul hilang saat partial
-    # redeploy = tampilan tetap jalan, maintenance tidak menulis.
-    # Fungsi dicabut sesudah pemicuan terbukti sukses.
-    try:
-        _maintenance = st.query_params.get("maintenance")
-    except Exception:
-        _maintenance = None
-    if _maintenance == "konversi-paper-20261222":
-        st.title(f"⚽ {APP_TITLE}")
-        if st.session_state.get("_maintenance_konversi_paper_done"):
-            st.info("Maintenance konversi Paper sudah dijalankan di sesi ini.")
-            return
-        st.session_state["_maintenance_konversi_paper_done"] = True
-        try:
-            from services.maintenance_konversi_paper import (
-                run as _run_maintenance_konversi_paper,
-            )
-            with st.spinner("Maintenance konversi Paper berjalan..."):
-                _hasil = _run_maintenance_konversi_paper(db_storage)
-            st.success(
-                "Maintenance konversi Paper: "
-                f"{_hasil['status']} ou={_hasil['ou_converted']} "
-                f"ah={_hasil['ah_converted']} "
-                f"written={_hasil['written']} "
-                f"files={_hasil['files']}")
-        except Exception as _exc:  # guard abort / modul belum ter-deploy
-            st.error(
-                "Maintenance konversi Paper ABORT/gagal, periksa guard: "
-                f"{type(_exc).__name__}: {_exc}")
-        return
-
     @st.cache_resource
     def get_predictor():
         _prov, _bytes = _durable_model_provenance(db_storage)
