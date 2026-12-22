@@ -434,3 +434,27 @@ def render_info_summary(st, summary, market, title=None):
     st.caption(
         "Paper flat Rp100.000 hipotetis · periode kickoff WIB · "
         "stake nyata Rp0" + extra)
+
+
+def daily_bets(records, market, baseline_uids=()):
+    """(kategori, profit_flat) taruhan satu pasar dari baris history.
+
+    Dipakai label riwayat harian; definisi taruhan sama persis
+    kartu informasi seragam (_BET_FUNCS), flat Paper Rp100.000.
+    """
+    func = _BET_FUNCS.get(market)
+    if func is None:
+        return [], 0.0
+    baseline = {str(u) for u in baseline_uids}
+    categories, profit = [], 0.0
+    for row in records or []:
+        if not hasattr(row, "get"):
+            continue
+        try:
+            bet = func(row, baseline)
+        except Exception:
+            bet = None
+        if bet:
+            categories.append(bet[0])
+            profit += bet[1]
+    return categories, profit

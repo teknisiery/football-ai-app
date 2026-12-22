@@ -3713,6 +3713,56 @@ except Exception as _exc:
     _aggregate_info_summary = None
     _render_info_summary = None
 
+# Label riwayat harian tanpa Rp0 (22 Des 2026): grup per tanggal
+# kickoff WIB, ROI/W/P/L hanya taruhan match tanggal KO itu.
+try:
+    from services.history_label import (
+        daily_history_label as _daily_history_label,
+        kickoff_wib_date as _kickoff_wib_date,
+    )
+    from services.info_summary import daily_bets as _daily_bets
+except Exception:
+    _daily_history_label = None
+    _kickoff_wib_date = None
+    _daily_bets = None
+
+
+def _wib_today():
+    return datetime.now(timezone(timedelta(hours=7))).date()
+
+
+def _ko_tanggal_series(df):
+    """Tanggal kickoff WIB per baris; None bila tidak terbaca.
+
+    Modul label hilang (partial redeploy) = fallback tanggal
+    settlement lama agar riwayat tetap tampil.
+    """
+    if _kickoff_wib_date is not None and 'kickoff_time' in df.columns:
+        return df.apply(
+            lambda r: _kickoff_wib_date(r.to_dict()), axis=1)
+    if 'settlement_dt' in df.columns:
+        return df['settlement_dt'].dt.date
+    return pd.Series([None] * len(df), index=df.index)
+
+
+def _daily_label(label, group, market, baseline_uids=()):
+    if _daily_history_label is None or _daily_bets is None:
+        return f"▼ {label} ({len(group)} pertandingan)"
+    try:
+        cats, profit = _daily_bets(
+            group.to_dict('records'), market, baseline_uids)
+        return "▼ " + _daily_history_label(
+            label, len(group), cats, profit)
+    except Exception:
+        return f"▼ {label} ({len(group)} pertandingan)"
+
+
+def _daily_caption():
+    st.caption(
+        "Label per tanggal kickoff WIB; W/P/L dan ROI hanya dari "
+        "taruhan Paper flat Rp100.000 match tanggal kickoff itu. "
+        "Match NO BET masuk hitungan pertandingan, bukan W/P/L.")
+
 
 def _render_info_cards(raw, markets):
     if _aggregate_info_summary is None or _render_info_summary is None:
@@ -4889,8 +4939,8 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
     raw = raw.dropna(subset=['settlement_dt'])
     if raw.empty: st.info("Tidak ada data dengan settlement_time valid."); return
 
-    raw['tanggal'] = raw['settlement_dt'].dt.date
-    hari_ini = datetime.now().date()
+    raw['tanggal'] = _ko_tanggal_series(raw)
+    hari_ini = _wib_today()
 
     pc = ProfitCalculator()
     # Evaluator lokal entrypoint: modul lama saat partial redeploy
@@ -4911,8 +4961,7 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
                 if _paper_ou_eval.get("roi_paper") is not None else "-",
                 delta=f"Profit paper Rp{_paper_ou_eval['profit_paper']:+,.0f} "
                       f"· {_paper_ou_eval['paper_bets']} paper settle · "
-                      f"{_paper_ou_eval['pending_n']} Pending · "
-                      "profit nyata Rp0")
+                      f"{_paper_ou_eval['pending_n']} Pending")
     raw['profit'] = [pc.calculate(row.to_dict(), 100000)[0] for _, row in raw.iterrows()]
     raw['status'] = [pc.calculate(row.to_dict(), 100000)[1] for _, row in raw.iterrows()]
     accumulated_profit_ou = market_accumulated_profit(raw, 'ou')
@@ -4940,8 +4989,8 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
 
     start_date = hari_ini - timedelta(days=6)
     st.markdown(
-        f"### 7 Hari Terakhir OU (settlement {start_date.isoformat()} "
-        f"s.d. {hari_ini.isoformat()}, tanggal server/UTC)")
+        f"### 7 Hari Terakhir OU (kickoff {start_date.isoformat()} "
+        f"s.d. {hari_ini.isoformat()} WIB)")
     mask = (raw['tanggal'] >= start_date) & (raw['tanggal'] <= hari_ini)
     df_recent = raw[mask].copy()
     if df_recent.empty:
@@ -4955,18 +5004,14 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
     st.caption(
         f"Cakupan 7 hari OU: {_n_match_7d_ou} pertandingan settle, "
         f"{len(_ou_bets)} taruhan OU — bukan akumulasi.")
-    st.metric("Total Profit OU (7 Hari)", f"Rp {df_recent['profit'].sum():+,.0f}")
-    today_mask = df_recent['tanggal'] == hari_ini
-    total_profit_hari_ini = df_recent.loc[today_mask, 'profit'].sum() if today_mask.any() else 0.0
-    st.metric(
-        f"Total Profit Hari Ini OU ({hari_ini.isoformat()}, dalam 7 Hari)",
-        f"Rp {total_profit_hari_ini:+,.0f}")
-    yesterday_mask = df_recent['tanggal'] == hari_ini - timedelta(days=1)
-    total_profit_kemarin = df_recent.loc[yesterday_mask, 'profit'].sum() if yesterday_mask.any() else 0.0
-    st.metric(
-        "Total Profit Kemarin OU "
-        f"({(hari_ini - timedelta(days=1)).isoformat()}, dalam 7 Hari)",
-        f"Rp {total_profit_kemarin:+,.0f}")
+    _daily_caption()
+    if _daily_bets is not None:
+        _cats7, _profit7 = _daily_bets(
+            df_recent.to_dict('records'), 'ou', _base_uids_ou)
+        st.metric(
+            "ROI Paper OU (7 Hari, kickoff WIB)",
+            f"{_profit7 / (100000 * len(_cats7)) * 100:+.2f}%"
+            .replace('.', ',') if _cats7 else "—")
     st.metric("Taruhan OU (7 Hari)", f"{len(_ou_bets)} (menang {_ou_wins})")
     st.metric("Total Pertandingan (7 Hari)",
               f"{_n_match_7d_ou}")
@@ -4990,7 +5035,7 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
             nama_hari = hari_map[tgl.weekday()]
             label = f"{nama_hari}, {tgl.day} {bulan_map[tgl.month]} {tgl.year}"
 
-        with st.expander(f"{label} - Rp {total_profit_tgl:+,.0f} ({len(group)} pertandingan)"):
+        with st.expander(_daily_label(label, group, 'ou', _base_uids_ou)):
             group_sorted = group.sort_values('settlement_dt', ascending=False)
             for _, row in group_sorted.iterrows():
                 home = safe_html(str(row['home_team']))
@@ -5048,16 +5093,14 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
                         if _local_profit is not None:
                             _p_profit = _local_profit
                         status = f"Paper OU {_p_status}"
-                        profit_str = (
-                            f"profit nyata Rp0 | profit paper "
-                            f"Rp {_p_profit:+,.0f}")
+                        profit_str = f"profit paper Rp {_p_profit:+,.0f}"
                         bg = paper_history_bg(_p_status)
                     else:
                         # NO BET stake Rp0 tetap dinilai benar/salah dan
                         # diberi warna menang/kalah/push seperti ber-stake.
                         _verdict = ou_nobet(row.to_dict())
                         status = f"Paper OU {format_no_bet_status(_verdict)}"
-                        profit_str = "profit nyata Rp0"
+                        profit_str = "NO BET"
                         bg = paper_history_bg(_verdict)
                     st.markdown(
                         f"<div style='background-color:{bg}; padding:8px; border-radius:8px; "
@@ -5189,9 +5232,9 @@ def render_1x2_history(session: SessionManager, storage: StorageProvider):
     df_all = raw.dropna(subset=['prediction_1x2']).copy()
     df_all['settlement_dt'] = pd.to_datetime(df_all.get('settlement_time'), errors='coerce')
     df_all = df_all.dropna(subset=['settlement_dt'])
-    df_all['tanggal'] = df_all['settlement_dt'].dt.date
+    df_all['tanggal'] = _ko_tanggal_series(df_all)
 
-    hari_ini = datetime.now().date()
+    hari_ini = _wib_today()
     start_date = hari_ini - timedelta(days=6)
     df_all = df_all[(df_all['tanggal'] >= start_date) & (df_all['tanggal'] <= hari_ini)].copy()
     df_all = df_all.sort_values('settlement_dt', ascending=False)
@@ -5209,6 +5252,7 @@ def render_1x2_history(session: SessionManager, storage: StorageProvider):
         result_map = dict(zip(valid_bets['match_uid'], valid_bets['result_1x2']))
 
     st.markdown("### Riwayat 1X2 (7 Hari) — Semua Status")
+    _daily_caption()
     grouped_all = df_all.groupby('tanggal')
     hari_map = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu']
     bulan_map = {
@@ -5224,7 +5268,7 @@ def render_1x2_history(session: SessionManager, storage: StorageProvider):
         else:
             label = pd.Timestamp(tgl).strftime("%A, %d %B %Y")
 
-        with st.expander(f"▼ {label} ({len(group)} pertandingan)"):
+        with st.expander(_daily_label(label, group, 'x12')):
             group_sorted = group.sort_values('settlement_dt', ascending=False)
             for _, row in group_sorted.iterrows():
                 home = safe_html(str(row.get('home_team','')))
@@ -5400,8 +5444,7 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                 if _paper_eval.get("roi_paper") is not None else "-",
                 delta=f"Profit paper Rp{_paper_eval['profit_paper']:+,.0f} "
                       f"· {_paper_eval['paper_bets']} paper settle · "
-                      f"{_paper_eval['pending_n']} Pending · "
-                      "profit nyata Rp0")
+                      f"{_paper_eval['pending_n']} Pending")
     if raw.empty:
         if _load_err is not None:
             st.warning(
@@ -5526,7 +5569,8 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                 if total_stake > 0:
                     st.metric("ROI AH (7 Hari)", f"{total_profit / total_stake * 100:+.1f}%")
     else:
-        st.info("Belum ada taruhan AH aktif di history.")
+        st.info("Taruhan AH sekarang Paper flat Rp100.000; "
+                "riwayat hariannya di bawah.")
 
     # ===== ACCORDION RIWAYAT 7 HARI (seperti tab BTTS/1X2) =====
     # Sebelumnya tab AH hanya menampilkan metrik agregat tanpa daftar match.
@@ -5535,9 +5579,9 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
     df_all = raw.copy()
     df_all['settlement_dt'] = pd.to_datetime(df_all.get('settlement_time'), errors='coerce')
     df_all = df_all.dropna(subset=['settlement_dt'])
-    df_all['tanggal'] = df_all['settlement_dt'].dt.date
+    df_all['tanggal'] = _ko_tanggal_series(df_all)
 
-    hari_ini = datetime.now().date()
+    hari_ini = _wib_today()
     start_date = hari_ini - timedelta(days=6)
     df_all = df_all[(df_all['tanggal'] >= start_date) & (df_all['tanggal'] <= hari_ini)].copy()
     df_all = df_all.sort_values('settlement_dt', ascending=False)
@@ -5554,6 +5598,10 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
         result_map = dict(zip(valid_bets['match_uid'], valid_bets['result_ah']))
 
     st.markdown("### Riwayat AH (7 Hari) — Semua Status")
+    _daily_caption()
+    _baseline_ah_lbl = load_settlement_baseline()
+    _base_uids_ah_lbl = (set(_baseline_ah_lbl.get("match_uids", []))
+                         if _baseline_ah_lbl else set())
     grouped_all = df_all.groupby('tanggal')
     for tgl, group in sorted(grouped_all, key=lambda x: x[0], reverse=True):
         if tgl == hari_ini:
@@ -5563,9 +5611,8 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
         else:
             label = pd.Timestamp(tgl).strftime("%A, %d %B %Y")
 
-        _day_profit = sum(float(profit_map.get(uid, 0.0))
-                          for uid in group.get('match_uid', []))
-        with st.expander(f"▼ {label} - Rp {_day_profit:+,.0f} ({len(group)} pertandingan)"):
+        with st.expander(_daily_label(
+                label, group, 'ah', _base_uids_ah_lbl)):
             group_sorted = group.sort_values('settlement_dt', ascending=False)
             for _, row in group_sorted.iterrows():
                 home = safe_html(str(row.get('home_team', '')))
@@ -5614,7 +5661,7 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                             top_pick, _hypo, _odds)
                     if _hypo > 0:
                         status_str = (
-                            f"Stake nyata Rp0 | paper flat Rp{_hypo:,.0f} | "
+                            f"Paper flat Rp{_hypo:,.0f} | "
                             f"{_paper_result} | profit paper "
                             f"Rp {_paper_profit:+,.0f}")
                         bg = paper_history_bg(_paper_result)
@@ -5622,10 +5669,7 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                         # Paper AH NO BET stake Rp0 tetap dinilai
                         # benar/salah dan diberi warna menang/kalah/push.
                         _verdict = ah_nobet(row.to_dict())
-                        status_str = (
-                            f"Stake nyata Rp0 | "
-                            f"{format_no_bet_status(_verdict)} | "
-                            f"profit nyata Rp0")
+                        status_str = format_no_bet_status(_verdict)
                         bg = paper_history_bg(_verdict)
                 elif pred == 'NO BET' or stake_ah <= 0:
                     # Tampilkan pilihan model (sisi + line) dan label
@@ -5660,7 +5704,6 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                         status_str += f" | @{_nb_odds:.2f}"
                     if _nb_ev is not None:
                         status_str += f" | EV {_nb_ev:+.1%}"
-                    status_str += " | Stake: Rp0"
                     bg = outcome_bg(verdict)
                 else:
                     try:
@@ -5799,9 +5842,9 @@ def render_btts_history(session: SessionManager, storage: StorageProvider):
     df_all = raw.dropna(subset=['recommendation_btts']).copy()
     df_all['settlement_dt'] = pd.to_datetime(df_all.get('settlement_time'), errors='coerce')
     df_all = df_all.dropna(subset=['settlement_dt'])
-    df_all['tanggal'] = df_all['settlement_dt'].dt.date
+    df_all['tanggal'] = _ko_tanggal_series(df_all)
 
-    hari_ini = datetime.now().date()
+    hari_ini = _wib_today()
     start_date = hari_ini - timedelta(days=6)
     df_all = df_all[(df_all['tanggal'] >= start_date) & (df_all['tanggal'] <= hari_ini)].copy()
     df_all = df_all.sort_values('settlement_dt', ascending=False)
@@ -5818,6 +5861,7 @@ def render_btts_history(session: SessionManager, storage: StorageProvider):
         result_map = dict(zip(valid_bets['match_uid'], valid_bets['result_btts']))
 
     st.markdown("### Riwayat BTTS (7 Hari) — Semua Status")
+    _daily_caption()
     grouped_all = df_all.groupby('tanggal')
     for tgl, group in sorted(grouped_all, key=lambda x: x[0], reverse=True):
         if tgl == hari_ini:
@@ -5827,7 +5871,7 @@ def render_btts_history(session: SessionManager, storage: StorageProvider):
         else:
             label = pd.Timestamp(tgl).strftime("%A, %d %B %Y")
 
-        with st.expander(f"▼ {label} ({len(group)} pertandingan)"):
+        with st.expander(_daily_label(label, group, 'btts_rec')):
             group_sorted = group.sort_values('settlement_dt', ascending=False)
             for _, row in group_sorted.iterrows():
                 home = safe_html(str(row.get('home_team','')))
