@@ -58,11 +58,23 @@ def test_agregat_wpl_profit_periode():
     assert (ou["W"], ou["P"], ou["L"]) == (1, 1, 0)
     assert abs(ou["profit"] - 90000.0) < 0.01
     ah = s["markets"]["ah"]["total"]
-    assert (ah["W"], ah["P"], ah["L"]) == (0, 0, 2)
+    # W/P/L fraksional: HALF LOSE = P0,5 + L0,5
+    assert (ah["W"], ah["P"], ah["L"]) == (0, 0.5, 1.5)
+    assert ah["W"] + ah["P"] + ah["L"] == ah["taruhan"]
     assert ah["HALF LOSE"] == 1 and ah["FULL LOSE"] == 1
     assert abs(ah["profit"] + 150000.0) < 0.01
     settle = s["markets"]["settlement"]["total"]
     assert settle["taruhan"] == 4 and abs(settle["profit"] + 60000.0) < 0.01
+    # 7 Hari Terakhir 16-22 Des 2026 kickoff WIB: baris a,c,d
+    seven = s["markets"]["ou"]["tujuh_hari"]
+    assert seven["match"] == 3 and seven["taruhan"] == 1
+    assert (seven["W"], seven["P"], seven["L"]) == (1, 0, 0)
+    settle7 = s["markets"]["settlement"]["tujuh_hari"]
+    assert settle7["taruhan"] == 2
+    assert settle7["W"] + settle7["P"] + settle7["L"] == 2
+    assert dict(s["periods"])["total"] == "Akumulasi Total Keseluruhan"
+    assert dict(s["periods"])["tujuh_hari"] == \
+        "7 Hari Terakhir 16 Des–22 Des 2026"
     week = s["markets"]["ou"]["minggu_ini"]
     assert week["match"] == 3 and week["taruhan"] == 1
     assert s["markets"]["ou"]["2026-08"]["taruhan"] == 0
@@ -124,5 +136,8 @@ def test_render_seragam_warna_tanpa_rp0_besar():
         render_info_summary(fake, s, market)
         joined = " ".join(fake.markdowns)
         assert "#16a34a" in joined and "#ef4444" in joined
-        assert "Minggu ini" in joined and "Total semua" in joined
+        assert "Minggu ini" in joined
+        assert "Akumulasi Total Keseluruhan" in joined
+        assert "7 Hari Terakhir 16 Des–22 Des 2026" in joined
         assert "Rp0" not in joined  # hanya caption kecil
+        assert any("Dua lapis utama" in c for c in fake.captions)

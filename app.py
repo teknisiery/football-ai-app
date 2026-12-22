@@ -3769,7 +3769,14 @@ def _render_info_cards(raw, markets):
         return
     try:
         fingerprint = (
+            _wib_today().isoformat(),
             len(raw),
+            int(raw.get('ou_paper_mode', pd.Series(dtype=bool))
+                .fillna(False).astype(bool).sum())
+            if 'ou_paper_mode' in raw.columns else 0,
+            int(raw.get('ah_paper_mode', pd.Series(dtype=bool))
+                .fillna(False).astype(bool).sum())
+            if 'ah_paper_mode' in raw.columns else 0,
             str(raw.get('settlement_time', pd.Series(dtype=str)).max()),
             float(pd.to_numeric(raw.get('home_goals', 0),
                                 errors='coerce').fillna(0).sum()),
@@ -4955,13 +4962,8 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
             raw, pending_df=_paper_ou_pending)
         if (_paper_ou_eval.get("settled_n")
                 or _paper_ou_eval.get("pending_n")):
-            st.metric(
-                "ROI Paper OU (flat hipotetis)",
-                f"{_paper_ou_eval['roi_paper']:+.2%}"
-                if _paper_ou_eval.get("roi_paper") is not None else "-",
-                delta=f"Profit paper Rp{_paper_ou_eval['profit_paper']:+,.0f} "
-                      f"· {_paper_ou_eval['paper_bets']} paper settle · "
-                      f"{_paper_ou_eval['pending_n']} Pending")
+            st.metric("Pending Paper OU",
+                      f"{_paper_ou_eval['pending_n']}")
     raw['profit'] = [pc.calculate(row.to_dict(), 100000)[0] for _, row in raw.iterrows()]
     raw['status'] = [pc.calculate(row.to_dict(), 100000)[1] for _, row in raw.iterrows()]
     _baseline_ou = load_settlement_baseline()
@@ -4970,36 +4972,18 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
 
     start_date = hari_ini - timedelta(days=6)
     st.markdown(
-        f"### 7 Hari Terakhir OU (kickoff {start_date.isoformat()} "
-        f"s.d. {hari_ini.isoformat()} WIB)")
+        f"### Riwayat Harian OU — 7 Hari Terakhir (kickoff "
+        f"{start_date.isoformat()} s.d. {hari_ini.isoformat()} WIB)")
+    st.caption(
+        "Akumulasi Total Keseluruhan dan ringkasan 7 Hari Terakhir "
+        "ada di kartu OU · Paper di atas; daftar harian di bawah "
+        "rinciannya per tanggal kickoff.")
     mask = (raw['tanggal'] >= start_date) & (raw['tanggal'] <= hari_ini)
     df_recent = raw[mask].copy()
     if df_recent.empty:
         st.info("Tidak ada data settlement OU dalam 7 hari terakhir.")
         return
-
-    _ou_bets = df_recent[df_recent['status'] != 'NO BET']
-    _ou_wins = (_ou_bets['status'].astype(str).str.upper()
-                .isin(['FULL WIN', 'HALF WIN'])).sum()
-    _n_match_7d_ou = settled_match_count_7d(raw, hari_ini)
-    st.caption(
-        f"Cakupan 7 hari OU: {_n_match_7d_ou} pertandingan settle, "
-        f"{len(_ou_bets)} taruhan OU — bukan akumulasi.")
     _daily_caption()
-    if _daily_bets is not None:
-        _cats7, _profit7 = _daily_bets(
-            df_recent.to_dict('records'), 'ou', _base_uids_ou)
-        st.metric(
-            "ROI Paper OU (7 Hari, kickoff WIB)",
-            f"{_profit7 / (100000 * len(_cats7)) * 100:+.2f}%"
-            .replace('.', ',') if _cats7 else "—")
-    st.metric("Taruhan OU (7 Hari)", f"{len(_ou_bets)} (menang {_ou_wins})")
-    st.metric("Total Pertandingan (7 Hari)",
-              f"{_n_match_7d_ou}")
-    _ou_stake = pd.to_numeric(_ou_bets.get('stake', 0), errors='coerce').fillna(0).sum()
-    if _ou_stake > 0:
-        st.metric("ROI OU (7 Hari)",
-                  f"{_ou_bets['profit'].sum() / _ou_stake * 100:+.1f}%")
 
     grouped = df_recent.groupby('tanggal')
     tanggal_list = sorted(grouped.groups.keys(), reverse=True)
@@ -5190,26 +5174,8 @@ def render_1x2_history(session: SessionManager, storage: StorageProvider):
         else:
             bets_df['profit_1x2'] = pd.to_numeric(bets_df['profit_1x2'], errors='coerce').fillna(0.0)
 
-            hari_ini = datetime.now().date()
-            start_date = hari_ini - timedelta(days=6)
-            bets_df_7d = bets_df[(bets_df['tanggal'] >= start_date) & (bets_df['tanggal'] <= hari_ini)].copy()
-            if bets_df_7d.empty:
-                st.info("Tidak ada data 1X2 aktif dalam 7 hari terakhir.")
-            else:
-                total_profit = bets_df_7d['profit_1x2'].sum()
-                total_bets = len(bets_df_7d)
-                win_count = (bets_df_7d['result_1x2'].astype(str).str.upper() == 'WIN').sum()
-                total_stake = pd.to_numeric(bets_df_7d.get('stake_1x2', 0), errors='coerce').fillna(0).sum()
-
-                if total_bets > 0:
-                    win_rate = win_count / total_bets * 100
-                    col1, col2, col3 = st.columns(3)
-                    col1.metric("Win Rate", f"{win_rate:.1f}%")
-                    col2.metric(
-                        "ROI (taruhan tercatat 7 Hari)",
-                        f"{total_profit / total_stake * 100:+.1f}%"
-                        if total_stake > 0 else "—")
-                    col3.metric("Akurasi", f"{win_count}/{total_bets}")
+            # Akumulasi total + 7 hari ada di kartu ringkasan
+            # di atas; metrik taruhan aktif duplikat dihapus.
 
     # ===== ACCORDION GABUNGAN 7 HARI =====
     df_all = raw.dropna(subset=['prediction_1x2']).copy()
@@ -5421,13 +5387,8 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
         _paper_eval = evaluate_paper_ah(
             raw, pending_df=_paper_pending)
         if _paper_eval.get("settled_n") or _paper_eval.get("pending_n"):
-            st.metric(
-                "ROI Paper AH (flat hipotetis)",
-                f"{_paper_eval['roi_paper']:+.2%}"
-                if _paper_eval.get("roi_paper") is not None else "-",
-                delta=f"Profit paper Rp{_paper_eval['profit_paper']:+,.0f} "
-                      f"· {_paper_eval['paper_bets']} paper settle · "
-                      f"{_paper_eval['pending_n']} Pending")
+            st.metric("Pending Paper AH",
+                      f"{_paper_eval['pending_n']}")
     if raw.empty:
         if _load_err is not None:
             st.warning(
@@ -5491,29 +5452,9 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
         else:
             bets_df['profit_ah'] = pd.to_numeric(bets_df['profit_ah'], errors='coerce').fillna(0.0)
 
-            hari_ini = datetime.now().date()
-            start_date = hari_ini - timedelta(days=6)
-            st.markdown(
-                f"### 7 Hari Terakhir AH (settlement "
-                f"{start_date.isoformat()} s.d. {hari_ini.isoformat()}, "
-                "tanggal server/UTC)")
-            bets_df_7d = bets_df[(bets_df['tanggal'] >= start_date) & (bets_df['tanggal'] <= hari_ini)].copy()
-            if bets_df_7d.empty:
-                st.info("Tidak ada data AH aktif dalam 7 hari terakhir.")
-            else:
-                total_profit = bets_df_7d['profit_ah'].sum()
-                total_bets = len(bets_df_7d)
-                win_count = (bets_df_7d['result_ah'].astype(str).str.upper().isin(['FULL WIN', 'HALF WIN'])).sum()
-                total_stake = pd.to_numeric(bets_df_7d.get('stake_ah', 0), errors='coerce').fillna(0).sum()
-                _n_match_7d_ah = settled_match_count_7d(raw, hari_ini)
-                st.caption(
-                    f"Cakupan 7 hari AH: {_n_match_7d_ah} pertandingan "
-                    f"settle, {total_bets} taruhan AH — bukan akumulasi.")
-                st.metric("Taruhan AH (7 Hari)", f"{total_bets} (menang {win_count})")
-                st.metric("Total Pertandingan (7 Hari)",
-                          f"{_n_match_7d_ah}")
-                if total_stake > 0:
-                    st.metric("ROI AH (7 Hari)", f"{total_profit / total_stake * 100:+.1f}%")
+            # Akumulasi total + 7 hari ada di kartu AH · Paper di
+            # atas (taruhan Paper flat, kickoff WIB); metrik stake
+            # nyata lama dihapus agar Paper tidak terbaca 0.
     else:
         st.info("Taruhan AH sekarang Paper flat Rp100.000; "
                 "riwayat hariannya di bawah.")
@@ -5765,26 +5706,8 @@ def render_btts_history(session: SessionManager, storage: StorageProvider):
         else:
             bets_df['profit_btts'] = pd.to_numeric(bets_df['profit_btts'], errors='coerce').fillna(0.0)
 
-            hari_ini = datetime.now().date()
-            start_date = hari_ini - timedelta(days=6)
-            bets_df_7d = bets_df[(bets_df['tanggal'] >= start_date) & (bets_df['tanggal'] <= hari_ini)].copy()
-            if bets_df_7d.empty:
-                st.info("Tidak ada data BTTS aktif dalam 7 hari terakhir.")
-            else:
-                total_profit = bets_df_7d['profit_btts'].sum()
-                total_bets = len(bets_df_7d)
-                win_count = (bets_df_7d['result_btts'].astype(str).str.upper() == 'WIN').sum()
-                total_stake = pd.to_numeric(bets_df_7d.get('stake_btts', 0), errors='coerce').fillna(0).sum()
-
-                if total_bets > 0:
-                    win_rate = win_count / total_bets * 100
-                    col1, col2, col3 = st.columns(3)
-                    col1.metric("Win Rate", f"{win_rate:.1f}%")
-                    col2.metric(
-                        "ROI (taruhan tercatat 7 Hari)",
-                        f"{total_profit / total_stake * 100:+.1f}%"
-                        if total_stake > 0 else "—")
-                    col3.metric("Akurasi", f"{win_count}/{total_bets}")
+            # Akumulasi total + 7 hari ada di kartu ringkasan
+            # di atas; metrik taruhan aktif duplikat dihapus.
 
     # ===== ACCORDION GABUNGAN 7 HARI =====
     df_all = raw.dropna(subset=['recommendation_btts']).copy()

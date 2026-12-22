@@ -7,7 +7,10 @@ dipertahankan; "Rp0" tidak ditonjolkan (label Paper kecil saja).
 
 Modul tampilan saja: tidak mengubah keputusan, threshold, stake,
 atau data tersimpan. Agregat dihitung satu pass dari history
-settle; periode kickoff WIB, minggu Senin-Minggu.
+settle; periode kickoff WIB. Dua lapis utama: Akumulasi Total
+Keseluruhan dan 7 Hari Terakhir, ditambah bulan berjalan dan
+minggu Senin-Minggu. W/P/L fraksional: HALF WIN W0,5+P0,5,
+HALF LOSE P0,5+L0,5.
 """
 from __future__ import annotations
 
@@ -269,6 +272,7 @@ def aggregate_info_summary(records, baseline_uids=(), today=None):
     """Agregat semua pasar x periode dari baris history settle."""
     today = today or datetime.now(WIB).date()
     monday, sunday = week_bounds(today)
+    start7 = today - timedelta(days=6)
     baseline_uids = {str(u) for u in baseline_uids}
     settled = []
     months = set()
@@ -282,7 +286,13 @@ def aggregate_info_summary(records, baseline_uids=(), today=None):
         settled.append((row, ko))
         if ko:
             months.add((ko.year, ko.month))
-    periods = [("total", "Total semua", lambda ko: True)]
+    periods = [
+        ("total", "Akumulasi Total Keseluruhan", lambda ko: True),
+        ("tujuh_hari",
+         f"7 Hari Terakhir {start7.day} {MONTH_ID[start7.month]}–"
+         f"{today.day} {MONTH_ID[today.month]} {today.year}",
+         lambda ko: bool(ko) and start7 <= ko <= today),
+    ]
     for year, month in sorted(months):
         periods.append((
             f"{year}-{month:02d}", f"{MONTH_ID[month]} {year}",
@@ -295,6 +305,7 @@ def aggregate_info_summary(records, baseline_uids=(), today=None):
 
     result = {"today": today.isoformat(),
               "week": (monday.isoformat(), sunday.isoformat()),
+              "seven_days": (start7.isoformat(), today.isoformat()),
               "periods": [(k, label) for k, label, _ in periods],
               "markets": {}}
     for market, _label in MARKETS:
@@ -331,9 +342,10 @@ def aggregate_info_summary(records, baseline_uids=(), today=None):
                     agg["profit"] += profit
     for market in result["markets"].values():
         for agg in market.values():
-            agg["W"] = agg["FULL WIN"] + agg["HALF WIN"]
-            agg["P"] = agg["PUSH"]
-            agg["L"] = agg["HALF LOSE"] + agg["FULL LOSE"]
+            agg["W"] = agg["FULL WIN"] + 0.5 * agg["HALF WIN"]
+            agg["P"] = (agg["PUSH"] + 0.5 * agg["HALF WIN"]
+                        + 0.5 * agg["HALF LOSE"])
+            agg["L"] = agg["FULL LOSE"] + 0.5 * agg["HALF LOSE"]
             agg["roi"] = (agg["profit"] / (FLAT_STAKE * agg["taruhan"])
                           if agg["taruhan"] else None)
     return result
@@ -352,10 +364,17 @@ def fmt_roi(roi):
     return "—" if roi is None else f"{roi * 100:+.2f}%".replace(".", ",")
 
 
+def fmt_frac(value):
+    text = f"{float(value):.1f}"
+    if text.endswith(".0"):
+        text = text[:-2]
+    return text.replace(".", ",")
+
+
 def _chip(label, count, color):
     return (f"<span style='background:{color};color:white;"
             f"padding:2px 8px;border-radius:10px;font-weight:700'>"
-            f"{label} {fmt_int(count)}</span>")
+            f"{label} {fmt_frac(count)}</span>")
 
 
 def render_info_summary(st, summary, market, title=None):
@@ -374,11 +393,12 @@ def render_info_summary(st, summary, market, title=None):
     st.markdown(
         f"#### {title} &nbsp; {chips}", unsafe_allow_html=True)
     cols = st.columns(4)
-    cols[0].metric("Match settlement", fmt_int(total["match"]))
-    cols[1].metric("Taruhan", fmt_int(total["taruhan"]))
-    cols[2].metric("Profit flat", fmt_rp(total["profit"])
+    st.caption("Akumulasi Total Keseluruhan")
+    cols[0].metric("Match settlement (total)", fmt_int(total["match"]))
+    cols[1].metric("Taruhan Paper (total)", fmt_int(total["taruhan"]))
+    cols[2].metric("Profit flat (total)", fmt_rp(total["profit"])
                    if total["taruhan"] else "—")
-    cols[3].metric("ROI", fmt_roi(total["roi"]))
+    cols[3].metric("ROI (total)", fmt_roi(total["roi"]))
 
     def row_html(key, label):
         agg = data[key]
@@ -391,8 +411,8 @@ def render_info_summary(st, summary, market, title=None):
             cells.append(
                 f"<span style='background:{color};color:white;"
                 f"padding:1px 7px;border-radius:8px;font-weight:700'>"
-                f"{fmt_int(agg[cat])}</span>" if agg[cat]
-                else fmt_int(agg[cat]))
+                f"{fmt_frac(agg[cat])}</span>" if agg[cat]
+                else fmt_frac(agg[cat]))
         profit_color = (OUTCOME_COLORS["FULL WIN"] if agg["profit"] > 0
                         else OUTCOME_COLORS["FULL LOSE"]
                         if agg["profit"] < 0 else OUTCOME_COLORS["PUSH"])
@@ -404,11 +424,13 @@ def render_info_summary(st, summary, market, title=None):
             f"<td style='padding:4px 8px'>{c}</td>" for c in cells)
             + "</tr>")
 
-    visible = [("total", "Total semua")]
+    period_labels = dict(summary["periods"])
+    visible = [("total", period_labels["total"]),
+               ("tujuh_hari", period_labels["tujuh_hari"])]
     if current_key in data:
         visible.append((current_key,
                         f"{MONTH_ID[today.month]} {today.year}"))
-    visible.append(("minggu_ini", dict(summary["periods"])["minggu_ini"]))
+    visible.append(("minggu_ini", period_labels["minggu_ini"]))
     header = ("<tr>" + "".join(
         f"<th style='padding:4px 8px;text-align:left'>{h}</th>"
         for h in ("Periode", "Match", "Taruhan", "W", "P", "L",
@@ -418,7 +440,7 @@ def render_info_summary(st, summary, market, title=None):
         + "".join(row_html(k, label) for k, label in visible)
         + "</table>", unsafe_allow_html=True)
     month_rows = [(k, label) for k, label in summary["periods"]
-                  if k not in ("total", "minggu_ini")]
+                  if k not in ("total", "tujuh_hari", "minggu_ini")]
     if month_rows:
         with st.expander("Per bulan"):
             st.markdown(
@@ -432,8 +454,9 @@ def render_info_summary(st, summary, market, title=None):
     extra = (f" · incomplete {fmt_int(total['incomplete'])}"
              if total["incomplete"] else "")
     st.caption(
-        "Paper flat Rp100.000 hipotetis · periode kickoff WIB · "
-        "stake nyata Rp0" + extra)
+        "Dua lapis utama: Akumulasi Total Keseluruhan dan "
+        "7 Hari Terakhir; periode kickoff WIB. Paper flat "
+        "Rp100.000 hipotetis · stake nyata Rp0" + extra)
 
 
 def daily_bets(records, market, baseline_uids=()):
