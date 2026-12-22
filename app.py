@@ -4864,7 +4864,7 @@ def render_settlement(session: SessionManager, storage: StorageProvider):
     baseline 109 backtest ditampilkan terpisah, tidak masuk
     akumulasi nyata. Rincian per pasar ada di tab AH dan OU.
     """
-    st.subheader("📝 Settlement — Total Akumulasi AH + OU")
+    st.subheader("📝 Settlement — Ringkasan Paper AH + OU")
     raw, _load_err = _load_history_df(storage)
     if raw.empty:
         if _load_err is not None:
@@ -4964,28 +4964,9 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
                       f"{_paper_ou_eval['pending_n']} Pending")
     raw['profit'] = [pc.calculate(row.to_dict(), 100000)[0] for _, row in raw.iterrows()]
     raw['status'] = [pc.calculate(row.to_dict(), 100000)[1] for _, row in raw.iterrows()]
-    accumulated_profit_ou = market_accumulated_profit(raw, 'ou')
     _baseline_ou = load_settlement_baseline()
     _base_uids_ou = (set(_baseline_ou.get("match_uids", []))
                      if _baseline_ou else set())
-    _live_ou = compute_settlement_totals(
-        raw, exclude_uids=_base_uids_ou,
-        start_date=CURRENT_DATASET_START)
-    _base_n_ou = int(_baseline_ou.get("n_matches", 0)) if _baseline_ou else 0
-    _n_match_akumulasi_ou = _live_ou['n_matches']
-    _n_bets_akumulasi_ou = _live_ou['n_ou_bets']
-    st.markdown(
-        "### Akumulasi nyata OU (dataset seragam mulai 4 Des 2026)")
-    st.caption(
-        f"Cakupan akumulasi nyata OU: {_n_match_akumulasi_ou} match "
-        f"dataset seragam, {_n_bets_akumulasi_ou} taruhan nyata OU. "
-        f"Baseline {_base_n_ou} backtest terpisah, tidak masuk "
-        "akumulasi. Blok 7 hari di bawah cakupannya lebih kecil.")
-    st.metric(
-        "Profit Akumulasi Nyata OU (dataset seragam)",
-        f"Rp {accumulated_profit_ou:+,.0f} · "
-        f"{_n_match_akumulasi_ou} match · "
-        f"{_n_bets_akumulasi_ou} taruhan OU akumulasi")
 
     start_date = hari_ini - timedelta(days=6)
     st.markdown(
@@ -5222,10 +5203,12 @@ def render_1x2_history(session: SessionManager, storage: StorageProvider):
 
                 if total_bets > 0:
                     win_rate = win_count / total_bets * 100
-                    roi = total_profit / total_stake * 100 if total_stake > 0 else 0.0
                     col1, col2, col3 = st.columns(3)
                     col1.metric("Win Rate", f"{win_rate:.1f}%")
-                    col2.metric("ROI", f"{roi:.1f}%")
+                    col2.metric(
+                        "ROI (taruhan tercatat 7 Hari)",
+                        f"{total_profit / total_stake * 100:+.1f}%"
+                        if total_stake > 0 else "—")
                     col3.metric("Akurasi", f"{win_count}/{total_bets}")
 
     # ===== ACCORDION GABUNGAN 7 HARI =====
@@ -5507,31 +5490,6 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
             st.info("Data profit AH belum tersedia di history.")
         else:
             bets_df['profit_ah'] = pd.to_numeric(bets_df['profit_ah'], errors='coerce').fillna(0.0)
-            accumulated_profit_ah = market_accumulated_profit(raw, 'ah')
-            _baseline_ah = load_settlement_baseline()
-            _base_uids_ah = (set(_baseline_ah.get("match_uids", []))
-                             if _baseline_ah else set())
-            _live_ah = compute_settlement_totals(
-                raw, exclude_uids=_base_uids_ah,
-                start_date=CURRENT_DATASET_START)
-            _base_n_ah = (int(_baseline_ah.get("n_matches", 0))
-                          if _baseline_ah else 0)
-            _n_match_akumulasi_ah = _live_ah['n_matches']
-            _n_bets_akumulasi_ah = _live_ah['n_ah_bets']
-            st.markdown(
-                "### Akumulasi nyata AH (dataset seragam "
-                "mulai 4 Des 2026)")
-            st.caption(
-                f"Cakupan akumulasi nyata AH: {_n_match_akumulasi_ah} "
-                f"match dataset seragam, {_n_bets_akumulasi_ah} taruhan "
-                f"nyata AH. Baseline {_base_n_ah} backtest terpisah, "
-                "tidak masuk akumulasi. Blok 7 hari di bawah "
-                "cakupannya lebih kecil.")
-            st.metric(
-                "Profit Akumulasi Nyata AH (dataset seragam)",
-                f"Rp {accumulated_profit_ah:+,.0f} · "
-                f"{_n_match_akumulasi_ah} match · "
-                f"{_n_bets_akumulasi_ah} taruhan AH akumulasi")
 
             hari_ini = datetime.now().date()
             start_date = hari_ini - timedelta(days=6)
@@ -5551,18 +5509,6 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                 st.caption(
                     f"Cakupan 7 hari AH: {_n_match_7d_ah} pertandingan "
                     f"settle, {total_bets} taruhan AH — bukan akumulasi.")
-                st.metric("Total Profit AH (7 Hari)", f"Rp {total_profit:+,.0f}")
-                _today = bets_df_7d[bets_df_7d['tanggal'] == hari_ini]
-                _yday = bets_df_7d[bets_df_7d['tanggal'] == hari_ini - timedelta(days=1)]
-                st.metric(
-                    f"Total Profit Hari Ini AH ({hari_ini.isoformat()}, "
-                    "dalam 7 Hari)",
-                    f"Rp {_today['profit_ah'].sum() if not _today.empty else 0:+,.0f}")
-                st.metric(
-                    "Total Profit Kemarin AH "
-                    f"({(hari_ini - timedelta(days=1)).isoformat()}, "
-                    "dalam 7 Hari)",
-                    f"Rp {_yday['profit_ah'].sum() if not _yday.empty else 0:+,.0f}")
                 st.metric("Taruhan AH (7 Hari)", f"{total_bets} (menang {win_count})")
                 st.metric("Total Pertandingan (7 Hari)",
                           f"{_n_match_7d_ah}")
@@ -5832,10 +5778,12 @@ def render_btts_history(session: SessionManager, storage: StorageProvider):
 
                 if total_bets > 0:
                     win_rate = win_count / total_bets * 100
-                    roi = total_profit / total_stake * 100 if total_stake > 0 else 0.0
                     col1, col2, col3 = st.columns(3)
                     col1.metric("Win Rate", f"{win_rate:.1f}%")
-                    col2.metric("ROI", f"{roi:.1f}%")
+                    col2.metric(
+                        "ROI (taruhan tercatat 7 Hari)",
+                        f"{total_profit / total_stake * 100:+.1f}%"
+                        if total_stake > 0 else "—")
                     col3.metric("Akurasi", f"{win_count}/{total_bets}")
 
     # ===== ACCORDION GABUNGAN 7 HARI =====
