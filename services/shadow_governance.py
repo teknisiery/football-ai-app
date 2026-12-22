@@ -828,13 +828,32 @@ def evaluate_shrunk_decision_shadow(history_df, pending_df=None,
     return result
 
 
+def _baseline_uids():
+    """UID baseline 109 backtest; terpisah dari Paper dataset seragam."""
+    try:
+        import json as _json
+        from pathlib import Path as _Path
+        path = _Path(__file__).resolve().parent.parent / "baseline_109.json"
+        with open(path, encoding="utf-8") as fh:
+            return {str(u) for u in _json.load(fh).get("match_uids", [])}
+    except Exception:
+        return set()
+
+
 def evaluate_paper_ah(history_df, pending_df=None, dataset_df=None):
-    """ROI paper AH flat Rp100.000; profit nyata selalu Rp0."""
+    """ROI paper AH flat Rp100.000; profit nyata selalu Rp0.
+
+    Baseline 109 backtest dikecualikan (terpisah sejak 22 Des 2026).
+    """
+    _base = _baseline_uids()
     seen = {}
     for df in (pending_df, dataset_df, history_df):
         for row in _records(df):
             if is_paper_ah(row):
-                seen[_text(row.get("match_uid")) or str(id(row))] = row
+                _uid = _text(row.get("match_uid")) or str(id(row))
+                if _uid in _base:
+                    continue
+                seen[_uid] = row
     pending = settled = bets = 0
     profit = modal = 0.0
     for row in seen.values():
@@ -853,6 +872,12 @@ def evaluate_paper_ah(history_df, pending_df=None, dataset_df=None):
             "ah", side,
             row.get("ah_line"), int(home), int(away))
         odds = _num(row.get("ah_selected_odds"))
+        if odds is None:
+            # Baris nyata lama (dikonversi Paper retro 22 Des 2026)
+            # sebagian tidak punya ah_selected_odds; odds eksekusi
+            # tersimpan di ah_home_odds/ah_away_odds.
+            odds = _num(row.get(
+                "ah_home_odds" if side == "HOME" else "ah_away_odds"))
         p = _profit_fractional(outcome, odds, stake)
         if p is not None:
             profit += p
@@ -871,11 +896,15 @@ def evaluate_paper_ou(history_df, pending_df=None, dataset_df=None):
     sehingga tidak masuk profit/taruhan nyata, profit hipotetis
     dihitung di sini dari arah/garis/odds tersimpan + skor FT.
     """
+    _base = _baseline_uids()
     seen = {}
     for df in (pending_df, dataset_df, history_df):
         for row in _records(df):
             if is_paper_ou(row):
-                seen[_text(row.get("match_uid")) or str(id(row))] = row
+                _uid = _text(row.get("match_uid")) or str(id(row))
+                if _uid in _base:
+                    continue
+                seen[_uid] = row
     pending = settled = bets = 0
     profit = modal = 0.0
     for row in seen.values():
@@ -890,11 +919,13 @@ def evaluate_paper_ou(history_df, pending_df=None, dataset_df=None):
             continue
         bets += 1
         modal += stake
+        # NaN ou_model_line baris lama bukan garis: fallback current_ou
+        # (garis eksekusi tersimpan), sama seperti evaluator lokal app.
+        _line = _num(row.get("ou_model_line"))
+        if _line is None:
+            _line = _num(row.get("current_ou"))
         outcome = fractional_outcome(
-            "ou", side,
-            row.get("ou_model_line") if row.get("ou_model_line") is not None
-            else row.get("current_ou"),
-            int(home), int(away))
+            "ou", side, _line, int(home), int(away))
         odds = _num(row.get("ou_selected_odds"))
         if odds is None:
             odds = _num(row.get(

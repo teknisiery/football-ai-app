@@ -798,8 +798,24 @@ def _paper_ou_profit_local(row, stake):
     return profit
 
 
+def _baseline_uids_local():
+    """UID baseline 109 backtest; terpisah dari Paper dataset seragam."""
+    try:
+        with open(Path(__file__).resolve().parent / "baseline_109.json",
+                  encoding="utf-8") as fh:
+            return {str(u) for u in json.load(fh).get("match_uids", [])}
+    except Exception:
+        return set()
+
+
 def _evaluate_paper_ou_local(history_df, pending_df=None):
-    """Ringkasan ROI Paper OU History, bebas versi modul evaluator."""
+    """Ringkasan ROI Paper OU History, bebas versi modul evaluator.
+
+    Baseline 109 backtest dikecualikan: sejak konversi 22 Des 2026
+    baris baseline di history berlabel Paper retroaktif, tetapi
+    baseline ditampilkan terpisah dan tidak masuk Paper seragam.
+    """
+    _base_uids = _baseline_uids_local()
     seen = {}
     for df in (pending_df, history_df):
         if df is None:
@@ -811,6 +827,8 @@ def _evaluate_paper_ou_local(history_df, pending_df=None):
         for row in records:
             if _is_paper_ou_local(row):
                 key = str(row.get("match_uid") or id(row))
+                if key in _base_uids:
+                    continue
                 seen[key] = row
     pending = settled = bets = 0
     profit = modal = 0.0
@@ -3796,24 +3814,21 @@ def compute_settlement_totals(history_df, exclude_uids=None, start_date=None):
 
 
 def market_accumulated_profit(history_df, market, baseline=None):
-    """Akumulasi profit satu pasar, definisi sama dengan tab Settlement.
+    """Akumulasi profit nyata satu pasar, sama dengan tab Settlement.
 
-    Baseline 109 match memakai profit backtest baseline_109.json dan
-    baris baseline di history dikecualikan dari live. Tanpa ini tab OU
-    ikut menjumlah profit OU tersimpan lama milik 109 match baseline
-    (-Rp16.000) sehingga akumulasinya selisih dari Settlement, dan tab
-    AH tidak memuat baseline sama sekali (2026-12-09).
+    Sejak 22 Des 2026 (persetujuan Ery): stake nyata lama dikonversi
+    Paper Rp0 dan baseline 109 backtest dikeluarkan dari akumulasi
+    nyata, ditampilkan terpisah berlabel backtest/hipotetis. Baris
+    baseline di history tetap dikecualikan dari live agar tidak
+    dobel. Akumulasi nyata sesudah konversi = Rp0.
     """
     if baseline is None:
         baseline = load_settlement_baseline()
     base_uids = set(baseline.get("match_uids", [])) if baseline else set()
-    base_profit = (
-        float(baseline.get(market, {}).get("profit", 0.0)) if baseline else 0.0
-    )
     current = compute_settlement_totals(
         history_df, exclude_uids=base_uids,
         start_date=CURRENT_DATASET_START)
-    return base_profit + current[f"{market}_profit"]
+    return current[f"{market}_profit"]
 
 
 def settled_match_count_7d(history_df, today=None):
@@ -3837,11 +3852,16 @@ def settled_match_count_7d(history_df, today=None):
 
 
 def cumulative_profit_series(history_df, baseline=None):
-    """Deret kumulatif AH/OU: baseline 109 + dataset seragam saat ini."""
+    """Deret kumulatif profit nyata AH/OU dataset seragam.
+
+    Baseline 109 backtest tidak masuk deret sejak 22 Des 2026
+    (ditampilkan terpisah); deret mulai dari Rp0 dan sesudah
+    konversi stake lama menjadi Paper tetap Rp0.
+    """
     if baseline is None:
         baseline = load_settlement_baseline()
-    base_ah = float(baseline.get("ah", {}).get("profit", 0.0)) if baseline else 0.0
-    base_ou = float(baseline.get("ou", {}).get("profit", 0.0)) if baseline else 0.0
+    base_ah = 0.0
+    base_ou = 0.0
     rows = [{
         "Waktu": pd.Timestamp(CURRENT_DATASET_START) - pd.DateOffset(days=1),
         "AH": base_ah,
@@ -4729,12 +4749,11 @@ def render_excel_table(session: SessionManager, storage: StorageProvider):
 
 
 def render_settlement(session: SessionManager, storage: StorageProvider):
-    """Tab Settlement: total akumulasi profit AH + OU (2026-12-06).
+    """Tab Settlement: akumulasi profit nyata AH + OU dataset seragam.
 
-    Baseline 109 match (backtest, Apr–Sep 2026) + dataset seragam
-    saat ini mulai 4 Des 2026. History lama di luar baseline tidak
-    masuk akumulasi. Rincian per pasar + daftar history ada di tab
-    AH dan OU masing-masing.
+    Sejak 22 Des 2026 stake nyata lama dikonversi Paper Rp0 dan
+    baseline 109 backtest ditampilkan terpisah, tidak masuk
+    akumulasi nyata. Rincian per pasar ada di tab AH dan OU.
     """
     st.subheader("📝 Settlement — Total Akumulasi AH + OU")
     raw, _load_err = _load_history_df(storage)
@@ -4755,25 +4774,26 @@ def render_settlement(session: SessionManager, storage: StorageProvider):
     base_ah = float(baseline.get("ah", {}).get("profit", 0.0)) if baseline else 0.0
     base_ou = float(baseline.get("ou", {}).get("profit", 0.0)) if baseline else 0.0
     base_n = int(baseline.get("n_matches", 0)) if baseline else 0
-    combined_total = base_total + live['total_profit']
-    combined_ah = base_ah + live['ah_profit']
-    combined_ou = base_ou + live['ou_profit']
-    _n_ah_bets = (int(baseline.get('ah', {}).get('n_bets', 0))
-                  + live['n_ah_bets']) if baseline else live['n_ah_bets']
-    _n_ou_bets = (int(baseline.get('ou', {}).get('n_bets', 0))
-                  + live['n_ou_bets']) if baseline else live['n_ou_bets']
-    _n_match_akumulasi = base_n + live['n_matches']
+    # Baseline backtest terpisah sejak 22 Des 2026: tidak masuk
+    # akumulasi nyata (stake lama sudah dikonversi Paper Rp0).
+    combined_total = live['total_profit']
+    combined_ah = live['ah_profit']
+    combined_ou = live['ou_profit']
+    _n_ah_bets = live['n_ah_bets']
+    _n_ou_bets = live['n_ou_bets']
+    _n_match_akumulasi = live['n_matches']
     # Label eksplisit anti salah baca (2026-12-14): blok ini AKUMULASI
     # baseline + dataset seragam, bukan 7 hari. Jumlah match/taruhan
     # akumulasi selalu menyertai profitnya.
     st.markdown(
-        "### Akumulasi (baseline 109 + dataset seragam mulai 4 Des 2026)")
+        "### Akumulasi taruhan nyata (dataset seragam mulai 4 Des 2026)")
     st.caption(
-        f"Cakupan akumulasi: {_n_match_akumulasi} match "
-        f"(baseline {base_n} + dataset seragam {live['n_matches']}), "
-        f"{_n_ah_bets} taruhan AH, {_n_ou_bets} taruhan OU. "
-        "Angka 7 hari/Hari Ini/Kemarin ada di tab AH dan OU, "
-        "cakupannya lebih kecil dari akumulasi ini.")
+        f"Cakupan akumulasi nyata: {_n_match_akumulasi} match dataset "
+        f"seragam, {_n_ah_bets} taruhan nyata AH, {_n_ou_bets} taruhan "
+        "nyata OU. Stake nyata lama dikonversi Paper Rp0 pada "
+        "22 Des 2026; baseline 109 backtest ditampilkan terpisah di "
+        "bawah dan tidak masuk akumulasi ini. Angka 7 hari/Hari "
+        "Ini/Kemarin ada di tab AH dan OU.")
     st.metric(
         "Total Profit AH + OU (akumulasi)",
         f"Rp {combined_total:+,.0f} · {_n_match_akumulasi} match akumulasi")
@@ -4785,7 +4805,7 @@ def render_settlement(session: SessionManager, storage: StorageProvider):
         f"Rp {combined_ou:+,.0f} · {_n_ou_bets} taruhan OU akumulasi")
     if baseline:
         st.metric(
-            "Baseline 109 match (backtest Apr–Sep 2026)",
+            "Baseline 109 match (backtest hipotetis, terpisah)",
             f"Rp {base_total:+,.0f}  (AH Rp {base_ah:+,.0f} · OU Rp {base_ou:+,.0f})",
         )
     st.metric(
@@ -4793,33 +4813,32 @@ def render_settlement(session: SessionManager, storage: StorageProvider):
         f"Rp {live['total_profit']:+,.0f} · "
         f"{live['n_matches']} match dataset seragam")
     st.metric(
-        "Match akumulasi",
-        f"{_n_match_akumulasi} (baseline {base_n} + saat ini "
-        f"{live['n_matches']})")
+        "Match akumulasi nyata",
+        f"{_n_match_akumulasi} dataset seragam "
+        f"(+ {base_n} baseline backtest terpisah)")
     st.metric("Taruhan AH (akumulasi)", f"{_n_ah_bets}")
     st.metric("Taruhan OU (akumulasi)", f"{_n_ou_bets}")
     st.markdown("**Grafik Profit Kumulatif AH dan OU**")
     st.plotly_chart(cumulative_profit_chart(
         cumulative_profit_series(raw, baseline)), use_container_width=True)
     st.caption(
-        "Baseline 109 match: AH+OU dihitung ulang dari model (backtest, "
-        "logika Des 2026) karena match lama itu tidak punya taruhan AH "
-        "tersimpan. Sesudah baseline hanya dataset seragam saat ini mulai "
-        "4 Des 2026 yang masuk akumulasi; history lama tetap tersimpan "
-        "untuk pembelajaran tetapi tidak dihitung. Rincian per match ada "
-        "di tab AH dan OU."
+        "Baseline 109 match adalah backtest hipotetis (AH+OU dihitung "
+        "ulang dari model, logika Des 2026), ditampilkan terpisah dan "
+        "tidak masuk akumulasi nyata. Stake nyata lama dataset seragam "
+        "dikonversi menjadi Paper Rp0 pada 22 Des 2026 atas persetujuan "
+        "Ery; hasil Paper flat Rp100.000 ada di tab AH dan OU."
     )
 
 
 def render_ou_history(session: SessionManager, storage: StorageProvider):
     st.subheader("📈 OU History")
     st.caption(
-        "Paper OU sementara sejak 15 Des 2026: rekomendasi OU tetap "
-        "dicatat, stake nyata Rp0, ROI paper flat Rp100.000 terpisah "
-        "dari akumulasi taruhan nyata. Uang nyata dibuka lagi hanya "
-        "gerbang anchor80 n>=1300 complete prospektif + Brier "
-        "mengalahkan pasar + ROI flat positif + CLV bersih positif. "
-        "Match lama tidak diubah.")
+        "Paper OU: rekomendasi OU tetap dicatat, stake nyata Rp0, "
+        "ROI paper flat Rp100.000. Stake nyata lama dikonversi "
+        "menjadi Paper pada 22 Des 2026, jadi Paper kumulatif "
+        "mencakup seluruh dataset seragam. Uang nyata dibuka lagi "
+        "hanya gerbang anchor80 n>=1300 complete prospektif + Brier "
+        "mengalahkan pasar + ROI flat positif + CLV bersih positif.")
     db = DatabaseManager(storage)
     raw, _load_err = _load_history_df(storage)
     if raw.empty:
@@ -4871,20 +4890,17 @@ def render_ou_history(session: SessionManager, storage: StorageProvider):
         raw, exclude_uids=_base_uids_ou,
         start_date=CURRENT_DATASET_START)
     _base_n_ou = int(_baseline_ou.get("n_matches", 0)) if _baseline_ou else 0
-    _n_match_akumulasi_ou = _base_n_ou + _live_ou['n_matches']
-    _n_bets_akumulasi_ou = (
-        (int(_baseline_ou.get('ou', {}).get('n_bets', 0))
-         + _live_ou['n_ou_bets']) if _baseline_ou
-        else _live_ou['n_ou_bets'])
+    _n_match_akumulasi_ou = _live_ou['n_matches']
+    _n_bets_akumulasi_ou = _live_ou['n_ou_bets']
     st.markdown(
-        "### Akumulasi OU (baseline 109 + dataset seragam mulai 4 Des 2026)")
+        "### Akumulasi nyata OU (dataset seragam mulai 4 Des 2026)")
     st.caption(
-        f"Cakupan akumulasi OU: {_n_match_akumulasi_ou} match "
-        f"(baseline {_base_n_ou} + dataset seragam "
-        f"{_live_ou['n_matches']}), {_n_bets_akumulasi_ou} taruhan OU. "
-        "Blok 7 hari di bawah cakupannya lebih kecil.")
+        f"Cakupan akumulasi nyata OU: {_n_match_akumulasi_ou} match "
+        f"dataset seragam, {_n_bets_akumulasi_ou} taruhan nyata OU. "
+        f"Baseline {_base_n_ou} backtest terpisah, tidak masuk "
+        "akumulasi. Blok 7 hari di bawah cakupannya lebih kecil.")
     st.metric(
-        "Profit Akumulasi OU (baseline + dataset seragam)",
+        "Profit Akumulasi Nyata OU (dataset seragam)",
         f"Rp {accumulated_profit_ou:+,.0f} · "
         f"{_n_match_akumulasi_ou} match · "
         f"{_n_bets_akumulasi_ou} taruhan OU akumulasi")
@@ -5330,9 +5346,10 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
     raw, _load_err = _load_history_df(storage)
     render_opposite_ah_shadow_summary(storage, raw)
     st.caption(
-        "Paper AH sejak 14 Des 2026: rekomendasi AH tetap dicatat, "
-        "stake nyata Rp0, ROI paper flat Rp100.000 terpisah dari "
-        "akumulasi taruhan nyata. Match lama tidak diubah.")
+        "Paper AH: rekomendasi AH tetap dicatat, stake nyata Rp0, "
+        "ROI paper flat Rp100.000. Stake nyata lama dikonversi "
+        "menjadi Paper pada 22 Des 2026, jadi Paper kumulatif "
+        "mencakup seluruh dataset seragam.")
     if evaluate_paper_ah is not None:
         try:
             _paper_pending = storage.load_dataframe(
@@ -5421,22 +5438,19 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                 start_date=CURRENT_DATASET_START)
             _base_n_ah = (int(_baseline_ah.get("n_matches", 0))
                           if _baseline_ah else 0)
-            _n_match_akumulasi_ah = _base_n_ah + _live_ah['n_matches']
-            _n_bets_akumulasi_ah = (
-                (int(_baseline_ah.get('ah', {}).get('n_bets', 0))
-                 + _live_ah['n_ah_bets']) if _baseline_ah
-                else _live_ah['n_ah_bets'])
+            _n_match_akumulasi_ah = _live_ah['n_matches']
+            _n_bets_akumulasi_ah = _live_ah['n_ah_bets']
             st.markdown(
-                "### Akumulasi AH (baseline 109 + dataset seragam "
+                "### Akumulasi nyata AH (dataset seragam "
                 "mulai 4 Des 2026)")
             st.caption(
-                f"Cakupan akumulasi AH: {_n_match_akumulasi_ah} match "
-                f"(baseline {_base_n_ah} + dataset seragam "
-                f"{_live_ah['n_matches']}), "
-                f"{_n_bets_akumulasi_ah} taruhan AH. "
-                "Blok 7 hari di bawah cakupannya lebih kecil.")
+                f"Cakupan akumulasi nyata AH: {_n_match_akumulasi_ah} "
+                f"match dataset seragam, {_n_bets_akumulasi_ah} taruhan "
+                f"nyata AH. Baseline {_base_n_ah} backtest terpisah, "
+                "tidak masuk akumulasi. Blok 7 hari di bawah "
+                "cakupannya lebih kecil.")
             st.metric(
-                "Profit Akumulasi AH (baseline + dataset seragam)",
+                "Profit Akumulasi Nyata AH (dataset seragam)",
                 f"Rp {accumulated_profit_ah:+,.0f} · "
                 f"{_n_match_akumulasi_ah} match · "
                 f"{_n_bets_akumulasi_ah} taruhan AH akumulasi")
@@ -8435,6 +8449,39 @@ def main():
     else:
         db_storage = LocalStorageProvider()
         st.sidebar.warning("Mode Offline: GitHub token tidak ditemukan. Data hanya disimpan lokal.")
+
+    # Maintenance sekali jalan konversi stake nyata lama -> Paper Rp0
+    # (disetujui Ery 22 Des 2026). Hanya berjalan dengan parameter URL
+    # khusus; load biasa tidak menyentuhnya. Modul hilang saat partial
+    # redeploy = tampilan tetap jalan, maintenance tidak menulis.
+    # Fungsi dicabut sesudah pemicuan terbukti sukses.
+    try:
+        _maintenance = st.query_params.get("maintenance")
+    except Exception:
+        _maintenance = None
+    if _maintenance == "konversi-paper-20261222":
+        st.title(f"⚽ {APP_TITLE}")
+        if st.session_state.get("_maintenance_konversi_paper_done"):
+            st.info("Maintenance konversi Paper sudah dijalankan di sesi ini.")
+            return
+        st.session_state["_maintenance_konversi_paper_done"] = True
+        try:
+            from services.maintenance_konversi_paper import (
+                run as _run_maintenance_konversi_paper,
+            )
+            with st.spinner("Maintenance konversi Paper berjalan..."):
+                _hasil = _run_maintenance_konversi_paper(db_storage)
+            st.success(
+                "Maintenance konversi Paper: "
+                f"{_hasil['status']} ou={_hasil['ou_converted']} "
+                f"ah={_hasil['ah_converted']} "
+                f"written={_hasil['written']} "
+                f"files={_hasil['files']}")
+        except Exception as _exc:  # guard abort / modul belum ter-deploy
+            st.error(
+                "Maintenance konversi Paper ABORT/gagal, periksa guard: "
+                f"{type(_exc).__name__}: {_exc}")
+        return
 
     @st.cache_resource
     def get_predictor():

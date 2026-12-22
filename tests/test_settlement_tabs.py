@@ -179,9 +179,10 @@ def test_market_accumulated_profit_uses_baseline_not_stored_rows():
         'ou': {'profit': -95000.0},
     }
     # _history(): m1 AH menang +90.000, m2 OU menang +90.000, m3 NO BET.
-    # m1/m2 adalah baseline -> live 0, akumulasi = profit baseline saja.
-    assert market_accumulated_profit(_history(), 'ah', baseline) == pytest.approx(-217495.0)
-    assert market_accumulated_profit(_history(), 'ou', baseline) == pytest.approx(-95000.0)
+    # Sejak 22 Des 2026 baseline backtest terpisah: m1/m2 baseline
+    # dikecualikan dan profit baseline TIDAK masuk akumulasi nyata.
+    assert market_accumulated_profit(_history(), 'ah', baseline) == pytest.approx(0.0)
+    assert market_accumulated_profit(_history(), 'ou', baseline) == pytest.approx(0.0)
     # Tanpa baseline: akumulasi = live apa adanya.
     assert market_accumulated_profit(_history(), 'ah', {}) == pytest.approx(90000.0)
     assert market_accumulated_profit(_history(), 'ou', {}) == pytest.approx(90000.0)
@@ -205,7 +206,7 @@ def test_settled_match_count_7d_includes_rows_without_prediction_ah():
 
 
 def test_market_accumulation_excludes_old_history_before_current_dataset():
-    """Akumulasi mulai baseline 109 + dataset seragam saat ini.
+    """Akumulasi nyata dataset seragam; baseline backtest terpisah.
 
     History lama di luar baseline tidak boleh masuk lagi sebagai
     ribuan match live.
@@ -222,11 +223,11 @@ def test_market_accumulation_excludes_old_history_before_current_dataset():
         'ou': {'profit': -95000.0},
     }
     # m2 OU menang +90.000 pada dataset saat ini; old1 OU menang
-    # +90.000 lama harus dikecualikan.
-    assert market_accumulated_profit(df, 'ou', baseline) == pytest.approx(-5000.0)
+    # +90.000 lama dan profit baseline harus dikecualikan.
+    assert market_accumulated_profit(df, 'ou', baseline) == pytest.approx(90000.0)
 
 
-def test_cumulative_profit_series_baseline_plus_current():
+def test_cumulative_profit_series_baseline_terpisah():
     from app import cumulative_profit_series
     baseline = {
         'match_uids': [],
@@ -235,7 +236,8 @@ def test_cumulative_profit_series_baseline_plus_current():
     }
     series = cumulative_profit_series(_history(), baseline)
     assert list(series.columns) == ['AH', 'OU', 'Total AH+OU']
-    assert series.iloc[0]['AH'] == pytest.approx(-217495.0)
-    assert series.iloc[-1]['AH'] == pytest.approx(-127495.0)
-    assert series.iloc[-1]['OU'] == pytest.approx(-5000.0)
-    assert series.iloc[-1]['Total AH+OU'] == pytest.approx(-132495.0)
+    # Deret nyata mulai Rp0; baseline backtest tidak masuk deret.
+    assert series.iloc[0]['AH'] == pytest.approx(0.0)
+    assert series.iloc[-1]['AH'] == pytest.approx(90000.0)
+    assert series.iloc[-1]['OU'] == pytest.approx(90000.0)
+    assert series.iloc[-1]['Total AH+OU'] == pytest.approx(180000.0)
