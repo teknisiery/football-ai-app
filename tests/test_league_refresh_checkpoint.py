@@ -424,3 +424,58 @@ def test_ui_reports_partial_not_done():
     assert "Update parsial (belum selesai)" in app_text
     assert "Sisa {_remaining} liga tercatat di checkpoint" in app_text
     assert "Prosesnya beberapa menit" not in app_text
+
+
+def test_bulk_weekly_fallback_source_and_provenance(monkeypatch):
+    # Regresi 2026-12-23: jalur massal melewatkan fallback mingguan
+    # empat liga dan laporan tidak membawa sumber round sebenarnya.
+    storage = FakeStorage(_profile([242]))
+    calls = []
+    _stub_main(monkeypatch, calls)
+    sources = {"242": {"makeyourstats_id": 779, "league_name": "MLS"}}
+    goaloo = {"242": {"goaloo_id": 21, "season": "2026"}}
+    monkeypatch.setattr(
+        "services.league_extra_stats_fetcher.fetch_round_avg_goals_mys",
+        lambda mys_id, timeout=None: (_ for _ in ()).throw(
+            ValueError("tidak ada round lengkap")))
+    monkeypatch.setattr(
+        "services.league_extra_stats_fetcher.fetch_round_avg_goals",
+        lambda *a, **k: (_ for _ in ()).throw(ConnectionError("403")))
+    monkeypatch.setattr(
+        "services.league_extra_stats_fetcher."
+        "fetch_round_avg_goals_mys_weekly",
+        lambda mys_id, timeout=None: {
+            "last_round": {"avg_goals": 3.2857},
+            "prev_round": {"avg_goals": 2.8182},
+            "source": "makeyourstats-mingguan"})
+    report = refresh_all_league_profiles(
+        storage, sources=sources, futbol24_sources={},
+        goaloo_sources=goaloo, deadline_seconds=None)
+    res = report["results"][0]
+    assert res["round_avg"] == "updated"
+    assert res["round_avg_source"] == "makeyourstats-mingguan"
+    assert "makeyourstats-mingguan" in res["detail"]
+    row = storage.profile.iloc[0]
+    assert row["league_stats_round_source"] == "makeyourstats-mingguan"
+    assert row["league_stats_round_status"] == "updated"
+    assert abs(row["last_round_avg_goals"] - 3.2857) < 1e-9
+    assert abs(row["prev_round_avg_goals"] - 2.8182) < 1e-9
+    assert storage.checkpoint["results"][0]["round_avg_source"] == \
+        "makeyourstats-mingguan"
+
+
+def test_manual_round_provenance_label():
+    from services.league_stats_fetcher import (
+        round_source_label, stamp_league_provenance)
+    df = _profile([242])
+    mask = df["league_code"] == 242
+    stamp_league_provenance(df, mask, "round_avg", "updated",
+                            source="makeyourstats-mingguan")
+    assert df.iloc[0]["league_stats_round_source"] == \
+        "makeyourstats-mingguan"
+    stamp_league_provenance(df, mask, "round_avg", "updated",
+                            source="manual")
+    assert df.iloc[0]["league_stats_round_source"] == "manual"
+    assert round_source_label("manual") == "manual"
+    assert round_source_label("") == "sumber tidak tercatat"
+    assert round_source_label(float("nan")) == "sumber tidak tercatat"

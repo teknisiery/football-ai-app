@@ -178,3 +178,30 @@ def test_editor_fields_follow_selected_league():
     avg.set_value(9.9).run()
     select(925)
     assert fields()["Avg Goals"] == 2.74
+
+
+def test_format_refresh_report_round_source_actual():
+    # Regresi 2026-12-23: label menghardcode "goaloo" padahal sumber
+    # sebenarnya makeyourstats-mingguan (MLS dkk).
+    for source in ("goaloo", "makeyourstats", "makeyourstats-mingguan",
+                   "manual"):
+        lines = format_refresh_report({
+            "status": "unchanged", "total_matches": 522,
+            "extra_stats": {
+                "correct_score": "updated", "cs_total": 522,
+                "cs_top": "1:0 15.0%", "round_avg": "updated",
+                "round_avg_source": source,
+                "last_round_avg_goals": 3.2857,
+                "prev_round_avg_goals": 2.8182,
+            },
+        })
+        assert f"Round avg goal: terupdate dari {source} " in lines[2]
+    # Laporan lama tanpa sumber: jangan mengarang goaloo.
+    lines = format_refresh_report({
+        "status": "unchanged", "total_matches": 522,
+        "extra_stats": {"round_avg": "updated",
+                        "last_round_avg_goals": 3.29,
+                        "prev_round_avg_goals": 2.82},
+    })
+    assert "sumber tidak tercatat" in lines[1]
+    assert "goaloo" not in lines[1]

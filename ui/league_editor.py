@@ -7,7 +7,19 @@ import re
 
 from services.resource_registry import ResourceRegistry
 from services.league_profile import update_league_profile
-from services.league_stats_fetcher import refresh_league_profile, league_display_name
+from services.league_stats_fetcher import (
+    refresh_league_profile, league_display_name)
+try:  # modul lama tertahan cache saat redeploy sebagian
+    from services.league_stats_fetcher import (
+        round_source_label, stamp_league_provenance)
+except Exception:
+    def round_source_label(source):
+        key = str(source or "").strip()
+        return key if key.lower() not in ("", "nan", "none", "nat") \
+            else "sumber tidak tercatat"
+
+    def stamp_league_provenance(*args, **kwargs):
+        return False
 from services.league_alias import (
     dedupe_league_profile, league_code_mask, preferred_league_row)
 
@@ -101,12 +113,16 @@ def format_refresh_report(result: dict) -> list:
         lines.append("Correct Score: gagal fetch — memakai nilai tersimpan")
     ra = extra.get("round_avg")
     if ra == "updated":
+        # Sumber sebenarnya dari round_avg_source; label lama yang
+        # menghardcode "goaloo" salah untuk makeyourstats/mingguan.
         lines.append(
-            f"Round avg goal: terupdate dari goaloo "
+            f"Round avg goal: terupdate dari "
+            f"{round_source_label(extra.get('round_avg_source'))} "
             f"(last {extra.get('last_round_avg_goals')}, "
             f"prev {extra.get('prev_round_avg_goals')})")
     elif ra == "no_mapping":
-        lines.append("Round avg goal: belum terpetakan di goaloo")
+        lines.append(
+            "Round avg goal: belum terpetakan di makeyourstats/goaloo")
     elif ra:
         lines.append("Round avg goal: gagal fetch — memakai nilai tersimpan")
     # Kendala wajib dilaporkan apa adanya, termasuk alasan gagalnya
@@ -298,6 +314,17 @@ def render_league_editor(db_storage, session):
             key=editor_key("edit_last_round_avg_goals", selected_code)
         )
 
+        _round_source = liga_row.get('league_stats_round_source')
+        _round_status = liga_row.get('league_stats_round_status')
+        _round_at = liga_row.get('league_stats_round_updated_at')
+        if _round_source or _round_status:
+            st.caption(
+                "Provenance round avg tersimpan: sumber "
+                f"{round_source_label(_round_source)}"
+                + (f", status {_round_status}" if _round_status else "")
+                + (f", diperbarui {_round_at}" if _round_at else "")
+                + ".")
+
         # --- Total Matches ---
         new_total_matches = st.number_input(
             "Total Matches",
@@ -432,6 +459,20 @@ def render_league_editor(db_storage, session):
             profil_league.loc[mask, 'last_round_avg_goals'] = new_last_round_avg_goals
 
             profil_league.loc[mask, 'total_matches'] = new_total_matches
+
+            # Edit manual prev/last = sumber "manual"; tanpa ini
+            # provenance lama (goaloo/makeyourstats/mingguan) tetap
+            # menempel pada angka yang sudah diganti tangan.
+            try:
+                _old_prev = float(liga_row.get('prev_round_avg_goals') or 2.5)
+                _old_last = float(liga_row.get('last_round_avg_goals') or 2.5)
+            except (TypeError, ValueError):
+                _old_prev = _old_last = None
+            if _old_prev is None or abs(new_prev_round_avg_goals - _old_prev) > 1e-9 \
+                    or abs(new_last_round_avg_goals - _old_last) > 1e-9:
+                stamp_league_provenance(
+                    profil_league, mask, "round_avg", "updated",
+                    source="manual")
 
             final_dist = {}
             if new_total_matches > 0:

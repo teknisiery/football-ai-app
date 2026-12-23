@@ -116,6 +116,24 @@ _PROVENANCE_COMPONENT_COLUMNS = {
 }
 _PROVENANCE_SUCCESS_STATUSES = {"updated", "unchanged", "refreshed", "added"}
 
+# Sumber round avg yang sah untuk label UI + provenance tersimpan.
+# UI TIDAK boleh mengarang "goaloo": sumber sebenarnya dibawa
+# round_avg_source (refresh) / league_stats_round_source (profil).
+ROUND_SOURCE_LABELS = {
+    "goaloo": "goaloo",
+    "makeyourstats": "makeyourstats",
+    "makeyourstats-mingguan": "makeyourstats-mingguan",
+    "manual": "manual",
+}
+
+
+def round_source_label(source) -> str:
+    """Label sumber round avg apa adanya; kosong = tidak tercatat."""
+    key = str(source or "").strip()
+    if key.lower() in ("nan", "none", "nat"):
+        key = ""
+    return ROUND_SOURCE_LABELS.get(key, key or "sumber tidak tercatat")
+
 
 def _utc_now_iso() -> str:
     """Timestamp UTC ISO-8601 eksplisit, mis. 2026-12-15T09:00:00Z."""
@@ -800,6 +818,13 @@ def refresh_all_league_profiles(storage, session=None, progress_callback=None,
         fetch_correct_score_distribution, fetch_round_avg_goals,
         fetch_round_avg_goals_mys,
         load_futbol24_sources, load_goaloo_sources)
+    try:
+        from services.league_extra_stats_fetcher import (
+            WEEKLY_ROUND_FALLBACK_CODES,
+            fetch_round_avg_goals_mys_weekly)
+    except Exception:  # modul lama tertahan cache: tanpa fallback mingguan
+        WEEKLY_ROUND_FALLBACK_CODES = set()
+        fetch_round_avg_goals_mys_weekly = None
     from services.resource_registry import ResourceRegistry
 
     run_id = str(uuid.uuid4())
@@ -1131,6 +1156,7 @@ def refresh_all_league_profiles(storage, session=None, progress_callback=None,
                 rres = None
                 source = None
                 mys_error = None
+                goaloo_error = None
                 if mys_id:
                     try:
                         rres = _call_with_supported_kwargs(
@@ -1148,11 +1174,33 @@ def refresh_all_league_profiles(storage, session=None, progress_callback=None,
                             timeout=request_timeout)
                         source = "goaloo"
                     except Exception as exc:
+                        goaloo_error = exc
+                if rres is None and mys_id and \
+                        str(resolve_league_code(code)) in \
+                        WEEKLY_ROUND_FALLBACK_CODES and \
+                        fetch_round_avg_goals_mys_weekly is not None:
+                    # Fallback mingguan khusus empat liga (Ery 2026-12-23),
+                    # sama seperti refresh satu liga; jalur massal sebelumnya
+                    # melewatkannya sehingga empat liga tetap gagal di sini.
+                    try:
+                        rres = _call_with_supported_kwargs(
+                            fetch_round_avg_goals_mys_weekly, int(mys_id),
+                            timeout=request_timeout)
+                        source = "makeyourstats-mingguan"
+                    except Exception as exc:
                         res["round_avg"] = "fetch_failed"
                         details.append(
                             f"round avg goal gagal (makeyourstats: "
-                            f"{mys_error}; goaloo: {exc})" if mys_error else
-                            f"round avg goal gagal: {exc}")
+                            f"{mys_error}; goaloo: {goaloo_error}; "
+                            f"mingguan: {exc})")
+                if rres is None and goaloo_error is not None \
+                        and res["round_avg"] != "fetch_failed":
+                    res["round_avg"] = "fetch_failed"
+                    details.append(
+                        f"round avg goal gagal (makeyourstats: "
+                        f"{mys_error}; goaloo: {goaloo_error})"
+                        if mys_error else
+                        f"round avg goal gagal: {goaloo_error}")
                 if rres is not None:
                     last = rres.get("last_round")
                     prev = rres.get("prev_round")
@@ -1189,6 +1237,11 @@ def refresh_all_league_profiles(storage, session=None, progress_callback=None,
                             details.append(
                                 f"round avg goal dari goaloo "
                                 f"(makeyourstats gagal: {mys_error})")
+                        if source == "makeyourstats-mingguan":
+                            details.append(
+                                "round avg goal dari makeyourstats-mingguan "
+                                "[fallback mingguan; round resmi gagal: "
+                                f"{mys_error}; goaloo: {goaloo_error}]")
                 elif res["round_avg"] != "fetch_failed":
                     if mys_error is not None and "cup" in str(mys_error):
                         details.append(
