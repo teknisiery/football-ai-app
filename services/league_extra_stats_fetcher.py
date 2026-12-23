@@ -37,6 +37,14 @@ Dua sumber, keduanya bisa diakses TANPA browser (HTTP biasa):
    grup North dan South).
    Pemetaan kode Sofascore -> (goaloo_id, musim) ada di goaloo_sources.json.
 
+4. Fallback mingguan khusus MLS 242, South Africa 358, Australia
+   Capital Territory 1260, Australian Championship 29010 (Ery
+   2026-12-23): bila round resmi makeyourstats dan goaloo gagal,
+   last/prev dihitung dari semua fixture selesai makeyourstats per
+   pekan kalender Senin-Minggu (UTC), pekan berjalan dan pekan
+   <4 match dilewati. Provenance/status menyebut
+   "makeyourstats-mingguan". Liga lain tidak berubah.
+
 Semua fungsi di sini TIDAK PERNAH melempar exception ke pemanggil
 (gagal-aman: bila satu sumber gagal, kolom itu dibiarkan dari profil
 tersimpan dan status mencatat kegagalannya).
@@ -47,7 +55,7 @@ from __future__ import annotations
 import json
 import os
 from collections import OrderedDict
-from datetime import datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Tuple
 
 import requests
@@ -62,6 +70,15 @@ MYS_API_BASE = "https://api.makeyourstats.com/api/v2"
 MYS_BASE = "https://makeyourstats.com"
 
 REQUEST_TIMEOUT = 30
+
+# Fallback round avg mingguan (keputusan Ery 2026-12-23): hanya untuk
+# empat liga ini, yang round resminya tidak terbaca (round_id
+# makeyourstats kosong/tidak lengkap dan goaloo 403/belum terpetakan).
+# Australia Capital Territory 1260 dan Australian Championship 29010
+# berlabel cup di makeyourstats; Ery eksplisit meminta keduanya dicoba
+# dengan rentang mingguan — aturan cup umum TIDAK berubah, liga cup
+# lain tetap dilewati.
+WEEKLY_ROUND_FALLBACK_CODES = frozenset({"242", "358", "1260", "29010"})
 
 _HEADERS = {
     "User-Agent": (
@@ -423,6 +440,111 @@ def fetch_round_avg_goals_mys(
             f"makeyourstats: tidak ada round lengkap (id={mys_id})")
     return res
 
+def weekly_round_avg_from_mys_fixtures(
+    fixtures, min_matches_per_round: int = 4,
+    today: Optional[date] = None,
+):
+    """Hitung last/prev round avg dari rentang mingguan kalender.
+
+    Semua fixture selesai (FT/FT_PEN) dikelompokkan per pekan kalender
+    Senin-Minggu menurut tanggal starting_at sumber (UTC). Pekan
+    berjalan (Senin pekan ini dan sesudahnya) dilewati karena belum
+    lengkap. Pekan dengan match selesai kurang dari
+    min_matches_per_round dilewati juga — ambang yang sama dengan
+    round resmi, supaya pekan final playoff 1-2 match tidak menjadi
+    "round avg" yang sangat berisik. Last = pekan layak terakhir,
+    prev = pekan layak sebelumnya. Mengembalikan dict berbentuk sama
+    dengan round_avg_from_mys_fixtures, atau None bila tidak ada pekan
+    layak. Playoff/final ikut terhitung (semua match mingguan, sesuai
+    keputusan Ery), berbeda dari round resmi yang melewati playoff.
+    """
+    if today is None:
+        today = datetime.now(timezone.utc).date()
+    current_week_start = today - timedelta(days=today.weekday())
+    weeks: Dict[date, list] = {}
+    for fx in fixtures or []:
+        if not isinstance(fx, dict):
+            continue
+        if str(fx.get("state", "")).upper() not in ("FT", "FT_PEN"):
+            continue
+        raw = str(fx.get("starting_at") or fx.get("date_time") or "")
+        try:
+            day = datetime.fromisoformat(raw.replace("Z", "+00:00")).date()
+        except ValueError:
+            continue
+        week_start = day - timedelta(days=day.weekday())
+        if week_start >= current_week_start:
+            continue
+        weeks.setdefault(week_start, []).append(fx)
+
+    completed = []
+    for week_start in sorted(weeks):
+        matches = weeks[week_start]
+        if len(matches) < min_matches_per_round:
+            continue
+        goals = 0
+        ok = True
+        for m in matches:
+            scores = m.get("scores") or {}
+            try:
+                goals += int(scores["localteam_score"]) + int(
+                    scores["visitorteam_score"])
+            except (KeyError, TypeError, ValueError):
+                ok = False
+                break
+        if not ok:
+            continue
+        completed.append({
+            "round": week_start.isoformat(),
+            "week_start": week_start.isoformat(),
+            "week_end": (week_start + timedelta(days=6)).isoformat(),
+            "avg_goals": round(goals / len(matches), 4),
+            "matches": len(matches),
+            "total_goals": goals,
+        })
+    if not completed:
+        return None
+    return {
+        "sub_league": "mingguan Senin-Minggu (UTC)",
+        "source": "makeyourstats-mingguan",
+        "last_round": completed[-1],
+        "prev_round": completed[-2] if len(completed) >= 2 else None,
+    }
+
+
+def fetch_round_avg_goals_mys_weekly(
+    mys_id: int,
+    session: Optional[requests.Session] = None,
+    min_matches_per_round: int = 4,
+    timeout: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Fallback mingguan: last/prev dari fixture selesai makeyourstats.
+
+    Hanya dipanggil refresh_league_extra_stats untuk kode di
+    WEEKLY_ROUND_FALLBACK_CODES sesudah round resmi makeyourstats dan
+    goaloo gagal. Label cup makeyourstats sengaja tidak menolak di
+    sini karena dua dari empat liga itu berlabel cup dan Ery eksplisit
+    memintanya; pemanggil yang membatasi cakupannya per kode liga.
+    Melempar exception bila gagal / tidak ada pekan layak.
+    """
+    s = session or requests.Session()
+    headers = dict(_HEADERS)
+    headers["accesstoken"] = str(uuid.uuid4())
+    headers["referer"] = MYS_BASE + "/"
+    r = s.get(f"{MYS_API_BASE}/leagues/{int(mys_id)}",
+              headers=headers,
+              timeout=REQUEST_TIMEOUT if timeout is None else timeout)
+    r.raise_for_status()
+    data = r.json()
+    if not isinstance(data, dict):
+        raise ValueError("respons API makeyourstats tidak valid")
+    res = weekly_round_avg_from_mys_fixtures(
+        data.get("fixtures"), min_matches_per_round=min_matches_per_round)
+    if res is None:
+        raise ValueError(
+            f"makeyourstats mingguan: tidak ada pekan layak (id={mys_id})")
+    return res
+
 # ---------------------------------------------------------------------------
 # Refresh gabungan ke profil liga
 # ---------------------------------------------------------------------------
@@ -518,6 +640,7 @@ def refresh_league_extra_stats(
     res = None
     source = None
     mys_error = None
+    goaloo_error = None
     if mys_id:
         try:
             res = _call_with_supported_kwargs(
@@ -535,11 +658,27 @@ def refresh_league_extra_stats(
                 timeout=request_timeout)
             source = "goaloo"
         except Exception as e:
+            goaloo_error = e
+    if res is None and mys_id and code in WEEKLY_ROUND_FALLBACK_CODES:
+        # Fallback mingguan khusus empat liga (Ery 2026-12-23), hanya
+        # sesudah round resmi makeyourstats + goaloo gagal/tidak ada.
+        try:
+            res = _call_with_supported_kwargs(
+                fetch_round_avg_goals_mys_weekly, int(mys_id),
+                timeout=request_timeout)
+            source = "makeyourstats-mingguan"
+        except Exception as e:
             status["round_avg"] = "fetch_failed"
             details.append(
                 f"Round avg goal: gagal (makeyourstats: {mys_error}; "
-                f"goaloo: {e})" if mys_error else
-                f"Round avg goal: gagal ({e})")
+                f"goaloo: {goaloo_error}; mingguan: {e})")
+    if res is None and goaloo_error is not None \
+            and status["round_avg"] != "fetch_failed":
+        status["round_avg"] = "fetch_failed"
+        details.append(
+            f"Round avg goal: gagal (makeyourstats: {mys_error}; "
+            f"goaloo: {goaloo_error})" if mys_error else
+            f"Round avg goal: gagal ({goaloo_error})")
     if res is not None:
         last = res.get("last_round")
         prev = res.get("prev_round")
@@ -576,6 +715,9 @@ def refresh_league_extra_stats(
                     + ")"
                     + (f" [makeyourstats gagal: {mys_error}]"
                        if source == "goaloo" and mys_error else "")
+                    + (f" [fallback mingguan; round resmi gagal: "
+                       f"{mys_error}; goaloo: {goaloo_error}]"
+                       if source == "makeyourstats-mingguan" else "")
                 )
             else:
                 status["round_avg"] = "fetch_failed"

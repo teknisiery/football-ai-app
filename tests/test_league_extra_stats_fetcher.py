@@ -579,3 +579,112 @@ def test_refresh_extra_stats_falls_back_to_goaloo_when_mys_fails():
     assert st["round_avg"] == "updated"
     assert st["round_avg_source"] == "goaloo"
     assert "goaloo" in st["detail"] and "mys down" in st["detail"]
+
+
+# --- fallback round avg mingguan (Ery 2026-12-23) ---------------------------
+
+from datetime import date as _date
+
+from services.league_extra_stats_fetcher import (
+    WEEKLY_ROUND_FALLBACK_CODES,
+    fetch_round_avg_goals_mys_weekly,
+    weekly_round_avg_from_mys_fixtures,
+)
+
+
+def test_weekly_round_avg_calendar_weeks_skip_thin_and_current():
+    fixtures = []
+    # prev pekan layak Senin 2026-11-23: 4 match, 10 gol -> 2.5
+    for i in range(4):
+        fixtures.append(_mys_fx(None, f"2026-11-2{3+i}T10:00:00", 2, 1))
+    fixtures[-1]["scores"] = {"localteam_score": 0, "visitorteam_score": 1}
+    # last pekan layak Senin 2026-11-30: 5 match (termasuk FT_PEN), 15 gol
+    for i in range(5):
+        fixtures.append(_mys_fx(None, f"2026-12-0{1+i}T10:00:00", 2, 1,
+                                state="FT_PEN" if i == 0 else "FT"))
+    # pekan final tipis 1 match sesudahnya dilewati (<4)
+    fixtures.append(_mys_fx(None, "2026-12-12T10:00:00", 1, 0))
+    # pekan berjalan (today Rabu 2026-12-23, Senin 2026-12-21) dilewati
+    for i in range(4):
+        fixtures.append(_mys_fx(None, f"2026-12-2{1+i}T10:00:00", 9, 9))
+    # belum selesai tidak dihitung
+    fixtures.append(_mys_fx(None, "2026-12-03T10:00:00", 9, 9,
+                            state="POSTPONED"))
+    res = weekly_round_avg_from_mys_fixtures(
+        fixtures, today=_date(2026, 12, 23))
+    assert res["source"] == "makeyourstats-mingguan"
+    assert res["last_round"]["week_start"] == "2026-11-30"
+    assert res["last_round"]["week_end"] == "2026-12-06"
+    assert res["last_round"]["matches"] == 5
+    assert res["last_round"]["avg_goals"] == 3.0
+    assert res["prev_round"]["week_start"] == "2026-11-23"
+    assert res["prev_round"]["avg_goals"] == 2.5
+
+
+def test_weekly_round_avg_none_when_only_thin_weeks():
+    fixtures = [_mys_fx(None, "2026-12-12T10:00:00", 1, 0),
+                _mys_fx(None, "2026-12-05T10:00:00", 2, 0)]
+    assert weekly_round_avg_from_mys_fixtures(
+        fixtures, today=_date(2026, 12, 23)) is None
+
+
+def test_weekly_fallback_codes_exactly_four_leagues():
+    assert WEEKLY_ROUND_FALLBACK_CODES == frozenset(
+        {"242", "358", "1260", "29010"})
+
+
+def test_fetch_weekly_does_not_reject_cup_label():
+    # 1260/29010 berlabel cup di MYS; Ery eksplisit meminta dicoba.
+    fixtures = [_mys_fx(None, f"2026-11-2{3+i}T10:00:00", 2, 1)
+                for i in range(4)]
+    sess = MagicMock()
+    sess.get.return_value = _FakeResp(
+        {"is_cup": True, "fixtures": fixtures})
+    res = fetch_round_avg_goals_mys_weekly(3526, session=sess)
+    assert res["source"] == "makeyourstats-mingguan"
+    assert res["last_round"]["matches"] == 4
+
+
+def test_refresh_weekly_fallback_only_for_listed_league():
+    storage = MagicMock()
+    df = _profile_df()
+    df.loc[0, "league_code"] = 242
+    storage.load_dataframe.return_value = df
+    storage.save_dataframe.side_effect = lambda n, d: None
+    fake_weekly = {"sub_league": "mingguan Senin-Minggu (UTC)",
+                   "source": "makeyourstats-mingguan",
+                   "last_round": {"round": "2026-11-30", "avg_goals": 3.2857,
+                                  "matches": 7, "total_goals": 23},
+                   "prev_round": {"round": "2026-11-23", "avg_goals": 2.8182,
+                                  "matches": 11, "total_goals": 31}}
+    with patch("services.league_extra_stats_fetcher.fetch_correct_score_distribution",
+               return_value=({"1:0": 1.0}, 100, 1)), \
+         patch("services.league_extra_stats_fetcher.fetch_round_avg_goals_mys",
+               side_effect=RuntimeError("tidak ada round lengkap")), \
+         patch("services.league_extra_stats_fetcher.fetch_round_avg_goals",
+               side_effect=RuntimeError("403")), \
+         patch("services.league_extra_stats_fetcher.fetch_round_avg_goals_mys_weekly",
+               return_value=fake_weekly) as weekly:
+        st = refresh_league_extra_stats(storage, 242)
+    weekly.assert_called_once()
+    assert st["round_avg"] == "updated"
+    assert st["round_avg_source"] == "makeyourstats-mingguan"
+    assert st["last_round_avg_goals"] == 3.2857
+    assert st["prev_round_avg_goals"] == 2.8182
+    assert "mingguan" in st["detail"]
+
+
+def test_refresh_weekly_fallback_not_used_for_other_leagues():
+    storage = MagicMock()
+    storage.load_dataframe.return_value = _profile_df()
+    storage.save_dataframe.side_effect = lambda n, d: None
+    with patch("services.league_extra_stats_fetcher.fetch_correct_score_distribution",
+               return_value=({"1:0": 1.0}, 100, 1)), \
+         patch("services.league_extra_stats_fetcher.fetch_round_avg_goals_mys",
+               side_effect=RuntimeError("mys down")), \
+         patch("services.league_extra_stats_fetcher.fetch_round_avg_goals",
+               side_effect=RuntimeError("403")), \
+         patch("services.league_extra_stats_fetcher.fetch_round_avg_goals_mys_weekly") as weekly:
+        st = refresh_league_extra_stats(storage, 11541)
+    weekly.assert_not_called()
+    assert st["round_avg"] == "fetch_failed"
