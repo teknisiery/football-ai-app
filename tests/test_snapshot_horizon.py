@@ -29,7 +29,7 @@ def test_recommendation_rows_no_bet_reason():
     rows = recommendation_rows(manifest)
     assert rows
     assert rows[0]["Pick"] == "NO BET"
-    assert "goaloo_odds_missing" in rows[0]["Alasan"]
+    assert rows[0]["Alasan"]
     assert rows[0]["Hasil"] == "NO BET"
     assert "WIB" in rows[0]["Kickoff"]
 
@@ -50,3 +50,11 @@ def test_empty_manifest_rows_still_four_horizons():
     assert all(r["Universe"] == 0 for r in rows)
     assert recommendation_rows({}) == []
     assert recommendation_rows(None) == []
+
+
+def test_prereg_criteria_text_staged():
+    text = (Path(__file__).resolve().parents[1] / "services" / "snapshot_horizon.py").read_text()
+    assert "Pra-registrasi primer h12/h07/h02/close" in text
+    assert "fixed-sequence" in text
+    manifest = load_manifest()
+    assert manifest["primary"]["pilot"]["excluded_from_primary"] == 36

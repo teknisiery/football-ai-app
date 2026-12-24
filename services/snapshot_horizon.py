@@ -137,11 +137,15 @@ def render_snapshot_horizon(st, style_table=None):
     """Render bagian snapshot di atas evaluator parlay lama. Fail-open."""
     st.markdown(f"**{TITLE}**")
     st.caption(
-        LABEL + ". Prediksi diterbitkan T-12/T-7/T-2 jam sebelum kickoff "
-        "dan segmen T-XI sesudah lineup rilis (≤29 menit), dinilai Brier "
-        "dan CLV per horizon terhadap penutupan. Lulus hanya pada "
-        "n≥1.300 complete settle per horizon dengan Brier/CLV CI90 lepas "
-        "dari nol; sebelum itu bukan rekomendasi taruhan uang nyata.")
+        LABEL + ". Pra-registrasi primer h12/h07/h02/close toleransi sempit "
+        "sumber Bet365, sampel berpasangan 4 snapshot valid; baris pilot "
+        "pagi 24 Des dikeluarkan dari sampel primer, T-XI deskriptif "
+        "terpisah. H1 OU exact fixed-sequence T-12→T-7→T-2 alpha 0,05 "
+        "satu sisi: lulus n berpasangan ≥1.300, batas bawah CI90 "
+        "ΔBrier>0, kontrol positif/placebo/bobot-nol, edge ≤3 poin, satu "
+        "hash model, rantai hash utuh. H2 CLV vs kontrol acak ≥+1,0 poin "
+        "CI90 bawah >0. Fase A 7 hari cakupan saja, hasil belum dinilai; "
+        "bukan rekomendasi taruhan uang nyata.")
     manifest = load_manifest()
     if manifest is None:
         st.info(
