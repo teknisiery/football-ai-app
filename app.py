@@ -1043,6 +1043,11 @@ except Exception as _exc:  # redeploy sebagian/modul rusak: shadow belum tersedi
     compute_ou_parlay_shadow = None
     evaluate_ou_parlay_shadow = None
 try:
+    from services.snapshot_horizon import render_snapshot_horizon
+except Exception as _exc:  # redeploy sebagian: snapshot horizon belum tersedia
+    _record_local_import_error('services.snapshot_horizon', _exc)
+    render_snapshot_horizon = None
+try:
     from services.excel_table import (
         EXCEL_TABLE_COLUMNS,
         build_excel_table_with_metadata,
@@ -6307,6 +6312,16 @@ def render_ou_parlay(session: SessionManager, storage: StorageProvider):
     saja, bukan rekomendasi taruhan; keputusan/stake produksi tetap.
     """
     st.subheader("🎯 Parlay OU")
+    # Rekomendasi pre-match snapshot T-12/T-7/T-2/T-XI (Paper, riset
+    # belum terbukti) di atas evaluator parlay lama; fail-open.
+    if render_snapshot_horizon is not None:
+        try:
+            render_snapshot_horizon(st, style_outcome_table)
+        except Exception as _exc:
+            st.info(
+                "Rekomendasi snapshot horizon belum dapat ditampilkan "
+                f"pada deploy ini ({_exc}). Evaluator parlay OU di bawah "
+                "tetap jalan.")
     st.caption(
         "Shadow pencatatan parlay OU prospektif, minimal 3 match per "
         "parlay: hanya parlay 3, 4, dan 5 leg nested yang dinilai "
