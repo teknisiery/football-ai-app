@@ -6314,6 +6314,8 @@ def render_ou_parlay(session: SessionManager, storage: StorageProvider):
     st.subheader("🎯 Parlay OU")
     # Rekomendasi pre-match snapshot T-12/T-7/T-2/T-XI (Paper, riset
     # belum terbukti) di atas evaluator parlay lama; fail-open.
+    # Amendemen pra-registrasi 24 Des 12:38 WIB: caption kriteria dibaca
+    # dari manifest agar tidak kalah version-skew modul ter-cache.
     if render_snapshot_horizon is not None:
         try:
             render_snapshot_horizon(st, style_outcome_table)

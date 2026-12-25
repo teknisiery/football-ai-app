@@ -17,6 +17,21 @@ from pathlib import Path
 
 TITLE = "Rekomendasi Pre-match — Snapshot 12/7/2 Jam (Paper)"
 LABEL = "Paper stake nyata Rp0 — riset belum terbukti, bukan tips berbayar"
+# Sentinel amendemen pra-registrasi 24 Des 2026 12:38 WIB. Caption dibaca
+# dari manifest (field "caption") bila ada agar pembaruan kriteria tampil
+# walau modul services ter-cache versi lama saat redeploy sebagian
+# (manifest dibaca dari disk tiap render, kode modul tidak); konstanta ini
+# cadangan bila manifest lama tanpa field caption.
+CRITERIA_CAPTION = (
+    LABEL + ". Pra-registrasi primer h12/h07/h02/close toleransi sempit "
+    "sumber Bet365, sampel berpasangan 4 snapshot valid; baris pilot "
+    "pagi 24 Des dikeluarkan dari sampel primer, T-XI deskriptif "
+    "terpisah. H1 OU exact fixed-sequence T-12→T-7→T-2 alpha 0,05 "
+    "satu sisi: lulus n berpasangan ≥1.300, batas bawah CI90 "
+    "ΔBrier>0, kontrol positif/placebo/bobot-nol, edge ≤3 poin, satu "
+    "hash model, rantai hash utuh. H2 CLV vs kontrol acak ≥+1,0 poin "
+    "CI90 bawah >0. Fase A 7 hari cakupan saja, hasil belum dinilai; "
+    "bukan rekomendasi taruhan uang nyata.")
 HORIZONS = ("T-12", "T-7", "T-2", "T-XI")
 MANIFEST_PATH = Path(__file__).resolve().parent / "snapshot_horizon_manifest.json"
 WIB = timezone(timedelta(hours=7))
@@ -115,38 +130,63 @@ def recommendation_rows(manifest):
         if reasons:
             reason = (reason + ": " if reason else "") + ", ".join(
                 str(r) for r in reasons)
+        segment = ("Primer prereg" if rec.get("segment") == "primer_prereg"
+                   else "Pilot Fase A (dikeluarkan dari primer)"
+                   if rec.get("segment") == "pilot_fase_a" else "-")
         rows.append({
+            "Segmen": segment,
             "Match": f"{rec.get('home') or '-'} vs {rec.get('away') or '-'}",
             "Liga": rec.get("league_name") or "-",
             "Kickoff": _fmt_wib(rec.get("kickoff_utc")),
             "Horizon": rec.get("horizon") or "-",
             "Terbit": _fmt_wib(rec.get("published_at_utc")),
             "Pick": pick_text,
+            "Kandidat terbaik": rec.get("candidate") or "-",
             "Odds": _num(rec.get("odds")),
             "Bandar": rec.get("bookmaker") or "-",
             "Prob. anchor": _pct(rec.get("probability")),
             "Fair pasar": _pct(rec.get("fair_probability")),
             "EV anchor": _signed_pct(rec.get("ev_anchor")),
             "Hasil": str(rec.get("result_label") or "BELUM SETTLE"),
+            "Warna hasil": str(rec.get("result_color") or "abu-abu"),
             "Alasan": reason or "-",
         })
+    return rows
+
+
+def primary_rows(manifest):
+    """Denominator primer prereg per horizon + pasangan lengkap."""
+    cov = ((manifest or {}).get("primary") or {}).get("coverage") or {}
+    per = cov.get("per_horizon") or {}
+    rows = []
+    for horizon in ("h12", "h07", "h02", "close"):
+        v = per.get(horizon) or {}
+        rows.append({
+            "Segmen": "Primer prereg", "Horizon": horizon,
+            "Universe": int(_num(v.get("universe")) or 0),
+            "Eligible": int(_num(v.get("eligible")) or 0),
+            "Missed": int(_num(v.get("missed_window")) or 0),
+            "Snapshot": int(_num(v.get("snapshots")) or 0),
+            "Valid": int(_num(v.get("valid")) or 0),
+            "Invalid": int(_num(v.get("invalid")) or 0),
+        })
+    primary = (manifest or {}).get("primary") or {}
+    rows.append({
+        "Segmen": "Primer prereg", "Horizon": "berpasangan 4 snapshot",
+        "Universe": "-", "Eligible": "-", "Missed": "-",
+        "Snapshot": "-", "Valid": int(_num(primary.get("n_paired_settled")) or 0),
+        "Invalid": "-",
+    })
     return rows
 
 
 def render_snapshot_horizon(st, style_table=None):
     """Render bagian snapshot di atas evaluator parlay lama. Fail-open."""
     st.markdown(f"**{TITLE}**")
-    st.caption(
-        LABEL + ". Pra-registrasi primer h12/h07/h02/close toleransi sempit "
-        "sumber Bet365, sampel berpasangan 4 snapshot valid; baris pilot "
-        "pagi 24 Des dikeluarkan dari sampel primer, T-XI deskriptif "
-        "terpisah. H1 OU exact fixed-sequence T-12→T-7→T-2 alpha 0,05 "
-        "satu sisi: lulus n berpasangan ≥1.300, batas bawah CI90 "
-        "ΔBrier>0, kontrol positif/placebo/bobot-nol, edge ≤3 poin, satu "
-        "hash model, rantai hash utuh. H2 CLV vs kontrol acak ≥+1,0 poin "
-        "CI90 bawah >0. Fase A 7 hari cakupan saja, hasil belum dinilai; "
-        "bukan rekomendasi taruhan uang nyata.")
     manifest = load_manifest()
+    caption = (manifest or {}).get("caption")
+    st.caption(caption if isinstance(caption, str) and caption.strip()
+               else CRITERIA_CAPTION)
     if manifest is None:
         st.info(
             "Manifest snapshot horizon belum tersedia pada deploy ini. "
@@ -158,18 +198,29 @@ def render_snapshot_horizon(st, style_table=None):
         f"{manifest.get('label') or LABEL}")
     try:
         import pandas as pd
+        st.markdown("**Denominator primer pra-registrasi (Fase A)**")
+        prim = pd.DataFrame(primary_rows(manifest))
+        st.dataframe(style_table(prim) if style_table else prim,
+                     hide_index=True)
+        st.markdown("**Denominator pilot Fase A pra-amendemen "
+                    "(dikeluarkan dari sampel primer)**")
         summary = pd.DataFrame(horizon_rows(manifest))
         st.dataframe(
             style_table(summary) if style_table else summary,
             hide_index=True)
         recs = recommendation_rows(manifest)
-        if recs:
-            st.markdown("**Rekomendasi snapshot terakhir**")
-            frame = pd.DataFrame(recs)
-            st.dataframe(
-                style_table(frame) if style_table else frame,
-                hide_index=True)
-        else:
+        primer = [r for r in recs if r["Segmen"] == "Primer prereg"]
+        pilot = [r for r in recs if r["Segmen"] != "Primer prereg"]
+        for title, subset in (
+                ("**Rekomendasi primer pra-registrasi terakhir**", primer),
+                ("**Rekomendasi pilot Fase A (bukan sampel primer)**", pilot)):
+            if subset:
+                st.markdown(title)
+                frame = pd.DataFrame(subset)
+                st.dataframe(
+                    style_table(frame) if style_table else frame,
+                    hide_index=True)
+        if not recs:
             st.info("Belum ada rekomendasi snapshot tercatat pada manifest ini.")
     except Exception as exc:  # tampilan gagal tidak menjatuhkan tab
         st.info(f"Ringkasan snapshot horizon belum dapat ditampilkan ({exc}).")

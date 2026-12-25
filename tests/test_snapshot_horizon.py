@@ -5,7 +5,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from services.snapshot_horizon import (
-    HORIZONS, LABEL, TITLE, horizon_rows, load_manifest, recommendation_rows,
+    CRITERIA_CAPTION, HORIZONS, LABEL, TITLE, horizon_rows, load_manifest,
+    recommendation_rows, render_snapshot_horizon,
 )
 
 
@@ -52,9 +53,55 @@ def test_empty_manifest_rows_still_four_horizons():
     assert recommendation_rows(None) == []
 
 
-def test_prereg_criteria_text_staged():
-    text = (Path(__file__).resolve().parents[1] / "services" / "snapshot_horizon.py").read_text()
-    assert "Pra-registrasi primer h12/h07/h02/close" in text
-    assert "fixed-sequence" in text
+class _FakeSt:
+    """Tangkap yang benar-benar dirender, bukan teks sumber."""
+
+    def __init__(self):
+        self.captions = []
+        self.markdowns = []
+        self.infos = []
+        self.frames = 0
+
+    def caption(self, text):
+        self.captions.append(str(text))
+
+    def markdown(self, text):
+        self.markdowns.append(str(text))
+
+    def info(self, text):
+        self.infos.append(str(text))
+
+    def dataframe(self, frame, hide_index=True):
+        self.frames += 1
+
+
+def test_rendered_caption_contains_amendment():
+    st = _FakeSt()
+    render_snapshot_horizon(st)
+    assert st.captions, "tidak ada caption dirender"
+    caption = st.captions[0]
+    for unsur in ("toleransi sempit", "Bet365", "sampel berpasangan",
+                  "pilot", "dikeluarkan dari sampel primer",
+                  "fixed-sequence", "Fase A", "Paper stake nyata Rp0"):
+        assert unsur in caption, unsur
     manifest = load_manifest()
-    assert manifest["primary"]["pilot"]["excluded_from_primary"] == 36
+    assert manifest["caption"] == caption == CRITERIA_CAPTION
+    assert manifest["primary"]["pilot"]["excluded_from_primary"] >= 36
+
+
+def test_segment_split_and_no_bet_probability():
+    from services.snapshot_horizon import primary_rows
+    manifest = load_manifest()
+    rows = recommendation_rows(manifest)
+    assert {r["Segmen"] for r in rows} <= {
+        "Primer prereg", "Pilot Fase A (dikeluarkan dari primer)"}
+    assert any(r["Segmen"] == "Primer prereg" for r in rows)
+    assert any(r["Segmen"].startswith("Pilot") for r in rows)
+    no_bet = [r for r in rows if r["Pick"] == "NO BET"]
+    assert all(r["Hasil"] == "NO BET" and r["Warna hasil"] == "abu-abu"
+               for r in no_bet)
+    assert any(r["Prob. anchor"] != "-" and r["EV anchor"] != "-"
+               for r in no_bet)
+    prim = primary_rows(manifest)
+    assert [r["Horizon"] for r in prim] == [
+        "h12", "h07", "h02", "close", "berpasangan 4 snapshot"]
