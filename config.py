@@ -5,7 +5,7 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent
 
 APP_TITLE = "Football AI V2"
-APP_VERSION = "2.3.1-entrypoint"
+APP_VERSION = "2.3.2-storage-shard"
 
 # Saklar pasar (2026-12-06, keputusan Ery — sederhanakan ke OU + AH):
 # CS dan BTTS DIJEDA karena terbukti rugi di backtest 105 match & data

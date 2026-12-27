@@ -8584,6 +8584,8 @@ def main():
     with st.sidebar:
         st.markdown("<div style='text-align:center;font-size:3rem;'>⚽</div>", unsafe_allow_html=True)
         st.title(APP_TITLE)
+        # Sentinel storage-shard: versi ini wajib tampil sebelum settlement
+        # dilanjutkan sesudah push (history/dataset dibaca dari manifest part).
         st.caption(f"v{APP_VERSION}")
 
         ev_over, ev_under, thr_source = ThresholdService.get_thresholds_with_source(db_storage)

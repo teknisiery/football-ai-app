@@ -11,6 +11,7 @@ import copy
 import requests
 import joblib
 import time
+import hashlib
 from io import BytesIO
 from abc import ABC, abstractmethod
 from typing import Any
@@ -35,10 +36,21 @@ class DataFrameReadResult:
 
 
 class StorageProvider(ABC):
+    # Git Data API menolak payload JSON sekitar 40 MiB (422). CSV 41,9 MB
+    # menjadi base64 55,9 MB, jadi dataframe besar dipecah menjadi part
+    # CSV <=12 MB + manifest. Manifest adalah sumber kebenaran; file
+    # legacy <nama>.csv tidak disentuh sesudah shard pertama (snapshot
+    # kompatibilitas beku, bukan data terbaru).
+    SHARD_THRESHOLD_BYTES = 8_000_000
+    SHARD_MAX_PART_BYTES = 12_000_000
+    SHARD_ROWS_PER_PART = 250
+
     @abstractmethod
-    def load_dataframe(self, resource: Resource) -> pd.DataFrame: ...
+    def _read_named(self, filename) -> bytes | None: ...
     @abstractmethod
-    def save_dataframe(self, resource: Resource, df: pd.DataFrame): ...
+    def _write_many(self, files: dict, deletes=()): ...
+    @abstractmethod
+    def _exists_named(self, filename) -> bool: ...
     @abstractmethod
     def load_json(self, resource: Resource) -> dict: ...
     @abstractmethod
@@ -47,29 +59,136 @@ class StorageProvider(ABC):
     def load_pickle(self, resource: Resource) -> Any: ...
     @abstractmethod
     def save_pickle(self, resource: Resource, obj: Any): ...
-    @abstractmethod
-    def exists(self, resource: Resource) -> bool: ...
-    @abstractmethod
-    def delete(self, resource: Resource): ...
+
+    @staticmethod
+    def _manifest_name(r):
+        stem = r.default_filename[:-4] if r.default_filename.endswith(".csv") else r.default_filename
+        return f"{stem}.parts.json"
+
+    @staticmethod
+    def _part_name(r, index):
+        stem = r.default_filename[:-4] if r.default_filename.endswith(".csv") else r.default_filename
+        return f"{stem}.part{index:03d}.csv"
+
+    def _read_manifest(self, r):
+        raw = self._read_named(self._manifest_name(r))
+        if raw is None:
+            return None
+        manifest = json.loads(raw.decode())
+        if manifest.get("version") != 1 or not isinstance(manifest.get("parts"), list):
+            raise RuntimeError(f"Manifest shard {r.default_filename} tidak valid")
+        return manifest
+
+    def load_dataframe(self, r):
+        manifest = self._read_manifest(r)
+        if manifest is None:
+            raw = self._read_named(r.default_filename)
+            if raw is None:
+                if r.id in OPTIONAL_RESOURCES:
+                    return pd.DataFrame()
+                raise FileNotFoundError(f"Resource {r.id} not found")
+            return pd.read_csv(BytesIO(raw), low_memory=False) if raw.strip() else pd.DataFrame()
+        frames = []
+        for part in manifest["parts"]:
+            raw = self._read_named(part["file"])
+            if raw is None:
+                raise RuntimeError(f"Part shard hilang: {part['file']}")
+            if hashlib.sha256(raw).hexdigest() != part.get("sha256"):
+                raise RuntimeError(f"Checksum part shard tidak cocok: {part['file']}")
+            frame = pd.read_csv(BytesIO(raw), low_memory=False)
+            if len(frame) != part.get("rows"):
+                raise RuntimeError(f"Jumlah baris part shard tidak cocok: {part['file']}")
+            frames.append(frame)
+        result = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+        if len(result) != manifest.get("rows"):
+            raise RuntimeError(f"Jumlah baris manifest shard tidak cocok: {r.default_filename}")
+        return result
+
+    def _shard_frames(self, df):
+        if df.empty:
+            return [(df, df.to_csv(index=False).encode())]
+        slices = [df.iloc[i:i + self.SHARD_ROWS_PER_PART]
+                  for i in range(0, len(df), self.SHARD_ROWS_PER_PART)]
+        out = []
+        while slices:
+            frame = slices.pop(0)
+            data = frame.to_csv(index=False).encode()
+            if len(data) > self.SHARD_MAX_PART_BYTES and len(frame) > 1:
+                mid = len(frame) // 2
+                slices = [frame.iloc[:mid], frame.iloc[mid:]] + slices
+            else:
+                out.append((frame, data))
+        return out
+
+    def save_dataframe(self, r, df):
+        data = df.to_csv(index=False).encode()
+        old_manifest = self._read_manifest(r)
+        if old_manifest is None and len(data) <= self.SHARD_THRESHOLD_BYTES:
+            self._write_many({r.default_filename: data})
+            return
+        files, parts = {}, []
+        for index, (frame, part_data) in enumerate(self._shard_frames(df), 1):
+            name = self._part_name(r, index)
+            digest = hashlib.sha256(part_data).hexdigest()
+            parts.append({"file": name, "rows": int(len(frame)),
+                          "bytes": len(part_data), "sha256": digest})
+            files[name] = part_data
+        manifest = {"version": 1, "resource": r.id,
+                    "legacy_file": r.default_filename,
+                    "rows": int(len(df)), "columns": [str(c) for c in df.columns],
+                    "parts": parts}
+        # Hanya part berubah yang diunggah; manifest selalu terakhir
+        # dalam commit yang sama (GitHub) / ditulis terakhir (lokal).
+        old_hashes = {p["file"]: p.get("sha256")
+                      for p in (old_manifest or {}).get("parts", [])}
+        changed = {name: blob for name, blob in files.items()
+                   if old_hashes.get(name) != hashlib.sha256(blob).hexdigest()}
+        changed[self._manifest_name(r)] = json.dumps(
+            manifest, ensure_ascii=False, indent=2).encode()
+        deletes = [name for name in old_hashes if name not in files]
+        self._write_many(changed, deletes)
+
+    def exists(self, r):
+        return (self._exists_named(self._manifest_name(r))
+                or self._exists_named(r.default_filename))
+
+    def delete(self, r):
+        manifest = self._read_manifest(r)
+        names = [p["file"] for p in (manifest or {}).get("parts", [])]
+        names += [self._manifest_name(r), r.default_filename]
+        self._write_many({}, [n for n in names if self._exists_named(n)])
 
 
 class LocalStorageProvider(StorageProvider):
     def __init__(self, base_dir=BASE_DIR):
-        self.base_dir = base_dir
+        self.base_dir = Path(base_dir)
 
     def _path(self, r):
         return self.base_dir / r.default_filename
 
-    def load_dataframe(self, r):
-        p = self._path(r)
-        if not p.exists():
-            if r.id in OPTIONAL_RESOURCES:
-                return pd.DataFrame()
-            raise FileNotFoundError(f"Resource {r.id} not found at {p}")
-        return pd.read_csv(p, low_memory=False)
+    def _named_path(self, filename):
+        if Path(filename).name != filename:
+            raise ValueError(f"Nama file tidak valid: {filename}")
+        return self.base_dir / filename
 
-    def save_dataframe(self, r, df):
-        df.to_csv(self._path(r), index=False)
+    def _read_named(self, filename):
+        path = self._named_path(filename)
+        return path.read_bytes() if path.exists() else None
+
+    def _write_many(self, files, deletes=()):
+        # Manifest ditulis terakhir agar pembaca tidak melihat manifest
+        # baru sebelum part-nya lengkap di disk.
+        names = sorted(files, key=lambda n: n.endswith(".parts.json"))
+        for name in names:
+            path = self._named_path(name)
+            tmp = path.with_suffix(path.suffix + ".tmp")
+            tmp.write_bytes(files[name])
+            tmp.replace(path)
+        for name in deletes:
+            self._named_path(name).unlink(missing_ok=True)
+
+    def _exists_named(self, filename):
+        return self._named_path(filename).exists()
 
     def load_json(self, r):
         p = self._path(r)
@@ -95,12 +214,6 @@ class LocalStorageProvider(StorageProvider):
 
     def save_raw(self, r, data: bytes):
         self._path(r).write_bytes(bytes(data))
-
-    def exists(self, r):
-        return self._path(r).exists()
-
-    def delete(self, r):
-        self._path(r).unlink(missing_ok=True)
 
 
 class GitHubStorageProvider(StorageProvider):
@@ -198,102 +311,14 @@ class GitHubStorageProvider(StorageProvider):
             )
         return resp.content
 
-    def _save_large_file(self, r, data):
-        """Panggil _do_save_large_file dengan retry sederhana."""
-        max_retries = 3
-        for attempt in range(1, max_retries + 1):
-            try:
-                self._do_save_large_file(r, data)
-                return
-            except Exception as exc:
-                if attempt == max_retries:
-                    raise
-                time.sleep(2 * attempt)
-
-    def _do_save_large_file(self, r, data):
-        """Simpan file besar menggunakan Git Data API (blob, tree, commit, ref)."""
-        headers = self._headers()
-        base_url = self._repo_base_url
-
-        def _ensure_ok(resp, action):
-            if resp.status_code not in (200, 201, 204):
-                raise RuntimeError(
-                    f"Git Data API error {resp.status_code} saat {action} "
-                    f"untuk {r.default_filename}: {resp.text}"
-                )
-
-        # 1. Ambil SHA commit terakhir dari branch
-        ref_url = f"{base_url}/git/refs/heads/{self.branch}"
-        resp = requests.get(ref_url, headers=headers, timeout=GITHUB_REQUEST_TIMEOUT)
-        _ensure_ok(resp, "GET ref")
-        base_commit_sha = resp.json()["object"]["sha"]
-
-        # 2. Ambil tree SHA dari commit terakhir
-        commit_url = f"{base_url}/git/commits/{base_commit_sha}"
-        resp = requests.get(commit_url, headers=headers, timeout=GITHUB_REQUEST_TIMEOUT)
-        _ensure_ok(resp, "GET commit")
-        base_tree_sha = resp.json()["tree"]["sha"]
-
-        # 3. Buat blob baru
-        blob_payload = {
-            "content": base64.b64encode(data).decode(),
-            "encoding": "base64",
-        }
-        resp = requests.post(f"{base_url}/git/blobs", headers=headers, json=blob_payload, timeout=GITHUB_REQUEST_TIMEOUT)
-        _ensure_ok(resp, "POST blob")
-        blob_sha = resp.json()["sha"]
-
-        # 4. Buat tree baru
-        tree_payload = {
-            "base_tree": base_tree_sha,
-            "tree": [
-                {
-                    "path": r.default_filename,
-                    "mode": "100644",
-                    "type": "blob",
-                    "sha": blob_sha,
-                }
-            ],
-        }
-        resp = requests.post(f"{base_url}/git/trees", headers=headers, json=tree_payload, timeout=GITHUB_REQUEST_TIMEOUT)
-        _ensure_ok(resp, "POST tree")
-        new_tree_sha = resp.json()["sha"]
-
-        # 5. Buat commit baru
-        commit_payload = {
-            "message": f"Update {r.id} via Git Data API",
-            "tree": new_tree_sha,
-            "parents": [base_commit_sha],
-        }
-        resp = requests.post(f"{base_url}/git/commits", headers=headers, json=commit_payload, timeout=GITHUB_REQUEST_TIMEOUT)
-        _ensure_ok(resp, "POST commit")
-        new_commit_sha = resp.json()["sha"]
-
-        # 6. Update referensi branch
-        ref_update_payload = {"sha": new_commit_sha, "force": False}
-        resp = requests.patch(ref_url, headers=headers, json=ref_update_payload, timeout=GITHUB_REQUEST_TIMEOUT)
-        _ensure_ok(resp, "PATCH ref")
-
-    def load_dataframe(self, r):
-        """Load CSV data from GitHub, with raw fallback for large files.
-
-        Perbaikan tab OU "Belum ada data" (2026-12-14): kegagalan fetch
-        sesaat (timeout/5xx) di-retry sekali, dan hasil kosong TIDAK
-        di-cache — sebelumnya DataFrame kosong dari 404 sesaat menempel
-        60 detik di cache sehingga tab OU kosong padahal Settlement
-        mencatat ratusan taruhan.
-        """
-        cached, hit = self._cache_get("df", r.id)
-        if hit:
-            # Kembalikan salinan supaya mutasi oleh pemanggil tidak merusak cache.
-            return cached.copy()
-        url = f"{self.api}/{r.default_filename}?ref={self.branch}"
+    def _read_named(self, filename):
+        url = f"{self.api}/{filename}?ref={self.branch}"
+        headers = {**self._headers(), "Accept": "application/vnd.github.raw+json"}
         last_exc = None
         for attempt in range(2):
             try:
-                resp = requests.get(
-                    url, headers=self._headers(),
-                    timeout=GITHUB_REQUEST_TIMEOUT)
+                resp = requests.get(url, headers=headers,
+                                    timeout=GITHUB_REQUEST_TIMEOUT)
                 if resp.status_code >= 500 and attempt == 0:
                     continue
                 break
@@ -301,38 +326,110 @@ class GitHubStorageProvider(StorageProvider):
                 last_exc = exc
                 if attempt == 1:
                     raise
-        else:  # pragma: no cover - loop selalu break/raise
+        else:  # pragma: no cover
             raise last_exc
         if resp.status_code == 404:
-            if r.id in OPTIONAL_RESOURCES:
-                return pd.DataFrame()
-            raise FileNotFoundError(f"Resource {r.id} not found in GitHub")
-        resp.raise_for_status()
-        metadata = resp.json()
-        content_b64 = metadata.get("content") or ""
-        if content_b64.strip():
-            content = base64.b64decode(content_b64)
-            result = pd.read_csv(BytesIO(content), low_memory=False) if content.strip() else pd.DataFrame()
-        else:
-            # Raw fallback untuk file besar
-            content = self._get_raw_content(r)
-            result = pd.read_csv(BytesIO(content), low_memory=False) if content.strip() else pd.DataFrame()
+            return None
+        if resp.status_code != 200:
+            raise RuntimeError(
+                f"Gagal mengambil {filename}: HTTP {resp.status_code} - {resp.text[:300]}")
+        return resp.content
+
+    def _exists_named(self, filename):
+        url = f"{self.api}/{filename}?ref={self.branch}"
+        return requests.get(url, headers=self._headers(),
+                            timeout=GITHUB_REQUEST_TIMEOUT).status_code == 200
+
+    def _write_many(self, files, deletes=()):
+        self._invalidate_read_cache()
+        if not files and not deletes:
+            return
+        # File kecil tunggal tetap lewat Contents API seperti sebelumnya.
+        if len(files) == 1 and not deletes:
+            (name, data), = files.items()
+            if len(data) <= self.LARGE_FILE_THRESHOLD:
+                resource = Resource(name, "dataframe", "csv", name)
+                self._crud("put", resource, data)
+                return
+        last_exc = None
+        for attempt in range(1, 4):
+            try:
+                self._do_write_many(files, deletes)
+                return
+            except Exception as exc:
+                last_exc = exc
+                if attempt == 3:
+                    raise
+                time.sleep(2 * attempt)
+        raise last_exc  # pragma: no cover
+
+    def _do_write_many(self, files, deletes=()):
+        """Tulis banyak file dalam satu commit Git Data API (atomik)."""
+        headers = self._headers()
+        base_url = self._repo_base_url
+
+        def _ensure_ok(resp, action):
+            if resp.status_code not in (200, 201, 204):
+                raise RuntimeError(
+                    f"Git Data API error {resp.status_code} saat {action}: {resp.text}")
+
+        ref_url = f"{base_url}/git/refs/heads/{self.branch}"
+        resp = requests.get(ref_url, headers=headers, timeout=GITHUB_REQUEST_TIMEOUT)
+        _ensure_ok(resp, "GET ref")
+        base_commit_sha = resp.json()["object"]["sha"]
+        resp = requests.get(f"{base_url}/git/commits/{base_commit_sha}",
+                            headers=headers, timeout=GITHUB_REQUEST_TIMEOUT)
+        _ensure_ok(resp, "GET commit")
+        base_tree_sha = resp.json()["tree"]["sha"]
+
+        tree_entries = []
+        for name, data in files.items():
+            if len(data) > 20_000_000:
+                raise RuntimeError(
+                    f"File {name} {len(data)} byte melewati batas aman blob API")
+            resp = requests.post(
+                f"{base_url}/git/blobs", headers=headers,
+                json={"content": base64.b64encode(data).decode(),
+                      "encoding": "base64"},
+                timeout=GITHUB_REQUEST_TIMEOUT)
+            _ensure_ok(resp, f"POST blob {name}")
+            tree_entries.append({"path": name, "mode": "100644",
+                                 "type": "blob", "sha": resp.json()["sha"]})
+        for name in deletes:
+            tree_entries.append({"path": name, "mode": "100644",
+                                 "type": "blob", "sha": None})
+        resp = requests.post(
+            f"{base_url}/git/trees", headers=headers,
+            json={"base_tree": base_tree_sha, "tree": tree_entries},
+            timeout=GITHUB_REQUEST_TIMEOUT)
+        _ensure_ok(resp, "POST tree")
+        resp = requests.post(
+            f"{base_url}/git/commits", headers=headers,
+            json={"message": "Update storage shards via Git Data API",
+                  "tree": resp.json()["sha"], "parents": [base_commit_sha]},
+            timeout=GITHUB_REQUEST_TIMEOUT)
+        _ensure_ok(resp, "POST commit")
+        resp = requests.patch(
+            ref_url, headers=headers,
+            json={"sha": resp.json()["sha"], "force": False},
+            timeout=GITHUB_REQUEST_TIMEOUT)
+        _ensure_ok(resp, "PATCH ref")
+
+    def _save_large_file(self, r, data):
+        self._write_many({r.default_filename: data})
+
+    def load_dataframe(self, r):
+        cached, hit = self._cache_get("df", r.id)
+        if hit:
+            return cached.copy()
+        result = super().load_dataframe(r)
         if not result.empty:
             self._cache_put("df", r.id, result.copy())
         return result
 
     def save_dataframe(self, r, df):
         self._invalidate_read_cache(r.id)
-        data = df.to_csv(index=False).encode()
-        if len(data) > self.LARGE_FILE_THRESHOLD:
-            try:
-                self._save_large_file(r, data)
-            except Exception as exc:
-                raise RuntimeError(
-                    f"Gagal menyimpan file besar {r.default_filename}: {exc}"
-                )
-        else:
-            self._crud("put", r, data)
+        super().save_dataframe(r, df)
 
     def load_json(self, r):
         cached, hit = self._cache_get("json", r.id)
@@ -416,27 +513,6 @@ class GitHubStorageProvider(StorageProvider):
                     f"Gagal menyimpan file besar {r.default_filename}: {exc}")
         else:
             self._crud("put", r, data)
-
-    def exists(self, r):
-        cached, hit = self._cache_get("exists", r.id)
-        if hit:
-            return cached
-        url = f"{self.api}/{r.default_filename}?ref={self.branch}"
-        result = requests.get(url, headers=self._headers(), timeout=GITHUB_REQUEST_TIMEOUT).status_code == 200
-        self._cache_put("exists", r.id, result)
-        return result
-
-    def delete(self, r):
-        self._invalidate_read_cache(r.id)
-        sha = self._get_sha(r)
-        if sha:
-            requests.delete(
-                f"{self.api}/{r.default_filename}",
-                headers=self._headers(),
-                json={"message": "delete", "sha": sha, "branch": self.branch},
-                timeout=GITHUB_REQUEST_TIMEOUT,
-            )
-
 
 class DatabaseManager:
     def __init__(self, storage):
