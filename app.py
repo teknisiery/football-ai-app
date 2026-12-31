@@ -292,12 +292,13 @@ except Exception as _exc:  # KeyError redeploy sebagian, dll.
     _record_local_import_error('services.coherence_filter', _exc, critical=True)
     evaluate_coherence = _unavailable_local('services.coherence_filter.evaluate_coherence')
 try:
-    from services.ah_decision import decide_ah, settle_ah, display_ah_line
+    from services.ah_decision import decide_ah, settle_ah, display_ah_line, paper_ah_display_text
 except Exception as _exc:  # KeyError redeploy sebagian, dll.
     _record_local_import_error('services.ah_decision', _exc, critical=True)
     decide_ah = _unavailable_local('services.ah_decision.decide_ah')
     settle_ah = _unavailable_local('services.ah_decision.settle_ah')
     display_ah_line = _unavailable_local('services.ah_decision.display_ah_line')
+    paper_ah_display_text = lambda row, hypo=0.0: 'Paper AH (NO BET Paper, stake nyata Rp0)'
 try:
     from services.segment_confidence import (
         add_result,
@@ -3245,23 +3246,11 @@ def render_pending(session: SessionManager, storage: StorageProvider, predictor=
                 pred_ah = row.get('prediction_ah')
                 stake_ah = row.get('stake_ah')
                 if is_paper_ah(row):
-                    _paper_line = _safe_float(row.get('ah_line'))
-                    _paper_side = str(pred_ah or row.get(
-                        'ah_model_side') or '').strip().upper()
-                    _paper_odds = _safe_float(row.get('ah_selected_odds'))
-                    _line_txt = (
-                        f" {display_ah_line(_paper_line, _paper_side):+.2f}"
-                        if _paper_line is not None
-                        and _paper_side in ('HOME', 'AWAY') else "")
-                    _odds_txt = (
-                        f" @{_paper_odds:.2f}"
-                        if _paper_odds and _paper_odds > 1 else "")
+                    # prediction_ah='NO BET' bukan sisi. Helper memakai
+                    # ah_model_side + ah_display_line tersimpan agar nama
+                    # tim dan garis tetap tampil untuk evaluasi.
                     _hypo = paper_ah_hypothetical_stake(row)
-                    lines.append(
-                        f"Paper AH ({_paper_side or 'NO BET'}{_line_txt}"
-                        f"{_odds_txt} - stake nyata Rp0"
-                        + (f", paper flat Rp{_hypo:,.0f})" if _hypo > 0
-                           else ", NO BET paper)"))
+                    lines.append(paper_ah_display_text(row, _hypo))
                 elif pred_ah and pred_ah != 'NO BET' and stake_ah is not None and float(stake_ah) > 0:
                     ah_line = row.get('ah_line')
                     odds_col = 'ah_home_odds' if str(pred_ah).upper() == 'HOME' else 'ah_away_odds'
@@ -5654,10 +5643,15 @@ def render_ah_history(session: SessionManager, storage: StorageProvider):
                         display_line = (
                             display_ah_line(internal_line, top_pick)
                             if internal_line is not None else None)
+                    _team = str(row.get(
+                        'home_team' if top_pick == 'HOME' else 'away_team')
+                        or top_pick or '').strip()
+                    _hypo_label = paper_ah_hypothetical_stake(row)
                     pred_str = (
-                        f"Paper AH {top_pick} {display_line:+.2f}"
+                        f"Paper AH {_team} {display_line:+.2f}"
+                        + (" — NO BET" if _hypo_label <= 0 else "")
                         if top_pick and display_line is not None
-                        else "Paper AH")
+                        else "Paper AH — sisi/garis tidak tercatat")
                     _hypo = paper_ah_hypothetical_stake(row)
                     _odds = _safe_float(row.get('ah_selected_odds'))
                     _paper_profit = 0.0

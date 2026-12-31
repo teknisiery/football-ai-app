@@ -133,7 +133,7 @@ def test_excel_paper_ah_label_and_real_zero():
     table = build_excel_table_with_metadata(
         pending_df=pd.DataFrame(), history_df=hist)
     row = table.iloc[0]
-    assert str(row["Tips AH"]).startswith("Paper AH AWAY")
+    assert str(row["Tips AH"]).startswith("Paper AH B +0.25")
     assert float(row["Stake AH"]) == 0.0
     assert float(row["Profit AH"]) == 0.0
     assert "Paper AH" in str(row["Tips Result AH"])

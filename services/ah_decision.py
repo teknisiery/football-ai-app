@@ -99,6 +99,47 @@ def display_ah_line(line: float, side: Optional[str]) -> float:
     return value
 
 
+def _display_num(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return None if number != number else number
+
+
+def paper_ah_display_text(row, hypothetical_stake=0.0) -> str:
+    """Teks kartu Paper AH dari field tersimpan, termasuk NO BET.
+
+    prediction_ah='NO BET' bukan sisi; sisi evaluasi tetap diambil
+    dari ah_model_side. Data lama yang sisi/garisnya kosong dinyatakan
+    tidak tercatat, tidak dikarang dari harga atau sisi lain.
+    """
+    get = row.get if hasattr(row, 'get') else lambda key, default=None: default
+    prediction = str(get('prediction_ah') or '').strip().upper()
+    side = prediction if prediction in ('HOME', 'AWAY') else str(
+        get('ah_model_side') or '').strip().upper()
+    hypo = _display_num(hypothetical_stake) or 0.0
+    status = (f'paper flat Rp{hypo:,.0f}' if hypo > 0
+              else 'NO BET Paper')
+    if side not in ('HOME', 'AWAY'):
+        return f'Paper AH ({status} — sisi/garis tidak tercatat, stake nyata Rp0)'
+    team = str(get('home_team' if side == 'HOME' else 'away_team')
+               or '').strip()
+    if not team or team.lower() in ('nan', 'none'):
+        team = side
+    line = _display_num(get('ah_display_line'))
+    if line is None:
+        internal = _display_num(get('ah_line'))
+        line = display_ah_line(internal, side) if internal is not None else None
+    odds = _display_num(get('ah_selected_odds'))
+    if odds is None or odds <= 1:
+        odds = _display_num(get(
+            'ah_home_odds' if side == 'HOME' else 'ah_away_odds'))
+    line_text = f' {line:+.2f}' if line is not None else ' garis tidak tercatat'
+    odds_text = f' @{odds:.2f}' if odds is not None and odds > 1 else ''
+    return f'Paper AH ({team}{line_text}{odds_text} — {status}, stake nyata Rp0)'
+
+
 def ah_cover_probs(score_probs: List[Tuple[int, int, float]],
                    line: float) -> Tuple[float, float, float]:
     """Probabilitas cover AH dari distribusi skor model.

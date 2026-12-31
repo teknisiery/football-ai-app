@@ -9,7 +9,7 @@ from typing import Optional
 
 import pandas as pd
 
-from services.ah_decision import display_ah_line, settle_ah
+from services.ah_decision import display_ah_line, paper_ah_display_text, settle_ah
 from services.nobet_accuracy import ah_nobet, ah_top_pick, ou_nobet
 from services.profit_calculator import ProfitCalculator
 from services.league_alias import (
@@ -396,13 +396,19 @@ def _row_to_excel(row: dict, status: str) -> dict:
         internal_line = _num(row.get("ah_line"))
         if internal_line is not None:
             ah_display_line = display_ah_line(internal_line, ah_side)
-    if ah_side:
+    if ah_state == "paper":
+        # Sama dengan kartu Pending: nama tim + garis + odds, dan
+        # NO BET eksplisit bila stake hipotetis nol.
+        _hypo = _num(row.get("ah_paper_stake_hypothetical")) or 0.0
+        tips_ah = paper_ah_display_text(row, _hypo)
+        tips_ah = tips_ah.removeprefix("Paper AH (").removesuffix(
+            ", stake nyata Rp0)")
+        tips_ah = f"Paper AH {tips_ah}"
+    elif ah_side:
         tips_ah = ah_side
         if ah_display_line is not None:
             tips_ah += f" {ah_display_line:+.2f}"
-        if ah_state == "paper":
-            tips_ah = f"Paper AH {tips_ah}"
-        elif ah_state == "no_bet":
+        if ah_state == "no_bet":
             tips_ah = f"NO BET {tips_ah}"
     elif ah_state == "no_bet":
         tips_ah = "NO BET"
